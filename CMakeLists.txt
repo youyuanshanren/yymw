@@ -56,6 +56,9 @@ set(ZENOH_CPP_ROOT
 
 if(YYMW_SHM_ONLY)
     message(STATUS "[yymw] shm-only build: zenoh backend skipped")
+elseif(YYMW_ZENOH_PICO_FROM_SOURCE AND YYMW_BACKEND STREQUAL "zenohpico")
+    # 换工具链时从子模块源码现编 zenoh-pico；zenoh-c++ 的 C++ 头仍取预编译集成树。
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/zenohPicoFromSource.cmake")
 else()
     # Windows 预编译树目前不含 win-x64：提前给出可执行的提示，
     # 避免用户直接撞上 zenoh-cppConfig.cmake 的 "no backend found"。

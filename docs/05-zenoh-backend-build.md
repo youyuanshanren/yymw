@@ -412,3 +412,50 @@ cp $ZP-build-android-a/libzenohpico.a \
 
 - 2026-11-27 已就位：`3rdpart/zenoh-cpp/zenoh-pico/android-arm64/lib/libzenohpico.a`（约 6.2 MB，AArch64 relocatable）。
 - 效果：`ZENOH_CPP_PREFER_STATIC=ON`（默认）下 `zenohpicoConfig.cmake` 自动选中静态库，`libyymw.so` 的 `DT_NEEDED` 不再包含 `libzenohpico.so`，设备端部署少推一个文件（推送清单见 [`03-custom-and-build.md`](03-custom-and-build.md) §2.4）。
+
+---
+
+## 8. zenoh-pico 源码模式（子模块随工具链现编）
+
+§2–§7 讲的是"先手工编 pico、再把产物塞进 `3rdpart/zenoh-cpp/zenoh-pico/<plat>/` 预编译树"。换工具链时这一步容易版本漂移，因此仓库额外引入了 **zenoh-pico git 子模块**，用一个开关直接从源码现编：
+
+- 子模块：`3rdpart/zenoh-pico-src` → `eclipse-zenoh/zenoh-pico`，钉在 **`1.10.1-15-g0bedc5a1`**（与现有预编译库同一份源码）。
+- 平台补丁：上游 pico 缺两处目标平台支持，仓库把改动收在 `3rdpart/zenoh-pico-src-patches/`，配置期**幂等**地施加：
+  - `android-support.patch`：bionic 无 `pthread_cancel`，`_z_task_cancel` 在 `__ANDROID__` 下改 no-op（见 §7.3）；
+  - `qnx-support.patch` + `overlay/cmake/platforms/qnx.cmake`：上游无 qnx profile（`ZENOH_QNX`，见 §3）。
+- 补丁施加在 **build 树内的源码副本**（`${BUILD}/_zenoh-pico-src`），子模块工作区始终保持干净，QNX / Android 可同一份子模块交替构建、互不污染。
+- C++ 封装头仍取 `3rdpart/zenoh-cpp/include/zenoh/*.hxx`（header-only，不参与编译）。
+
+### 8.1 用法
+
+```bash
+# 一键脚本（推荐，自动 init 子模块 + 选 profile + 打补丁）：
+./scripts/build_pico_src.sh linux          # 本机 x64（默认）
+./scripts/build_pico_src.sh android        # Android arm64（需 NDK，见 ANDROID_NDK）
+./scripts/build_pico_src.sh qnx            # QNX aarch64（需 SDP 环境）
+./scripts/build_pico_src.sh <target> clean # 清 build 目录全量重编
+
+# 等价的裸 CMake 命令：
+git submodule update --init 3rdpart/zenoh-pico-src
+cmake -S . -B build-pico -DYYMW_BACKEND=zenohpico -DYYMW_ZENOH_PICO_FROM_SOURCE=ON
+cmake --build build-pico -j
+```
+
+- 脚本可覆盖的环境变量：`BUILD_TYPE`、`YYMW_ZENOH_LINK`(static/shared)、`ANDROID_NDK`、`ANDROID_ABI`、`ANDROID_PLATFORM`、`HQX_TOOLCHAIN_PATH`（详见脚本头注释）。
+
+- `YYMW_ZENOH_PICO_FROM_SOURCE` 默认 **OFF**：不设置时完全走原预编译树，CI / 新人 clone 行为不变。
+- 仅对 `YYMW_BACKEND=zenohpico` 生效；**zenoh-c（Rust 原生 SHM）不参与源码模式**——本项目的共享内存引用计数已由 `yyshm` 自研实现，Rust 后端无额外收益，仍用预编译即可。
+- profile 自动选择：QNX→`qnx`，Linux / Android→`linux`（Android bionic 复用 unix 系统层，见 §4）。
+- 静态/动态跟随 `ZENOH_CPP_PREFER_STATIC`；静态模式下自动给 pico 打开 `-fPIC`（`libyymw` 是 SHARED，非 PIC 静态库链接会报 `R_X86_64_PC32` relocation）。
+
+### 8.2 实现接线
+
+`cmake/zenohPicoFromSource.cmake` 先把 pico 源码必要条目（`CMakeLists.txt/version.txt/include/src/cmake/...`）`file(COPY)` 到 build 树副本，用标准 `patch -p1 --forward` 按平台打补丁，再 `add_subdirectory` 该副本，最后把产物包装成下游既有目标名 `zenoh-cpp::zenohpico`（`target_link_libraries(zenohpico::lib)` + `ZENOHCXX_ZENOHPICO` + C++ 头 include）。因此 `src/CMakeLists.txt` 无需感知源码/预编译的区别。
+
+> 用 `patch` 而非 `git apply`：副本位于外层仓库的 build 树内，`git apply` 会把非本仓库跟踪的文件判为 *Skipped* 而不生效。
+
+### 8.3 子模块升版注意
+
+改 `3rdpart/zenoh-pico-src` 指向的 commit 时：
+1. 确认 `include/zenoh/*.hxx`（zenoh-cpp 版本）与 pico API 兼容；
+2. 删掉旧 build 目录后重跑脚本，核对两个补丁是否仍能干净应用（脚本会校验返回码）。补丁基于副本、不动子模块本体，失败时直接 `rm -rf build-picosrc-*` 重来即可；若上游改了 `_z_task_cancel` / platform profile，需同步更新 `3rdpart/zenoh-pico-src-patches/` 下对应补丁。

@@ -17,6 +17,11 @@ set(YYMW_BACKEND "" CACHE STRING "zenoh backend: zenohc | zenohpico")
 # 部署时无需携带 libzenohc.so / libzenohpico.so。OFF 可退回动态链接。
 option(ZENOH_CPP_PREFER_STATIC "Prefer static zenoh libraries" ON)
 
+# zenoh-pico 源码模式（默认 OFF）：ON 时从 git 子模块 3rdpart/zenoh-pico-src
+# 现编 zenoh-pico，便于更换工具链时随源码交叉编译；仅对 YYMW_BACKEND=zenohpico
+# 生效，zenoh-c（Rust）不受影响仍走预编译树。详见 cmake/zenohPicoFromSource.cmake。
+option(YYMW_ZENOH_PICO_FROM_SOURCE "Build zenoh-pico backend from 3rdpart submodule source" OFF)
+
 # ---- 平台默认 ----
 if(NOT YYMW_BACKEND)
     if(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "QNX")

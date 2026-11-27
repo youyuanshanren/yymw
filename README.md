@@ -274,6 +274,7 @@ Linux 实测（2026-11-18）：`--shm external --pool`，4 MB 帧 × 50，50/50 
   产物不依赖 `libzenohc.so` / `libzenohpico.so`。Android arm64 静态库补编见
   [`docs/05-zenoh-backend-build.md`](docs/05-zenoh-backend-build.md) §7。
   不再依赖 `../middleware`。
+- `3rdpart/zenoh-pico-src`（git 子模块）+ `3rdpart/zenoh-pico-src-patches`（QNX 补丁）：zenoh-pico **源码模式**。`-DYYMW_ZENOH_PICO_FROM_SOURCE=ON`（默认 OFF）时从子模块现编 pico，便于换工具链时随源码交叉编译；包装成同一个 `zenoh-cpp::zenohpico` 目标，下游无需改动。zenoh-c（Rust）不参与源码模式。详见 [`docs/05-zenoh-backend-build.md`](docs/05-zenoh-backend-build.md) §8。
 - `yytools/libyytools/share_memory.cpp`：POSIX/SysV 的创建、`mmap`、信号清理逻辑作为 `yyshm::PosixProvider` 的参考；**不直接依赖 yytools，不修改该目录**。
 
 ---
