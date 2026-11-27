@@ -29,12 +29,10 @@ public:
     [[nodiscard]] virtual ShmMode mode() const = 0;
     [[nodiscard]] virtual bool is_native() const = 0;
 
-    virtual bool initialize( const ShmConfig& cfg, std::string* err ) = 0;
+    virtual bool initialize(const ShmConfig& cfg, std::string* err) = 0;
 
     /// 分配一个可写缓冲；失败时返回 false，由调用方回退到堆
-    virtual bool allocate( std::size_t size,
-                           ShmBuffer& out,
-                           std::string* err ) = 0;
+    virtual bool allocate(std::size_t size, ShmBuffer& out, std::string* err) = 0;
 
     /// External 模式返回自研 Provider；Native/Disabled 返回 nullptr
     [[nodiscard]] virtual yyshm::Provider* provider() const { return nullptr; }
@@ -45,16 +43,13 @@ public:
     static bool native_available() noexcept;
 
     /// 按模式创建策略；resolved 不能是 Auto
-    static std::unique_ptr<ShmStrategy> create( ShmMode resolved,
-                                                const ShmConfig& cfg,
-                                                std::string* err );
+    static std::unique_ptr<ShmStrategy> create(ShmMode resolved, const ShmConfig& cfg,
+                                               std::string* err);
 };
 
 // 各策略工厂（实现分布在不同 .cpp，便于按平台裁剪）
-std::unique_ptr<ShmStrategy> make_native_shm_strategy( const ShmConfig& cfg,
-                                                       std::string* err );
-std::unique_ptr<ShmStrategy> make_external_shm_strategy( const ShmConfig& cfg,
-                                                         std::string* err );
+std::unique_ptr<ShmStrategy> make_native_shm_strategy(const ShmConfig& cfg, std::string* err);
+std::unique_ptr<ShmStrategy> make_external_shm_strategy(const ShmConfig& cfg, std::string* err);
 std::unique_ptr<ShmStrategy> make_copy_shm_strategy();
 
 }  // namespace yymw

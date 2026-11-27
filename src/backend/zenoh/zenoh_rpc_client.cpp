@@ -1,11 +1,10 @@
-#include <zenoh.hxx>
-
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <zenoh.hxx>
 
 #include "zenoh_backend.h"
 
@@ -22,9 +21,9 @@ namespace yymw {
  ************************************************************************/
 struct ZenohRpcClientBackend::Impl
 {
-    ZenohBackend*                   backend = nullptr;
+    ZenohBackend* backend = nullptr;
     std::unique_ptr<zenoh::KeyExpr> key_expr;
-    bool                            initialized = false;
+    bool initialized = false;
 };
 
 namespace {
@@ -32,21 +31,20 @@ namespace {
 /// 同步调用的共享状态，由 zenoh 回调与调用线程共同持有
 struct SyncCallState
 {
-    std::mutex              mutex;
+    std::mutex mutex;
     std::condition_variable cv;
-    std::string             reply;
-    bool                    done = false;
+    std::string reply;
+    bool done = false;
 
-    void finish( std::string value )
+    void finish(std::string value)
     {
         {
-            std::lock_guard<std::mutex> lk( mutex );
-            if ( done )
-            {
+            std::lock_guard<std::mutex> lk(mutex);
+            if (done) {
                 return;
             }
-            reply = std::move( value );
-            done  = true;
+            reply = std::move(value);
+            done = true;
         }
         cv.notify_all();
     }
@@ -55,21 +53,17 @@ struct SyncCallState
 /// 异步调用的共享状态：确保回调只触发一次
 struct AsyncCallState
 {
-    std::function<void( const std::string& )> callback;
-    std::atomic<bool>                         fired{ false };
+    std::function<void(const std::string&)> callback;
+    std::atomic<bool> fired{false};
 
-    void finish( std::string value )
+    void finish(std::string value)
     {
-        if ( fired.exchange( true, std::memory_order_acq_rel ) )
-        {
+        if (fired.exchange(true, std::memory_order_acq_rel)) {
             return;
         }
-        try
-        {
-            callback( value );
-        }
-        catch ( ... )
-        {
+        try {
+            callback(value);
+        } catch (...) {
         }
     }
 };
@@ -77,136 +71,101 @@ struct AsyncCallState
 }  // namespace
 
 ZenohRpcClientBackend::ZenohRpcClientBackend()
-    : pimpl_( std::make_unique<Impl>() )
+    : pimpl_(std::make_unique<Impl>())
 {
 }
 
 ZenohRpcClientBackend::~ZenohRpcClientBackend() = default;
 
-bool ZenohRpcClientBackend::initialize( ZenohBackend* backend,
-                                        const std::string& service )
+bool ZenohRpcClientBackend::initialize(ZenohBackend* backend, const std::string& service)
 {
-    if ( backend == nullptr || backend->session() == nullptr )
-    {
+    if (backend == nullptr || backend->session() == nullptr) {
         return false;
     }
 
-    try
-    {
-        pimpl_->backend  = backend;
-        pimpl_->key_expr = std::make_unique<zenoh::KeyExpr>( service );
+    try {
+        pimpl_->backend = backend;
+        pimpl_->key_expr = std::make_unique<zenoh::KeyExpr>(service);
         backend->acquire();
         pimpl_->initialized = true;
         return true;
-    }
-    catch ( const zenoh::ZException& )
-    {
+    } catch (const zenoh::ZException&) {
         return false;
-    }
-    catch ( ... )
-    {
+    } catch (...) {
         return false;
     }
 }
 
-std::string ZenohRpcClientBackend::call( const std::string& request,
-                                         std::uint64_t      timeout_ms )
+std::string ZenohRpcClientBackend::call(const std::string& request, std::uint64_t timeout_ms)
 {
-    if ( !pimpl_->initialized || pimpl_->backend == nullptr
-         || pimpl_->backend->session() == nullptr )
-    {
+    if (!pimpl_->initialized || pimpl_->backend == nullptr ||
+        pimpl_->backend->session() == nullptr) {
         return {};
     }
 
     auto state = std::make_shared<SyncCallState>();
 
-    try
-    {
+    try {
         zenoh::Session::GetOptions opts;
-        opts.payload    = zenoh::Bytes( request );
+        opts.payload = zenoh::Bytes(request);
         opts.timeout_ms = timeout_ms;
 
         pimpl_->backend->session()->get(
-            *pimpl_->key_expr,
-            "",
-            [ state ]( zenoh::Reply& reply )
-            {
-                if ( reply.is_ok() )
-                {
-                    state->finish( reply.get_ok().get_payload().as_string() );
-                }
-                else
-                {
+            *pimpl_->key_expr, "",
+            [state](zenoh::Reply& reply) {
+                if (reply.is_ok()) {
+                    state->finish(reply.get_ok().get_payload().as_string());
+                } else {
                     // 错误回复：按空结果结束，避免调用方一直等
-                    state->finish( {} );
+                    state->finish({});
                 }
             },
-            [ state ]() { state->finish( {} ); },
-            std::move( opts ) );
-    }
-    catch ( const zenoh::ZException& )
-    {
+            [state]() { state->finish({}); }, std::move(opts));
+    } catch (const zenoh::ZException&) {
         return {};
-    }
-    catch ( ... )
-    {
+    } catch (...) {
         return {};
     }
 
-    std::unique_lock<std::mutex> lk( state->mutex );
-    if ( !state->cv.wait_for( lk,
-                              std::chrono::milliseconds( timeout_ms ),
-                              [ &state ] { return state->done; } ) )
-    {
+    std::unique_lock<std::mutex> lk(state->mutex);
+    if (!state->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms),
+                            [&state] { return state->done; })) {
         return {};
     }
     return state->reply;
 }
 
-void ZenohRpcClientBackend::call_async(
-    const std::string& request,
-    std::function<void( const std::string& )> reply_callback,
-    std::uint64_t timeout_ms )
+void ZenohRpcClientBackend::call_async(const std::string& request,
+                                       std::function<void(const std::string&)> reply_callback,
+                                       std::uint64_t timeout_ms)
 {
-    if ( !pimpl_->initialized || pimpl_->backend == nullptr
-         || pimpl_->backend->session() == nullptr || !reply_callback )
-    {
+    if (!pimpl_->initialized || pimpl_->backend == nullptr ||
+        pimpl_->backend->session() == nullptr || !reply_callback) {
         return;
     }
 
     auto state = std::make_shared<AsyncCallState>();
-    state->callback = std::move( reply_callback );
+    state->callback = std::move(reply_callback);
 
-    try
-    {
+    try {
         zenoh::Session::GetOptions opts;
-        opts.payload    = zenoh::Bytes( request );
+        opts.payload = zenoh::Bytes(request);
         opts.timeout_ms = timeout_ms;
 
         pimpl_->backend->session()->get(
-            *pimpl_->key_expr,
-            "",
-            [ state ]( zenoh::Reply& reply )
-            {
-                if ( reply.is_ok() )
-                {
-                    state->finish( reply.get_ok().get_payload().as_string() );
-                }
-                else
-                {
-                    state->finish( {} );
+            *pimpl_->key_expr, "",
+            [state](zenoh::Reply& reply) {
+                if (reply.is_ok()) {
+                    state->finish(reply.get_ok().get_payload().as_string());
+                } else {
+                    state->finish({});
                 }
             },
-            [ state ]() { state->finish( {} ); },
-            std::move( opts ) );
-    }
-    catch ( const zenoh::ZException& )
-    {
-        state->finish( {} );
-    }
-    catch ( ... )
-    {
-        state->finish( {} );
+            [state]() { state->finish({}); }, std::move(opts));
+    } catch (const zenoh::ZException&) {
+        state->finish({});
+    } catch (...) {
+        state->finish({});
     }
 }
 
@@ -214,8 +173,7 @@ void ZenohRpcClientBackend::shutdown()
 {
     pimpl_->key_expr.reset();
 
-    if ( pimpl_->backend != nullptr )
-    {
+    if (pimpl_->backend != nullptr) {
         pimpl_->backend->release();
         pimpl_->backend = nullptr;
     }

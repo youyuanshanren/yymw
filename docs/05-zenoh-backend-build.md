@@ -1,8 +1,10 @@
-# Zenoh-Cpp 后端编译指南（Linux / QNX / Android）
+# 05 zenoh-cpp 后端编译指南（Linux / QNX / Android）
 
 > 本文档整理 `zenoh-cpp` 在 Linux、QNX、Android 三个平台上的编译情况与方法，涵盖 C 后端（zenoh-pico）与 Rust 后端（zenoh-c）两条路线，并记录踩过的坑，包括 Rust 交叉编译的尝试。
 
 调研日期：2026-11-16
+
+> **路径说明**：本文写作时调研对象是前身 middleware 工程，文中 `middleware/3rdpart/zenoh-cpp` 指 middleware 仓库的集成副本；yymw 自带的集成树为 `yymw/3rdpart/zenoh-cpp`（目录布局一致：`zenoh-c/<plat>`、`zenoh-pico/<plat>`、`cmake/zenoh-cpp/` 包配置），yymw 的 CMake 通过 `ZENOH_CPP_ROOT`（默认 `3rdpart/zenoh-cpp`）引用。middleware 的 `MW_ZENOH_LINK_STATIC` 选项在 yymw 中对应 `ZENOH_CPP_PREFER_STATIC`（默认 ON，见 [`03-custom-and-build.md`](03-custom-and-build.md) §2.9）。
 
 ---
 
@@ -316,6 +318,7 @@ cargo build --release \
 | Linux (x64/arm64) | zenoh-c | 已验证 | Rust 1.97.1 + cargo | `libzenohc.so/.a` |
 | QNX (aarch64le) | zenoh-pico | 已验证 | qcc -Vgcc_ntoaarch64le | `libzenohpico.so/.a` |
 | Android (arm64) | zenoh-pico | 已验证 | NDK r27d clang | `libzenohpico.so` |
+| Android (arm64) | zenoh-pico 静态库 | 已验证（2026-11-27，见 §7） | NDK r27d clang | `libzenohpico.a` |
 | Android (arm64) | zenoh-c | **尝试未成功** | Rust + NDK（linker 未配） | 无最终产物 |
 
 **选型建议**：
@@ -323,3 +326,89 @@ cargo build --release \
 - 嵌入式/受限平台（QNX、Android、RTOS）：**优先 zenoh-pico**，纯 C、交叉编译简单、无运行期 SHM 风险。
 - 桌面/服务端（Linux）：两个后端均可；需要完整特性（如多传输、TLS、stats）且不排斥 Rust 运行时时选 zenoh-c，需要最小依赖、纯 C 环境时选 zenoh-pico。
 - Android 上**不推荐 zenoh-c**：Rust 交叉编译链路长，且 shared-memory 特性与 Android 的 `/dev/ashmem`/SELinux 存在适配风险。
+
+---
+
+## 7. Android arm64 静态库补编（2026-11-27 实测）
+
+yymw 默认 `ZENOH_CPP_PREFER_STATIC=ON`（见 [`03-custom-and-build.md`](03-custom-and-build.md) §2.9），`3rdpart/zenoh-cpp/zenoh-pico/android-arm64/` 此前只有 `libzenohpico.so`，需要补编静态库 `libzenohpico.a` 并放入预编译树。以下为本次实测步骤。
+
+### 7.1 源码
+
+- zenoh-cpp 仓库：`/mnt/hdd_data/05-git/zenoh-cpp`（`release/1.10.2` 合入 main，`zenoh-pico` submodule 指向 **0bedc5a1**）。
+- pico 源码路径：`/mnt/hdd_data/05-git/zenoh-cpp/zenoh-pico`。
+
+### 7.2 CMake 配置参数
+
+沿用 §4.1 动态库验证过的思路：**强制 `ZP_PLATFORM=linux`**——zenoh-pico 的平台检测不识别 Android，必须走 posix/linux 系统层（`ZENOH_LINUX` 宏 + NDK 的 `-DANDROID`）。
+
+```bash
+ZP=/mnt/hdd_data/05-git/zenoh-cpp/zenoh-pico
+NDK=/path/to/android-ndk-r27d   # 本机为 ~/android/ndk/android-ndk-r27d
+
+cmake -S $ZP -B $ZP-build-android-a \
+  -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+  -DANDROID_ABI=arm64-v8a \
+  -DANDROID_PLATFORM=android-28 \
+  -DZP_PLATFORM=linux \
+  -DBUILD_SHARED_LIBS=OFF \
+  -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
+  -DZ_FEATURE_UNSTABLE_API=0 \
+  -DZ_FEATURE_CONNECTIVITY=0 \
+  -DZ_FEATURE_ADVANCED_PUBLICATION=0 \
+  -DZ_FEATURE_ADVANCED_SUBSCRIPTION=0 \
+  -DZ_FEATURE_RAWETH_TRANSPORT=0 \
+  -DZ_FEATURE_LINK_TLS=0 \
+  -DZ_FEATURE_MULTI_THREAD=1 \
+  -DZ_FEATURE_PUBLICATION=1 \
+  -DZ_FEATURE_SUBSCRIPTION=1 \
+  -DZ_FEATURE_QUERY=1 \
+  -DZ_FEATURE_QUERYABLE=1 \
+  -DZ_FEATURE_LIVELINESS=1 \
+  -DZ_FEATURE_INTEREST=1 \
+  -DZ_FEATURE_BATCHING=1 \
+  -DZ_FEATURE_MULTICAST_DECLARATIONS=1
+cmake --build $ZP-build-android-a -j
+```
+
+`Z_FEATURE_*` 的取值**必须与预编译树一致**（`3rdpart/zenoh-cpp/zenoh-pico/android-arm64/include/zenoh-pico/config.h`）：上表即当前预编译树的实际取值（`UNSTABLE_API=0`、`CONNECTIVITY=0`、`ADVANCED_PUB/SUB=0`、`RAWETH=0`、`LINK_TLS=0`、`MULTI_THREAD/PUBLICATION/SUBSCRIPTION/QUERY/QUERYABLE/LIVELINESS/INTEREST/BATCHING/MULTICAST_DECLARATIONS=1`；`SCOUTING/LINK_UDP_MULTICAST/MULTICAST_TRANSPORT=1` 用于组播发现，见 [`04-multicast-discovery.md`](04-multicast-discovery.md)）。特性不一致会导致描述符/能力通告语义错位或链接期符号缺失。
+
+### 7.3 必须打的源码补丁：bionic 无 `pthread_cancel`
+
+`src/system/unix/system.c` 的 `_z_task_cancel` 直接调 `pthread_cancel`，而 **bionic 不提供 `pthread_cancel`**，Android 目标下编译报 undeclared/链接失败。补丁：`__ANDROID__` 下改为 no-op：
+
+```c
+z_result_t _z_task_cancel(_z_task_t *task) {
+#if defined(__ANDROID__)
+    // bionic 无 pthread_cancel；库内部无调用点，no-op 安全
+    (void)task;
+    return _Z_RES_OK;
+#else
+    return _Z_CHECK_SYS_ERR(pthread_cancel(*task));
+#endif
+}
+```
+
+安全性依据：全库检索 `_z_task_cancel` 在 unix 平台源码内**没有任何调用点**（仅平台头声明与各平台实现），no-op 不会改变库行为。
+
+### 7.4 特性配置一致性校验
+
+编译完成后（或编译前）用 config.h 对比预编译树，确认特性取值一致：
+
+```bash
+grep "^#define Z_FEATURE" $ZP-build-android-a/include/zenoh-pico/config.h
+grep "^#define Z_FEATURE" \
+  <yymw>/3rdpart/zenoh-cpp/zenoh-pico/android-arm64/include/zenoh-pico/config.h
+```
+
+两边 diff 应为空（注意 `Z_FEATURE_UNSTABLE_API` 在预编译树中是 `/* #undef */` 形态，等价于 0）。
+
+### 7.5 产物落位与效果
+
+```bash
+cp $ZP-build-android-a/libzenohpico.a \
+   <yymw>/3rdpart/zenoh-cpp/zenoh-pico/android-arm64/lib/
+```
+
+- 2026-11-27 已就位：`3rdpart/zenoh-cpp/zenoh-pico/android-arm64/lib/libzenohpico.a`（约 6.2 MB，AArch64 relocatable）。
+- 效果：`ZENOH_CPP_PREFER_STATIC=ON`（默认）下 `zenohpicoConfig.cmake` 自动选中静态库，`libyymw.so` 的 `DT_NEEDED` 不再包含 `libzenohpico.so`，设备端部署少推一个文件（推送清单见 [`03-custom-and-build.md`](03-custom-and-build.md) §2.4）。

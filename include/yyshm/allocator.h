@@ -9,18 +9,17 @@
 
 namespace yyshm {
 
-enum class AllocatorKind : std::uint8_t
-{
-    Bump     = 0,  ///< 单调分配，live_bytes 归零时整体回绕
+enum class AllocatorKind : std::uint8_t {
+    Bump = 0,      ///< 单调分配，live_bytes 归零时整体回绕
     FreeList = 1,  ///< 固定档位空闲链表，可回收
 };
 
 struct AllocResult
 {
-    bool     ok          = false;
-    std::uint64_t offset = 0;             ///< 相对数据区
+    bool ok = false;
+    std::uint64_t offset = 0;  ///< 相对数据区
     std::uint32_t chunk_index = kInvalidChunk;
-    std::size_t capacity = 0;             ///< 实际可用容量
+    std::size_t capacity = 0;  ///< 实际可用容量
 };
 
 /************************************************************************
@@ -34,15 +33,11 @@ class Allocator
 public:
     virtual ~Allocator() = default;
 
-    virtual bool init( ShmHeader* header,
-                       void* data_area,
-                       std::size_t data_size ) = 0;
+    virtual bool init(ShmHeader* header, void* data_area, std::size_t data_size) = 0;
 
-    virtual AllocResult allocate( std::size_t size,
-                                  std::size_t alignment = 64 ) = 0;
+    virtual AllocResult allocate(std::size_t size, std::size_t alignment = 64) = 0;
 
-    virtual void deallocate( std::uint64_t offset,
-                             std::uint32_t chunk_index ) = 0;
+    virtual void deallocate(std::uint64_t offset, std::uint32_t chunk_index) = 0;
 
     [[nodiscard]] virtual std::size_t available() const = 0;
     [[nodiscard]] virtual std::size_t live_bytes() const = 0;
@@ -51,15 +46,13 @@ public:
     virtual bool reset() = 0;
 };
 
-std::unique_ptr<Allocator> make_allocator( AllocatorKind kind );
+std::unique_ptr<Allocator> make_allocator(AllocatorKind kind);
 
 /// 默认档位（FreeListAllocator 使用）
 inline constexpr std::size_t kSizeClasses[] = {
-    64,    256,   1024,   4096,   16384,
-    65536, 262144, 1048576, 4194304,
+    64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304,
 };
 
-inline constexpr std::size_t kSizeClassCount =
-    sizeof( kSizeClasses ) / sizeof( kSizeClasses[0] );
+inline constexpr std::size_t kSizeClassCount = sizeof(kSizeClasses) / sizeof(kSizeClasses[0]);
 
 }  // namespace yyshm

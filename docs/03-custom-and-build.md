@@ -110,28 +110,36 @@ auto bytes    = zenoh::Bytes(std::move(yyshm_mut));
 
 | 选项 | 默认 | 说明 |
 | --- | --- | --- |
-| `YYMW_BACKEND` | 自动 | `zenohc` / `zenohpico`，按平台自动选择 |
+| `YYMW_BACKEND` | 自动 | `zenohc` / `zenohpico`，按平台自动选择（Android/QNX→pico，其余→zenohc） |
 | `YYMW_BUILD_SHARED` | `ON` | 动态库 / 静态库 |
+| `YYMW_SHM_ONLY` | `OFF` | 只构建共享内存层（不依赖 zenoh），QNX / Windows 编译性检查 |
+| `ZENOH_CPP_PREFER_STATIC` | `ON` | zenoh 静态优先链接，OFF 退回动态（见 §2.9） |
 | `YYMW_SHM_NATIVE` | Linux `ON` | zenoh-c 原生 SHM |
-| `YYMW_SHM_POSIX` | `ON` | POSIX `/dev/shm` provider/attacher |
-| `YYMW_SHM_ASHMEM` | Android `ON` | ashmem / memfd provider |
+| `YYMW_SHM_POSIX` | `ON`（Windows 强制 `OFF`） | POSIX `/dev/shm` provider/attacher |
+| `YYMW_SHM_ASHMEM` | Android `ON` | Android memfd 段 provider（`memfd_create` 直调，不依赖 `/dev/ashmem`） |
 | `YYMW_SHM_QNX` | QNX `ON` | `/dev/shmem` 与 typed mem |
-| `YYMW_SHM_FD_CHANNEL` | Android `ON` | `AF_UNIX + SCM_RIGHTS` |
+| `YYMW_SHM_WIN32` | Windows `ON` | Win32 命名映射 provider（`YYMW_HAS_WIN32_SHM`） |
+| `YYMW_SHM_FD_CHANNEL` | Android `ON` | `AF_UNIX + SCM_RIGHTS`（Windows 强制 `OFF`） |
 | `YYMW_SHM_CUSTOM` | `ON` | 注册表与插件接口 |
 | `YYMW_BUILD_EXAMPLES` | `OFF` | 示例 |
 | `YYMW_BUILD_TESTS` | `OFF` | 单测 |
 
-### 2.2 平台自动选择
+### 2.2 平台自动选择（`cmake/yymwOptions.cmake`）
 
 ```cmake
-if(ANDROID)
-    set(YYMW_BACKEND zenohpico)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "QNX")
-    set(YYMW_BACKEND zenohpico)
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(YYMW_BACKEND zenohc)
+if(NOT YYMW_BACKEND)
+    if(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "QNX")
+        set(YYMW_BACKEND zenohpico)
+    else()
+        set(YYMW_BACKEND zenohc)
+    endif()
 endif()
 ```
+
+Windows 落 `else()` 分支默认 `zenohc`；但仓库内置预编译树尚无 `zenoh-c/win-x64`，
+顶层 `CMakeLists.txt` 在配置期直接 `FATAL_ERROR` 并给出三种解决方式
+（shm-only / 按 `<root>/zenoh-c/win-x64` 布局放置 Windows 版 zenoh-c / `-DZENOH_CPP_ROOT` 指到自备集成树）。
+Windows 编译走 §2.8。
 
 ### 2.3 Linux（zenoh-c）
 
@@ -156,8 +164,7 @@ cmake -S . -B build-android \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
   -DANDROID_STL=c++_shared \
   -DYYMW_BACKEND=zenohpico \
-  -DYYMW_SHM_ASHMEM=ON -DYYMW_SHM_FD_CHANNEL=ON -DYYMW_SHM_NATIVE=OFF \
-  -DYYMW_ZENOH_PICO_ROOT=../middleware/build/android_src/out_arm64_multicast/install
+  -DYYMW_SHM_ASHMEM=ON -DYYMW_SHM_FD_CHANNEL=ON -DYYMW_SHM_NATIVE=OFF
 cmake --build build-android -j
 ```
 
@@ -167,19 +174,23 @@ cmake --build build-android -j
 - bionic/NDK **不暴露** `shm_open`/`shm_unlink`，因此 Android 不编译
   `src/shm/linux/posix_shm.cpp`，只编译 `src/shm/android/ashmem_shm.cpp`。
 - `ZENOHCXX_ZENOHPICO` 会排除所有 `api/shm/*`，`zenoh_native_shm.cpp` 只保留空实现。
+- Android arm64 静态库（`libzenohpico.a`）的补编过程见
+  [`05-zenoh-backend-build.md`](05-zenoh-backend-build.md) §7（2026-11-27 实测）。
 
-运行前推送：
+运行前推送（默认静态链接，`libyymw.so` 已包含 pico，无需推送 `libzenohpico.so`）：
 
 ```bash
 D=/data/local/tmp/yymw_android
 adb shell mkdir -p $D
 adb push build-android/output/bin/yymw_pub build-android/output/bin/yymw_sub \
          build-android/output/lib/libyymw.so \
-         $YYMW_ZENOH_PICO_ROOT/lib/libzenohpico.so \
          $NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so \
          $D/
 adb shell chmod 755 $D/yymw_pub $D/yymw_sub
 ```
+
+> 若 `-DZENOH_CPP_PREFER_STATIC=OFF` 退回动态链接，则需额外推送
+> `3rdpart/zenoh-cpp/zenoh-pico/android-arm64/lib/libzenohpico.so` 并设置 `LD_LIBRARY_PATH`。
 
 > 本机实测 Android 16 / arm64：External SHM（ashmem + `SCM_RIGHTS`）1 MB × 50
 > 全部收到且 `shm=1`。纯拷贝受 pico `Z_BATCH_UNICAST_SIZE = 2048` 限制，
@@ -200,6 +211,10 @@ adb shell chmod 755 $D/yymw_pub $D/yymw_sub
 是 `size_t`，只在 size==0 时返回 `-EINVAL`；实际限制来自 64 位虚拟地址空间、
 设备内存/tmpfs 以及进程 fd 数。Binder 的 1 MB transaction 限制**不适用**，
 因为这里传的是 fd + 描述符，不是把帧数据塞进 Binder。
+
+> 实现注：本节上限探测基于 `ASharedMemory_create`；当前 `AshmemProvider`
+> （`src/shm/android/ashmem_shm.cpp`）实际用 `memfd_create` 直调创建匿名段
+> （不依赖 `/dev/ashmem`、不链接 `libandroid`），fd 传递路径不变，上限结论同样适用。
 
 本机实测（Android 16 / arm64，24 GB RAM，`/dev` tmpfs 5.2 GB）：
 
@@ -269,7 +284,7 @@ Android 实测（1 发 2 收）：
 > 对比 OneShot：100 × 1 MB 时发布端 fds 为 107→5；Pooled 仅 8→6，
 > 因为池段只传一次 fd，没有每帧 fd 创建/传递/关闭。
 
-### 2.5 QNX（编译性检查 / zenoh-pico）
+### 2.7 QNX（编译性检查 / zenoh-pico）
 
 QNX 共享内存层已实现两种模型（`src/shm/qnx/qnx_shm.cpp`）：
 
@@ -313,17 +328,84 @@ QNX 7.1 SDP（GCC 8.3.0）编译要点：
   （先展开 `yvals.h` 再 `#undef _C2`）解决；
 - QNX 下 AF_UNIX 位于 `libsocket`，构建已自动链接。
 
-zenoh 后端接入 QNX（后续阶段）：沿用
-`middleware/3rdpart/zenoh-cpp/zenoh-pico-build-qnx` 已验证的补丁：
-去掉 `-pipe`、显式 `#include <sys/socket.h>`、`ZENOH_QNX` 平台头、`/dev/urandom` 随机数。
+zenoh 后端在 QNX 上的补丁细节（去掉 `-pipe`、显式 `#include <sys/socket.h>`、
+`ZENOH_QNX` 平台头、`/dev/urandom` 随机数）见
+[`05-zenoh-backend-build.md`](05-zenoh-backend-build.md) §3.5；
+预编译树 `3rdpart/zenoh-cpp/zenoh-pico/qnx-aarch64/` 已按该补丁集成（`.so` 与 `.a` 均就位）。
 
-### 2.6 产物
+### 2.8 Windows（MSVC）
+
+Windows 只验证了 MSVC + Ninja 工具链；共享内存层走 Win32 命名映射 provider（见
+[`02-shm-design.md`](02-shm-design.md) §8.1），全量构建需自备 `zenoh-c/win-x64` 预编译。
+
+```bat
+rem 默认 / shm：只构建共享内存层（不依赖 zenoh）
+scripts\build_win.bat
+
+rem test：共享内存层 + 单元测试，并运行 ctest
+scripts\build_win.bat test
+
+rem full：全量构建（zenohc 后端，需 3rdpart/zenoh-cpp/zenoh-c/win-x64 就位）
+scripts\build_win.bat full
+
+rem clean：删除 build-win 后按默认模式重建
+scripts\build_win.bat clean
+```
+
+`build_win.bat` 自动探测 VS（VS2022/VS2019，可用 `VS_DIR` 指定）并加载 `vcvars64`，
+默认使用 `%QT_DIR%\Tools` 下的 cmake/ninja（`QT_DIR` 默认 `C:\App\Qt`，可用环境变量覆盖）。
+
+等价手动命令（test 模式）：
+
+```bat
+cmake -S . -B build-win -G Ninja -DYYMW_SHM_ONLY=ON -DYYMW_BUILD_TESTS=ON
+cmake --build build-win --parallel
+ctest --test-dir build-win --output-on-failure
+```
+
+要点：
+
+- MSVC 编译选项由 `cmake/yymwOptions.cmake` 统一注入，无需手动传：
+  `/utf-8 /permissive- /Zc:__cplusplus /Zc:preprocessor /W3` +
+  `NOMINMAX / WIN32_LEAN_AND_MEAN / _WIN32_WINNT=0x0A00 / _CRT_SECURE_NO_WARNINGS`。
+  `/utf-8` 必加：源码是无 BOM 的 UTF-8 中文注释，缺省时 MSVC 按 CP936 解码会吞掉换行，
+  产生成片 C2838/C2059 语法错误（首轮测试的 P0 问题，见
+  [`06-windows-test-report.md`](06-windows-test-report.md) §3.1）。
+- Windows 下 `YYMW_SHM_WIN32` 强制 ON（`YYMW_HAS_WIN32_SHM`），
+  `YYMW_SHM_POSIX` / `YYMW_SHM_FD_CHANNEL` / `YYMW_SHM_NATIVE` 强制 OFF；
+  `src/CMakeLists.txt` 只编译 `src/shm/windows/win_shm.cpp`，排除 posix/dmabuf/fd_channel。
+- 全量构建缺 `win-x64` 预编译时，顶层 `CMakeLists.txt` 配置期即 `FATAL_ERROR`
+  并列出三种解决方式（shm-only / 放置 win-x64 树 / 指定 `ZENOH_CPP_ROOT`）。
+- 实测环境与结果（MSVC 19.43 / Win10，`ctest` 5/5 PASS 含 `test_win32_shm`）
+  与遗留问题清单见 [`06-windows-test-report.md`](06-windows-test-report.md)。
+
+### 2.9 zenoh 后端静态链接（三平台）
+
+- `ZENOH_CPP_PREFER_STATIC`（默认 ON，定义于 `cmake/yymwOptions.cmake`）由
+  `3rdpart/zenoh-cpp` 各包配置（`zenohcConfig.cmake` / `zenohpicoConfig.cmake`）消费：
+  静态库存在时优先链接静态库，`OFF` 退回动态。
+- 默认产物**不再依赖 `libzenohc.so` / `libzenohpico.so`**，部署无需携带 zenoh 运行库。
+- 静态库位置（均为仓库内置预编译树内）：
+
+  | 平台 / 后端 | 静态库 |
+  | --- | --- |
+  | Linux x64 / zenoh-c | `3rdpart/zenoh-cpp/zenoh-c/linux-x64/lib/libzenohc.a` |
+  | Linux x64 / zenoh-pico | `3rdpart/zenoh-cpp/zenoh-pico/linux-x64/lib/libzenohpico.a` |
+  | Android arm64 / zenoh-pico | `3rdpart/zenoh-cpp/zenoh-pico/android-arm64/lib/libzenohpico.a`（补编见 [`05-zenoh-backend-build.md`](05-zenoh-backend-build.md) §7） |
+  | QNX aarch64 / zenoh-pico | `3rdpart/zenoh-cpp/zenoh-pico/qnx-aarch64/lib/libzenohpico.a` |
+
+- Windows：`win-x64` 集成树尚缺；补齐时按
+  `3rdpart/zenoh-cpp/zenoh-c/win-x64/lib/`（含 `libzenohc.a`/`.lib` 与 `lib/cmake/zenohc`）布局放置即可。
+- Android 实测：静态链接后 `libyymw.so` 的 `DT_NEEDED` 不再包含 `libzenohpico.so`。
+
+### 2.10 产物
 
 | 平台 | 库 | 依赖 |
 | --- | --- | --- |
-| Linux | `libyymw.so` / `libyymw.a` | `libzenohc.so`（或静态） |
-| Android | `libyymw.so` | `libzenohpico.so`、`libandroid`（`ASharedMemory_*`） |
-| QNX | `libyymw.so` | `libzenohpico.so`、`libc.so.5` |
+| Linux | `libyymw.so` / `libyymw.a` | 默认静态包含 `libzenohc.a`；`ZENOH_CPP_PREFER_STATIC=OFF` 时依赖 `libzenohc.so` |
+| Android | `libyymw.so` | 默认静态包含 `libzenohpico.a`；不链接 `libandroid`（memfd 直调，vendor 分区可用） |
+| QNX | `libyymw.so` | 默认静态包含 `libzenohpico.a`；`libc.so.5`、`libsocket`（AF_UNIX） |
+| Windows | `yymw_shm.lib`（shm-only）/ `yymw.lib`（全量） | `kernel32`；全量另需自备 `zenoh-c/win-x64` 预编译 |
 
 ---
 
@@ -336,8 +418,9 @@ zenoh 后端接入 QNX（后续阶段）：沿用
 | `test_descriptor` | 序列化/反序列化、版本兼容、非法 magic/长度拒绝 |
 | `test_refcount` | 多线程 + 多进程 retain/release、generation ABA、last-release 回收 |
 | `test_allocator` | bump 回绕、free list 各档位、并发分配、碎片化 |
-| `test_envelope` | `msg_id` 去重、`RequestCopy` 往返 |
-| `test_fd_channel` | `SCM_RIGHTS` 传 fd、超时、peer uid 校验、fd 上限 |
+| `test_pool_header` | 池段布局、slot 元数据、复用与回收 |
+| `test_fd_channel` | `SCM_RIGHTS` 传 fd、超时、peer uid 校验、fd 上限（POSIX 平台；Windows 跳过） |
+| `test_win32_shm` | Win32 bootstrap → allocate → 按名 attach → 数据一致 → refcount（仅 Windows） |
 
 ### 3.2 多进程集成
 
@@ -345,11 +428,12 @@ zenoh 后端接入 QNX（后续阶段）：沿用
 | --- | --- | --- |
 | Native SHM 8 MB 文件 | Linux | `as_shm()` 非空，`sha256` 一致 |
 | External POSIX 8 MB | Linux（强制 External） | 描述符传输 + name attach，`sha256` 一致 |
-| External ashmem + fd | Android | 双进程，`/proc/<pid>/fd` 前后无增长 |
+| External memfd + fd | Android | 双进程，`/proc/<pid>/fd` 前后无增长 |
+| External Win32 命名映射 | Windows（MSVC） | `test_win32_shm`：bootstrap → allocate → 按名 attach → 数据一致 → refcount 归零 |
 | External QNX POSIX | QNX | name attach 成功 |
 | Custom 物理地址 | SoC 两侧 | 地址映射 + 事件唤醒，内容一致 |
 | 混合后端 | Linux(zenohc) ↔ Android(pico) | 自动回退 Copy，数据正确 |
-| 崩溃恢复 | 各平台 | `kill -9` 发布端，reaper 清理段，订阅端不 hang |
+| 崩溃恢复 | 各平台 | `kill -9` 发布端，reaper 清理段，订阅端不 hang（方案见 [`02-shm-design.md`](02-shm-design.md) §8.2） |
 | 压力 | Linux/Android | 4 pub × 8 sub，1KB/64KB/4MB，30 min，RSS/fd 稳定 |
 
 ### 3.3 性能基线（P0 先测 Linux）
@@ -380,10 +464,10 @@ zenoh 后端接入 QNX（后续阶段）：沿用
 
 ## 5. 后续工作项
 
-1. `src/backend/zenoh/zenoh_native_shm.cpp` 落实现 `NativeShmStrategy`，复用 `middleware/build-verify` 的验证程序。
-2. `src/shm/linux/posix_shm.cpp` 落实现 `PosixProvider/PosixAttacher`，先跑 Linux External 模式。
-3. `src/shm/posix/fd_channel.cpp` 落实现 `SCM_RIGHTS`，先在 Linux 双进程验证，再上 Android。
-4. Android `ASharedMemory_*` provider + `/dev/ashmem` 兼容分支。
-5. QNX `/dev/shmem` provider + typed mem 可选分支。
-6. 定制插件示例与 SoC 联调。
-7. 能力协商与混合模式。
+1. orphan reaper 落地：QNX `/dev/shmem` 与 Linux `/dev/shm` 崩溃残留扫描 + owner 存活检测
+   （方案已定稿，见 [`02-shm-design.md`](02-shm-design.md) §8.2 / §10）。
+2. `include/yyshm/` 公共接口补 `YYMW_API` 导出宏并切回 hidden 可见性
+   （Windows DLL 发布场景需要，见 [`06-windows-test-report.md`](06-windows-test-report.md) §7）。
+3. Windows 全量打通：补 `3rdpart/zenoh-cpp/zenoh-c/win-x64` 预编译（含静态库与 cmake 包配置）。
+4. 定制插件示例与 SoC 联调。
+5. 能力协商与混合模式（阶段 4，见 [`01-architecture.md`](01-architecture.md) §5）。

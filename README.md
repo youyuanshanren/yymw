@@ -1,10 +1,20 @@
 # yymw
 
-跨平台（Linux / QNX / Android）通信中间件方案与骨架实现。
+跨平台（Linux / QNX / Android / Windows）通信中间件方案与骨架实现。
 
 - **控制面**：统一使用 `zenoh-cpp` 标准 API（Session / Publisher / Subscriber / Querier / Queryable / Liveliness）。
 - **后端选型**：Linux 用 **zenoh-c**（Rust 后端），QNX / Android 用 **zenoh-pico**（纯 C 后端）。
-- **数据面**：Linux 走 zenoh-c 原生共享内存；QNX / Android 走自研共享内存 + 描述符控制消息；同一 SoC 跨 OS 场景支持厂商定制共享内存插件。
+- **数据面**：Linux 走 zenoh-c 原生共享内存；QNX / Android / Windows 走自研共享内存 + 描述符控制消息；同一 SoC 跨 OS 场景支持厂商定制共享内存插件。
+- **后端链接**：`ZENOH_CPP_PREFER_STATIC`（默认 ON）静态优先链接，产物不依赖 `libzenohc.so` / `libzenohpico.so`。
+
+### 平台支持状态
+
+| 平台 | SHM 层 | zenoh 全量 | 备注 |
+| --- | --- | --- | --- |
+| Linux x86_64 | ✅ 已验证（Native / External / Pooled） | ✅ `zenoh-c/linux-x64` 预编译就位 | |
+| Android arm64 | ✅ 已验证（memfd + fd 传递、Pooled、1 发 2 收、单帧 100 MB） | ✅ `zenoh-pico/android-arm64`（`.so` + `.a`） | 静态库补编见 docs/05 §7 |
+| QNX 7.1 aarch64le | ✅ 编译性验证（`YYMW_SHM_ONLY`） | ✅ `zenoh-pico/qnx-aarch64` 预编译就位 | 目标机双进程联调待做 |
+| Windows x64（MSVC） | ✅ 已验证（Win32 命名映射，ctest 5/5） | ⏳ 待 `zenoh-c/win-x64` 预编译 | 见 docs/06 |
 
 > 本目录只放方案与骨架，不改动 `../middleware` 与 `../yytools`。`yytools/libyytools/share_memory.cpp` 中已有的 POSIX/SysV 实现作为平台层参考，其“创建/打开 + mmap + 崩溃信号清理”的语义被吸收进 `yyshm` 的 POSIX provider。
 
@@ -17,7 +27,7 @@
 | zenoh-pico **没有** `Z_FEATURE_SHARED_MEMORY`，其 `config.h` 中不存在该宏 | pico 无法使用 `zenoh::ShmProvider` / `ZShmMut` / `Bytes(ZShmMut&&)` |
 | `zenoh-cpp/include/zenoh/api.hxx` 中 `api/shm/shm.hxx` 仅在 `Z_FEATURE_SHARED_MEMORY && Z_FEATURE_UNSTABLE_API` 时包含 | SHM 相关 C++ API 只属于 zenohc 后端 |
 | zenoh-c 的 `Bytes` 在对面不支持 SHM 时会自动回退为普通字节 | Linux 原生 SHM 可以和 pico 节点混跑，只是跨边界会拷贝 |
-| Android 的 `shm_open` / `ASharedMemory_create` 底层是 ashmem，名字不可跨进程寻址 | Android 必须走 **fd 传递**，不能只靠名字 attach |
+| Android（bionic）不暴露 `shm_open`；当前实现的 memfd 段（历史上是 ashmem）名字不可跨进程寻址 | Android 必须走 **fd 传递**，不能只靠名字 attach |
 | QNX 的 POSIX shm 位于 `/dev/shmem`，名字可跨进程 | QNX 首选 **name attach**，fd 传递作为备选 |
 | 同一 SoC 的 Android+Linux 定制共享内存通常无 fd、只有物理地址/事件 | 需要 **无 fd 的 Custom Provider/Attacher 插件** |
 
@@ -43,8 +53,10 @@ yymw/
 ├── docs/
 │   ├── 01-architecture.md        # 分层、平台矩阵、三种 SHM 模式、实施阶段
 │   ├── 02-shm-design.md          # 段布局、跨进程引用计数、分配器、控制面协议、fd 传递
-│   ├── 03-custom-and-build.md    # 第三方 SHM 扩展、构建/交叉编译、测试与风险
-│   └── 04-multicast-discovery.md # PC↔Android 组播自动发现：不填 IP、只按 topic 连接（含五个必踩坑）
+│   ├── 03-custom-and-build.md    # 第三方 SHM 扩展、构建/交叉编译（含 Windows）、测试与风险
+│   ├── 04-multicast-discovery.md # PC↔Android 组播自动发现：不填 IP、只按 topic 连接（含五个必踩坑）
+│   ├── 05-zenoh-backend-build.md # zenoh-cpp 两后端各平台编译指南与踩坑（含 Android arm64 静态库补编）
+│   └── 06-windows-test-report.md # Windows/MSVC 兼容性测试报告：问题发现→修复→复测→遗留问题
 ├── include/
 │   ├── yymw/                      # 统一通信层（类似 libmw 的对外 API）
 │   │   ├── config.h              #   Config + ShmConfig
@@ -103,17 +115,23 @@ yymw/
 │   │   ├── posix/                #   POSIX 共用
 │   │   │   └── fd_channel.cpp    #     AF_UNIX + SCM_RIGHTS
 │   │   ├── linux/                #   Linux/桌面
-│   │   │   └── posix_shm.cpp     #     shm_open 段
+│   │   │   ├── posix_shm.cpp     #     shm_open 段
+│   │   │   └── dmabuf_shm.cpp    #     dma-heap/dmabuf（Linux 内核机制）
 │   │   ├── android/              #   Android
-│   │   │   └── ashmem_shm.cpp    #     ashmem/memfd
+│   │   │   └── ashmem_shm.cpp    #     memfd_create 直调段（不依赖 /dev/ashmem、libandroid）
 │   │   ├── qnx/                  #   QNX
 │   │   │   └── qnx_shm.cpp       #     QnxPosix + TypedMem（MAP_PHYS）
+│   │   ├── windows/              #   Windows（MSVC / MSYS2）
+│   │   │   └── win_shm.cpp       #     CreateFileMapping 命名映射段
 │   │   └── custom/               #   预留：单芯片多系统定制 provider
 ├── examples/
-│   ├── pub_shm.cpp
-│   ├── sub_shm.cpp
+│   ├── pub_shm.cpp / sub_shm.cpp
 │   ├── video_pub.cpp             # 视频帧发布（帧头+校验和）
 │   ├── video_sub.cpp             # 视频帧接收 + refcount 观测
+│   ├── chunked_pub.cpp / chunked_sub.cpp
+│   ├── file_pub.cpp / file_sub.cpp
+│   ├── rpc_server.cpp / rpc_client.cpp
+│   ├── mcast_discovery.cpp       # 组播自动发现示例（docs/04）
 │   └── custom_shm_plugin.cpp
 ├── tests/
 │   ├── test_descriptor.cpp
@@ -121,13 +139,18 @@ yymw/
 │   ├── test_allocator.cpp
 │   ├── test_fd_channel.cpp
 │   ├── test_pool_header.cpp
+│   ├── test_win32_shm.cpp        # 仅 Windows 构建参与
 │   └── test_multiproc.sh
 ├── scripts/
 │   ├── android_shm_test.sh        # Android 双进程 External SHM 验证
-│   └── android_video_shm_test.sh  # Android 1 发 2 收 100 MB 视频帧验证
+│   ├── android_video_shm_test.sh  # Android 1 发 2 收 100 MB 视频帧验证
+│   ├── build_qnx.sh               # QNX aarch64 编译性检查（加载 SDP 环境 + shm-only）
+│   └── build_win.bat              # Windows 构建（shm/full/test/clean 四模式）
 └── cmake/
-    ├── yymwOptions.cmake
-    └── platforms/{linux,qnx,android}.cmake
+    ├── yymwOptions.cmake          # 构建选项、平台默认值、MSVC 选项注入
+    ├── android_zenohpico.cmake    # Android zenoh-pico 集成树定位
+    ├── qnx-aarch64.toolchain.cmake
+    └── qnx_gpp_fix.h              # QNX yvals.h _C2 冲突修复（-include）
 ```
 
 ---
@@ -234,17 +257,22 @@ Linux 实测（2026-11-18）：`--shm external --pool`，4 MB 帧 × 50，50/50 
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/01-architecture.md`](docs/01-architecture.md) | 分层架构、平台矩阵、三种模式时序、实施阶段 |
-| [`docs/02-shm-design.md`](docs/02-shm-design.md) | 段头布局、跨进程引用计数、分配器、控制面协议、fd 传递细节 |
-| [`docs/03-custom-and-build.md`](docs/03-custom-and-build.md) | 第三方 SHM 扩展、构建与交叉编译、测试矩阵、风险清单 |
+| [`docs/01-architecture.md`](docs/01-architecture.md) | 分层架构、平台矩阵（含 Windows）、三种模式时序、实施阶段 |
+| [`docs/02-shm-design.md`](docs/02-shm-design.md) | 段头布局、跨进程引用计数、分配器、控制面协议、fd 传递细节、Win32/QNX 平台补充 |
+| [`docs/03-custom-and-build.md`](docs/03-custom-and-build.md) | 第三方 SHM 扩展、构建与交叉编译（Linux/Android/QNX/Windows）、zenoh 静态链接、测试矩阵、风险清单 |
 | [`docs/04-multicast-discovery.md`](docs/04-multicast-discovery.md) | **PC↔Android 组播自动发现**：不填 IP、只按 topic 连接；pico 端点约束、启动顺序、网卡/路由配置、排障命令 |
+| [`docs/05-zenoh-backend-build.md`](docs/05-zenoh-backend-build.md) | zenoh-cpp 两个后端（zenoh-c / zenoh-pico）在 Linux/QNX/Android 的编译指南与踩坑，含 Android arm64 静态库补编 |
+| [`docs/06-windows-test-report.md`](docs/06-windows-test-report.md) | Windows/MSVC 兼容性测试报告：问题发现 → 修复实施 → 复测结果 → 遗留问题 |
 
 ## 7. 与现有工程的关系
 
 - `middleware/libmw`：提供 `Middleware / Publisher / Subscriber / RpcServer / RpcClient` 的分层与 PIMPL 写法，`yymw` 直接沿用其结构，只增加 SHM 相关能力。
 - `3rdpart/zenoh-cpp/`：本仓库内置的 zenoh 预编译集成树。`CMakeLists.txt` 默认
   `ZENOH_CPP_ROOT=3rdpart/zenoh-cpp`，按 `CMAKE_SYSTEM_NAME` + 架构自动选
-  `zenoh-c/linux-x64`、`zenoh-pico/android-arm64`、`zenoh-pico/qnx-aarch64`；
+  `zenoh-c/linux-x64`、`zenoh-pico/android-arm64`、`zenoh-pico/qnx-aarch64`（Windows 需自备
+  `zenoh-c/win-x64`，缺省时配置期给出提示）；`ZENOH_CPP_PREFER_STATIC=ON`（默认）静态优先链接，
+  产物不依赖 `libzenohc.so` / `libzenohpico.so`。Android arm64 静态库补编见
+  [`docs/05-zenoh-backend-build.md`](docs/05-zenoh-backend-build.md) §7。
   不再依赖 `../middleware`。
 - `yytools/libyytools/share_memory.cpp`：POSIX/SysV 的创建、`mmap`、信号清理逻辑作为 `yyshm::PosixProvider` 的参考；**不直接依赖 yytools，不修改该目录**。
 
@@ -281,12 +309,39 @@ ctest --test-dir build --output-on-failure
 | **Android Pooled，10 帧 burst（8 slot）** | 100/100 × 2，`rc=2/3`，fds 8→6，slot 复用正常 |
 | Android 原始 `ASharedMemory_create` 探测 | 4 MB~1 GB create+mmap OK；2 GB `getSize` 异常，attacher 已回退 `fstat` |
 
+### Windows（MSVC）
+
+环境：Windows 10 / MSVC 19.43（VS2022）/ CMake 3.30 + Ninja。
+
+```bat
+rem 共享内存层 + 单元测试（不依赖 zenoh）
+scripts\build_win.bat test
+
+rem 等价手动命令
+cmake -S . -B build-win -G Ninja -DYYMW_SHM_ONLY=ON -DYYMW_BUILD_TESTS=ON
+cmake --build build-win --parallel
+ctest --test-dir build-win --output-on-failure
+```
+
+| 验证项 | 结果 |
+| --- | --- |
+| `YYMW_SHM_ONLY=ON` 构建（`win_shm.cpp` + 公共层） | 0 error / 0 warning |
+| `test_descriptor` / `test_refcount` / `test_allocator` / `test_pool_header` | 4/4 PASS |
+| `test_win32_shm`（bootstrap → allocate → 按名字 attach → 数据一致 → refcount） | PASS |
+| 全量构建（zenohc 后端） | 需自备 `zenoh-c/win-x64` 预编译；缺省时 CMake 直接给出三种解决方式的提示 |
+
+> MSVC 必加 `/utf-8`（已由 `cmake/yymwOptions.cmake` 统一注入）：源码是无 BOM 的中文注释
+> UTF-8，缺该选项时 MSVC 按 CP936 解码会吞掉换行，导致枚举定义成片语法错误。
+> Windows 侧 SHM 走 `CreateFileMapping` 命名映射 + `OpenFileMapping` 按名字 attach，
+> 无 fd 传递通道（`supports_fd_passing() == false`）。
+
 Android 端实测（设备 `arm64-v8a` / SDK 36，NDK r27d，zenoh-pico）：
 
 ```bash
+# 默认静态链接（ZENOH_CPP_PREFER_STATIC=ON），libyymw.so 已包含 zenoh-pico，
+# 无需推送 libzenohpico.so
 adb push build-android/output/bin/yymw_pub build-android/output/bin/yymw_sub \
          build-android/output/lib/libyymw.so \
-         ../middleware/build/android_src/out_arm64_multicast/install/lib/libzenohpico.so \
          $NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so \
          /data/local/tmp/yymw_android/
 
@@ -343,5 +398,5 @@ cd build/output/bin
 > `--shm disabled` 只关闭**应用层** SHM 分配；zenoh-c 在本机 peer 之间仍可能使用其内部
 > SHM 传输，因此订阅端 `is_shm()` 仍可能为 true，这不影响数据正确性。
 >
-> Android（ashmem + fd）与 QNX（`/dev/shmem`）路径已按平台条件编译隔离，
-> 需在对应 NDK / QNX 工具链下构建后按 `docs/03-custom-and-build.md` 的矩阵验证。
+> Android（memfd + fd）与 QNX（`/dev/shmem`）与 Windows（Win32 命名映射）路径已按平台条件编译隔离，
+> 需在对应 NDK / QNX 工具链 / MSVC 下构建后按 `docs/03-custom-and-build.md` 的矩阵验证。

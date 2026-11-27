@@ -65,7 +65,11 @@ if(NOT TARGET __zenohc_static)
 endif()
 
 if(NOT TARGET zenohc::lib)
-    if(ON)
+    # 静态优先：默认部署不携带 zenoh 运行库；ZENOH_CPP_PREFER_STATIC=OFF 可退回动态
+    if(NOT DEFINED ZENOH_CPP_PREFER_STATIC)
+        set(ZENOH_CPP_PREFER_STATIC ON)
+    endif()
+    if(NOT ZENOH_CPP_PREFER_STATIC)
         add_library(zenohc::lib ALIAS __zenohc_shared)
     else()
         add_library(zenohc::lib ALIAS __zenohc_static)

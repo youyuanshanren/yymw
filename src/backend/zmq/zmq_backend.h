@@ -1,10 +1,10 @@
 #pragma once
 
-#if defined( YYMW_HAS_ZMQ )
+#if defined(YYMW_HAS_ZMQ)
 
-#include <memory>
+#    include <memory>
 
-#include "../../backend_base.h"
+#    include "../../backend_base.h"
 
 namespace yymw {
 
@@ -19,7 +19,7 @@ namespace yymw {
  * 说明：示例后端不支持 SHM（shm_provider() 返回 nullptr），
  * 应用层的 borrow() 会自动回退到堆拷贝，行为仍然正确。
  ************************************************************************/
-std::unique_ptr<IBackendManager> create_zmq_backend( const Config& config );
+std::unique_ptr<IBackendManager> create_zmq_backend(const Config& config);
 
 }  // namespace yymw
 

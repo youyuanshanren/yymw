@@ -4,20 +4,19 @@
 
 namespace yymw {
 
-Subscriber::Subscriber( std::unique_ptr<ISubscriberBackend> backend )
-    : impl_( std::move( backend ) )
+Subscriber::Subscriber(std::unique_ptr<ISubscriberBackend> backend)
+    : impl_(std::move(backend))
 {
 }
 
 Subscriber::~Subscriber() = default;
 
-Subscriber::Subscriber( Subscriber&& ) noexcept            = default;
-Subscriber& Subscriber::operator=( Subscriber&& ) noexcept = default;
+Subscriber::Subscriber(Subscriber&&) noexcept = default;
+Subscriber& Subscriber::operator=(Subscriber&&) noexcept = default;
 
 void Subscriber::shutdown()
 {
-    if ( impl_ )
-    {
+    if (impl_) {
         impl_->shutdown();
         impl_.reset();
     }

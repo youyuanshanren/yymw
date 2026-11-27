@@ -19,22 +19,24 @@ public:
     virtual ~EventNotifier() = default;
 
     /// 触发事件（非阻塞）
-    virtual bool signal( std::uint64_t event_id ) = 0;
+    virtual bool signal(std::uint64_t event_id) = 0;
 
     /// 等待事件，返回 true 表示被触发，false 表示超时/错误
-    virtual bool wait( std::uint64_t event_id, std::uint32_t timeout_ms ) = 0;
+    virtual bool wait(std::uint64_t event_id, std::uint32_t timeout_ms) = 0;
 
     /// 非阻塞检查
-    virtual bool try_wait( std::uint64_t event_id ) = 0;
+    virtual bool try_wait(std::uint64_t event_id) = 0;
 };
 
 /// 默认空实现：不做任何同步，依赖控制面消息本身作为事件
 class NoopEventNotifier final : public EventNotifier
 {
 public:
-    bool signal( std::uint64_t ) override { return true; }
-    bool wait( std::uint64_t, std::uint32_t ) override { return true; }
-    bool try_wait( std::uint64_t ) override { return true; }
+    bool signal(std::uint64_t) override { return true; }
+
+    bool wait(std::uint64_t, std::uint32_t) override { return true; }
+
+    bool try_wait(std::uint64_t) override { return true; }
 };
 
 using EventNotifierPtr = std::shared_ptr<EventNotifier>;

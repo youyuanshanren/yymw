@@ -57,6 +57,19 @@ set(ZENOH_CPP_ROOT
 if(YYMW_SHM_ONLY)
     message(STATUS "[yymw] shm-only build: zenoh backend skipped")
 else()
+    # Windows 预编译树目前不含 win-x64：提前给出可执行的提示，
+    # 避免用户直接撞上 zenoh-cppConfig.cmake 的 "no backend found"。
+    if(WIN32
+       AND NOT EXISTS "${ZENOH_CPP_ROOT}/zenoh-c/win-x64/lib/cmake/zenohc/zenohcConfig.cmake"
+       AND NOT EXISTS "${ZENOH_CPP_ROOT}/zenoh-pico/win-x64/lib/cmake/zenohpico/zenohpicoConfig.cmake")
+        message(FATAL_ERROR
+            "[yymw] Windows 缺少 zenoh 预编译后端（${ZENOH_CPP_ROOT}/zenoh-c|zenoh-pico/win-x64）。\n"
+            "       三种解决方式：\n"
+            "         1) 仅构建共享内存层：-DYYMW_SHM_ONLY=ON\n"
+            "         2) 把 Windows 版 zenoh-c 按 <root>/zenoh-c/win-x64 的目录布局放好\n"
+            "         3) 把 ZENOH_CPP_ROOT 指到自备的 zenoh-cpp 集成树：-DZENOH_CPP_ROOT=<path>")
+    endif()
+
     # 注意：Android NDK 工具链把 CMAKE_FIND_ROOT_PATH_MODE_PACKAGE 设为 ONLY，
     # find_package 只搜 sysroot。仓库内的配置目录必须同时加进 CMAKE_FIND_ROOT_PATH，
     # 并显式给出 <pkg>_DIR，交叉编译时才能发现。
@@ -66,9 +79,21 @@ else()
     find_package(zenoh-cpp REQUIRED)
 endif()
 
+if(WIN32)
+    set(YYMW_PLATFORM_DESC "windows")
+elseif(ANDROID)
+    set(YYMW_PLATFORM_DESC "android")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+    set(YYMW_PLATFORM_DESC "qnx")
+else()
+    set(YYMW_PLATFORM_DESC "${CMAKE_SYSTEM_NAME}")
+endif()
+
+message(STATUS "[yymw] platform  : ${YYMW_PLATFORM_DESC} / ${CMAKE_SYSTEM_PROCESSOR}")
 message(STATUS "[yymw] backend   : ${YYMW_BACKEND}")
 message(STATUS "[yymw] shm native : ${YYMW_SHM_NATIVE}")
 message(STATUS "[yymw] shm posix  : ${YYMW_SHM_POSIX}")
+message(STATUS "[yymw] shm win32  : ${YYMW_SHM_WIN32}")
 message(STATUS "[yymw] shm ashmem : ${YYMW_SHM_ASHMEM}")
 message(STATUS "[yymw] fd channel : ${YYMW_SHM_FD_CHANNEL}")
 

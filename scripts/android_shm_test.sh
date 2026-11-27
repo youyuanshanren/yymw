@@ -16,7 +16,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 
 NDK="${ANDROID_NDK_HOME:-/home/wangyongliang/android/ndk/android-ndk-r27d}"
-PICO_ROOT="${YYMW_ZENOH_PICO_ROOT:-$(cd "$ROOT/../middleware/build/android_src/out_arm64_multicast/install" && pwd)}"
+PICO_ROOT="${YYMW_ZENOH_PICO_ROOT:-$ROOT/3rdpart/zenoh-cpp/zenoh-pico/android-arm64}"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build-android}"
 DEVICE_DIR="${DEVICE_DIR:-/data/local/tmp/yymw_android}"
 PORT="${PORT:-17475}"
@@ -34,7 +34,6 @@ adb push \
     "$BUILD_DIR/output/bin/yymw_pub" \
     "$BUILD_DIR/output/bin/yymw_sub" \
     "$BUILD_DIR/output/lib/libyymw.so" \
-    "$PICO_ROOT/lib/libzenohpico.so" \
     "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
     "$DEVICE_DIR/" >/dev/null
 

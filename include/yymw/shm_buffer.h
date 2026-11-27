@@ -6,8 +6,8 @@
 #include <memory>
 #include <string>
 
-#include "yyshm/protocol.h"
 #include "yymw/export.h"
+#include "yyshm/protocol.h"
 
 namespace yyshm {
 class Provider;
@@ -43,10 +43,10 @@ public:
     ShmBuffer();
     ~ShmBuffer();
 
-    ShmBuffer( const ShmBuffer& )            = delete;
-    ShmBuffer& operator=( const ShmBuffer& ) = delete;
-    ShmBuffer( ShmBuffer&& ) noexcept;
-    ShmBuffer& operator=( ShmBuffer&& ) noexcept;
+    ShmBuffer(const ShmBuffer&) = delete;
+    ShmBuffer& operator=(const ShmBuffer&) = delete;
+    ShmBuffer(ShmBuffer&&) noexcept;
+    ShmBuffer& operator=(ShmBuffer&&) noexcept;
 
     [[nodiscard]] bool valid() const;
 
@@ -66,7 +66,7 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 
-    explicit ShmBuffer( std::unique_ptr<Impl> impl );
+    explicit ShmBuffer(std::unique_ptr<Impl> impl);
 
     friend struct detail::ShmBufferAccess;
     friend class Publisher;
@@ -77,26 +77,20 @@ namespace detail {
 /// 内部构造/拆解入口，供 Publisher 与 zenoh 后端使用
 struct YYMW_API ShmBufferAccess
 {
-    static ShmBuffer make_heap( std::size_t size );
+    static ShmBuffer make_heap(std::size_t size);
 
-    static ShmBuffer make_shm( yyshm::Provider& provider,
-                               std::size_t size,
-                               std::string* err );
+    static ShmBuffer make_shm(yyshm::Provider& provider, std::size_t size, std::string* err);
 
     /// Native 模式：包装 zenoh::ZShmMut（类型擦除为 shared_ptr<void>）
-    static ShmBuffer make_native( std::size_t size,
-                                  void* data,
-                                  std::shared_ptr<void> owner,
-                                  std::function<void()> release_fn );
+    static ShmBuffer make_native(std::size_t size, void* data, std::shared_ptr<void> owner,
+                                 std::function<void()> release_fn);
 
     /// 取出底层段与偏移（不转移所有权，仅用于发送时构造描述符）
-    static bool inspect( const ShmBuffer& buf,
-                         yyshm::Descriptor* out_desc,
-                         void** out_data,
-                         std::size_t* out_len );
+    static bool inspect(const ShmBuffer& buf, yyshm::Descriptor* out_desc, void** out_data,
+                        std::size_t* out_len);
 
     /// Native 模式下返回底层 ZShmMut*；其他模式返回 nullptr
-    static void* native_handle( const ShmBuffer& buf );
+    static void* native_handle(const ShmBuffer& buf);
 };
 
 }  // namespace detail

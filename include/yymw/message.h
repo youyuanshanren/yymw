@@ -6,9 +6,9 @@
 #include <string>
 #include <utility>
 
+#include "yymw/export.h"
 #include "yyshm/descriptor.h"
 #include "yyshm/segment.h"
-#include "yymw/export.h"
 
 namespace yymw {
 
@@ -29,10 +29,10 @@ public:
     Message();
     ~Message();
 
-    Message( const Message& );
-    Message& operator=( const Message& );
-    Message( Message&& ) noexcept;
-    Message& operator=( Message&& ) noexcept;
+    Message(const Message&);
+    Message& operator=(const Message&);
+    Message(Message&&) noexcept;
+    Message& operator=(Message&&) noexcept;
 
     /// 载荷起始地址
     [[nodiscard]] const void* data() const;
@@ -62,17 +62,11 @@ public:
     // 构造入口（内部使用）
     // ------------------------------------------------------------------
 
-    static Message make_copy( const void* data,
-                              std::size_t size,
-                              std::string sender,
-                              std::uint64_t msg_id = 0 );
+    static Message make_copy(const void* data, std::size_t size, std::string sender,
+                             std::uint64_t msg_id = 0);
 
-    static Message make_shm( yyshm::SegmentPtr segment,
-                             std::size_t offset,
-                             std::size_t length,
-                             std::string sender,
-                             std::uint64_t msg_id = 0,
-                             bool native = false );
+    static Message make_shm(yyshm::SegmentPtr segment, std::size_t offset, std::size_t length,
+                            std::string sender, std::uint64_t msg_id = 0, bool native = false);
 
     static Message make_invalid();
 
@@ -81,6 +75,6 @@ private:
     std::shared_ptr<Impl> impl_;
 };
 
-using MessageCallback = void ( * )( const Message& );
+using MessageCallback = void (*)(const Message&);
 
 }  // namespace yymw

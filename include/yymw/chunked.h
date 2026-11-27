@@ -58,26 +58,28 @@ namespace chunked {
 // 分块协议头。固定 48 字节，小端；跨架构不依赖结构体对齐差异：
 // 使用 #pragma pack(1) + static_assert(sizeof == 48)。
 #pragma pack(push, 1)
+
 struct Header
 {
-    uint32_t magic;        // 'Z','C','K','1' = 0x314B435A
-    uint16_t version;      // 1
-    uint16_t header_size;  // sizeof(Header)
-    uint64_t frame_id;     // 帧序号，发布端单调递增
-    uint32_t chunk_count;  // 本帧分块总数
-    uint32_t chunk_index;  // 当前分块下标 [0, chunk_count)
-    uint64_t total_size;   // 整帧字节数
-    uint64_t offset;       // 当前分块在整帧中的偏移
-    uint32_t payload_size; // 当前分块数据字节数
-    uint32_t flags;        // bit0: 最后一个分块
+    uint32_t magic;         // 'Z','C','K','1' = 0x314B435A
+    uint16_t version;       // 1
+    uint16_t header_size;   // sizeof(Header)
+    uint64_t frame_id;      // 帧序号，发布端单调递增
+    uint32_t chunk_count;   // 本帧分块总数
+    uint32_t chunk_index;   // 当前分块下标 [0, chunk_count)
+    uint64_t total_size;    // 整帧字节数
+    uint64_t offset;        // 当前分块在整帧中的偏移
+    uint32_t payload_size;  // 当前分块数据字节数
+    uint32_t flags;         // bit0: 最后一个分块
 };
+
 #pragma pack(pop)
 
 static_assert(sizeof(Header) == 48, "chunked::Header 必须是 48 字节");
 
-constexpr uint32_t kMagic       = 0x314B435Au;  // "ZCK1"
-constexpr uint16_t kVersion     = 1;
-constexpr uint32_t kFlagLast    = 1u << 0;
+constexpr uint32_t kMagic = 0x314B435Au;  // "ZCK1"
+constexpr uint16_t kVersion = 1;
+constexpr uint32_t kFlagLast = 1u << 0;
 
 }  // namespace chunked
 
@@ -107,7 +109,7 @@ struct ChunkSubscriberOptions
     // 所有在途帧缓冲总字节上限
     std::size_t max_buffered_bytes = 256ull << 20;  // 256 MiB
     // 单帧最大字节数（安全阀，防止异常头导致巨量分配）
-    std::size_t max_frame_bytes = 512ull << 20;     // 512 MiB
+    std::size_t max_frame_bytes = 512ull << 20;  // 512 MiB
     // 每收到 N 个分块回调一次进度；0 = 关闭
     std::uint32_t progress_every_chunks = 0;
     // 或者距上次进度超过 N 毫秒回调一次；0 = 关闭
@@ -123,22 +125,20 @@ struct ChunkSubscriberOptions
 class ChunkedPublisher
 {
 public:
-    explicit ChunkedPublisher(
-        Publisher& pub,
-        const ChunkPublisherOptions& opt = ChunkPublisherOptions() )
-        : pub_( pub ), opt_( opt )
+    explicit ChunkedPublisher(Publisher& pub,
+                              const ChunkPublisherOptions& opt = ChunkPublisherOptions())
+        : pub_(pub)
+        , opt_(opt)
     {
-        if ( opt_.chunk_size < 4096 )
-        {
+        if (opt_.chunk_size < 4096) {
             opt_.chunk_size = 4096;
         }
         // 上限兜底：chunk + 协议头 + keyexpr 必须小于 pico 的
         // Z_FRAG_MAX_SIZE（当前 1 MiB）。留 64 KiB 余量，避免贴边失败。
-        if ( opt_.chunk_size > ( 1u << 20 ) - ( 64u << 10 ) )
-        {
-            opt_.chunk_size = ( 1u << 20 ) - ( 64u << 10 );
+        if (opt_.chunk_size > (1u << 20) - (64u << 10)) {
+            opt_.chunk_size = (1u << 20) - (64u << 10);
         }
-        next_frame_id_.store( 1, std::memory_order_relaxed );
+        next_frame_id_.store(1, std::memory_order_relaxed);
     }
 
     /********************************************************************
@@ -147,17 +147,11 @@ public:
      * publish() 是阻塞的，大帧期间没有日志会让人误以为卡死。
      * 设置本回调后，每发送 progress_every_chunks 个分块回调一次。
      ********************************************************************/
-    using ProgressHandler = std::function<void(
-        std::uint64_t frame_id,
-        std::uint32_t sent_chunks,
-        std::uint32_t total_chunks,
-        std::uint64_t sent_bytes,
-        std::uint64_t total_size )>;
+    using ProgressHandler = std::function<void(std::uint64_t frame_id, std::uint32_t sent_chunks,
+                                               std::uint32_t total_chunks, std::uint64_t sent_bytes,
+                                               std::uint64_t total_size)>;
 
-    void set_progress_handler( ProgressHandler h )
-    {
-        progress_ = std::move( h );
-    }
+    void set_progress_handler(ProgressHandler h) { progress_ = std::move(h); }
 
     /********************************************************************
      * @brief 发布一整帧（任意大小）
@@ -166,111 +160,100 @@ public:
      * 注意：返回 true 只代表本地提交成功，不保证对端一定收齐（best effort）。
      * 接收端收不齐会整帧丢弃并计数。
      ********************************************************************/
-    bool publish( const void* data, std::size_t size )
+    bool publish(const void* data, std::size_t size)
     {
-        if ( data == nullptr || size == 0 )
-        {
+        if (data == nullptr || size == 0) {
             return false;
         }
 
         const std::size_t chunk_size = opt_.chunk_size;
-        const std::size_t chunk_count =
-            ( size + chunk_size - 1 ) / chunk_size;
-        if ( chunk_count == 0 || chunk_count > 0xFFFFFFFFull )
-        {
+        const std::size_t chunk_count = (size + chunk_size - 1) / chunk_size;
+        if (chunk_count == 0 || chunk_count > 0xFFFFFFFFull) {
             return false;
         }
 
         // 整帧 -> 分块。frame_id 单调递增，接收端据此区分帧。
-        const uint64_t frame_id =
-            next_frame_id_.fetch_add( 1, std::memory_order_relaxed );
+        const uint64_t frame_id = next_frame_id_.fetch_add(1, std::memory_order_relaxed);
 
-        const auto* base = static_cast<const uint8_t*>( data );
-        for ( std::size_t i = 0; i < chunk_count; ++i )
-        {
+        const auto* base = static_cast<const uint8_t*>(data);
+        for (std::size_t i = 0; i < chunk_count; ++i) {
             const std::size_t offset = i * chunk_size;
-            const std::size_t len    = std::min( chunk_size, size - offset );
+            const std::size_t len = std::min(chunk_size, size - offset);
 
-            const std::size_t total = sizeof( chunked::Header ) + len;
-            ShmBuffer buf = pub_.borrow( total );
-            if ( !buf.valid() || buf.size() < total )
-            {
+            const std::size_t total = sizeof(chunked::Header) + len;
+            ShmBuffer buf = pub_.borrow(total);
+            if (!buf.valid() || buf.size() < total) {
                 ++failed_chunks_;
                 return false;
             }
 
             chunked::Header h{};
-            h.magic        = chunked::kMagic;
-            h.version      = chunked::kVersion;
-            h.header_size  = static_cast<uint16_t>( sizeof( chunked::Header ) );
-            h.frame_id     = frame_id;
-            h.chunk_count  = static_cast<uint32_t>( chunk_count );
-            h.chunk_index  = static_cast<uint32_t>( i );
-            h.total_size   = static_cast<uint64_t>( size );
-            h.offset       = static_cast<uint64_t>( offset );
-            h.payload_size = static_cast<uint32_t>( len );
-            h.flags        = ( i + 1 == chunk_count ) ? chunked::kFlagLast : 0u;
+            h.magic = chunked::kMagic;
+            h.version = chunked::kVersion;
+            h.header_size = static_cast<uint16_t>(sizeof(chunked::Header));
+            h.frame_id = frame_id;
+            h.chunk_count = static_cast<uint32_t>(chunk_count);
+            h.chunk_index = static_cast<uint32_t>(i);
+            h.total_size = static_cast<uint64_t>(size);
+            h.offset = static_cast<uint64_t>(offset);
+            h.payload_size = static_cast<uint32_t>(len);
+            h.flags = (i + 1 == chunk_count) ? chunked::kFlagLast : 0u;
 
-            std::memcpy( buf.data(), &h, sizeof( h ) );
-            std::memcpy( static_cast<uint8_t*>( buf.data() ) + sizeof( h ),
-                         base + offset, len );
+            std::memcpy(buf.data(), &h, sizeof(h));
+            std::memcpy(static_cast<uint8_t*>(buf.data()) + sizeof(h), base + offset, len);
 
-            if ( !pub_.publish( std::move( buf ) ) )
-            {
+            if (!pub_.publish(std::move(buf))) {
                 ++failed_chunks_;
                 return false;
             }
             ++published_chunks_;
 
-            if ( progress_ && opt_.progress_every_chunks > 0
-                 && ( ( i + 1 ) % opt_.progress_every_chunks == 0
-                      || i + 1 == chunk_count ) )
-            {
-                progress_( frame_id,
-                           static_cast<std::uint32_t>( i + 1 ),
-                           static_cast<std::uint32_t>( chunk_count ),
-                           static_cast<std::uint64_t>( offset + len ),
-                           static_cast<std::uint64_t>( size ) );
+            if (progress_ && opt_.progress_every_chunks > 0 &&
+                ((i + 1) % opt_.progress_every_chunks == 0 || i + 1 == chunk_count)) {
+                progress_(frame_id, static_cast<std::uint32_t>(i + 1),
+                          static_cast<std::uint32_t>(chunk_count),
+                          static_cast<std::uint64_t>(offset + len),
+                          static_cast<std::uint64_t>(size));
             }
 
-            if ( opt_.yield_between_chunks )
-            {
+            if (opt_.yield_between_chunks) {
                 std::this_thread::yield();
             }
         }
 
         ++published_frames_;
-        published_bytes_.fetch_add( size, std::memory_order_relaxed );
+        published_bytes_.fetch_add(size, std::memory_order_relaxed);
         return true;
     }
 
-    bool publish( const std::string& data )
-    {
-        return publish( data.data(), data.size() );
-    }
+    bool publish(const std::string& data) { return publish(data.data(), data.size()); }
 
     /// 最近一次 publish 使用的 frame_id（用于和接收端 ACK 对齐）
     std::uint64_t last_frame_id() const
     {
-        return next_frame_id_.load( std::memory_order_relaxed ) - 1;
+        return next_frame_id_.load(std::memory_order_relaxed) - 1;
     }
 
     // ---- 统计 ----
     std::uint64_t published_frames() const { return published_frames_.load(); }
+
     std::uint64_t published_chunks() const { return published_chunks_.load(); }
-    std::uint64_t published_bytes()  const { return published_bytes_.load(); }
-    std::uint64_t failed_chunks()    const { return failed_chunks_.load(); }
-    std::size_t   chunk_size()       const { return opt_.chunk_size; }
+
+    std::uint64_t published_bytes() const { return published_bytes_.load(); }
+
+    std::uint64_t failed_chunks() const { return failed_chunks_.load(); }
+
+    std::size_t chunk_size() const { return opt_.chunk_size; }
 
 private:
-    Publisher&             pub_;
-    ChunkPublisherOptions  opt_;
-    ProgressHandler        progress_;
-    std::atomic<uint64_t>  next_frame_id_{ 1 };
-    std::atomic<uint64_t>  published_frames_{ 0 };
-    std::atomic<uint64_t>  published_chunks_{ 0 };
-    std::atomic<uint64_t>  published_bytes_{ 0 };
-    std::atomic<uint64_t>  failed_chunks_{ 0 };
+    Publisher& pub_;
+    ChunkPublisherOptions opt_;
+    ProgressHandler progress_;
+    std::atomic<uint64_t> next_frame_id_{1};
+    std::atomic<uint64_t> published_frames_{0};
+    std::atomic<uint64_t> published_chunks_{0};
+    std::atomic<uint64_t> published_bytes_{0};
+    std::atomic<uint64_t> failed_chunks_{0};
 };
 
 /************************************************************************
@@ -283,8 +266,7 @@ class ChunkedSubscriber
 {
 public:
     // frame_id：发布端单调帧号；data/size：完整一帧，仅在回调期间有效
-    using FrameHandler =
-        std::function<void( uint64_t frame_id, const void* data, std::size_t size )>;
+    using FrameHandler = std::function<void(uint64_t frame_id, const void* data, std::size_t size)>;
 
     /********************************************************************
      * @brief 接收进度回调（可选）
@@ -292,42 +274,32 @@ public:
      * 大帧要几十秒才能收齐，期间没有任何回调会让人误判为卡死。
      * 设置后按 progress_every_chunks / progress_every_ms 触发。
      ********************************************************************/
-    using ProgressHandler = std::function<void(
-        std::uint64_t frame_id,
-        std::uint32_t got_chunks,
-        std::uint32_t total_chunks,
-        std::uint64_t got_bytes,
-        std::uint64_t total_size )>;
+    using ProgressHandler = std::function<void(std::uint64_t frame_id, std::uint32_t got_chunks,
+                                               std::uint32_t total_chunks, std::uint64_t got_bytes,
+                                               std::uint64_t total_size)>;
 
-    void set_progress_handler( ProgressHandler h )
-    {
-        progress_ = std::move( h );
-    }
+    void set_progress_handler(ProgressHandler h) { progress_ = std::move(h); }
 
-    ChunkedSubscriber( Middleware& mw,
-                       const std::string& topic,
-                       FrameHandler handler,
-                       const ChunkSubscriberOptions& opt = ChunkSubscriberOptions() )
-        : handler_( std::move( handler ) ), opt_( opt )
+    ChunkedSubscriber(Middleware& mw, const std::string& topic, FrameHandler handler,
+                      const ChunkSubscriberOptions& opt = ChunkSubscriberOptions())
+        : handler_(std::move(handler))
+        , opt_(opt)
     {
-        sub_ = mw.create_subscriber(
-            topic,
-            [this]( const Message& msg ) { on_message( msg ); } );
+        sub_ = mw.create_subscriber(topic, [this](const Message& msg) { on_message(msg); });
     }
 
     ~ChunkedSubscriber() { shutdown(); }
 
-    ChunkedSubscriber( const ChunkedSubscriber& )            = delete;
-    ChunkedSubscriber& operator=( const ChunkedSubscriber& ) = delete;
+    ChunkedSubscriber(const ChunkedSubscriber&) = delete;
+    ChunkedSubscriber& operator=(const ChunkedSubscriber&) = delete;
 
     void shutdown()
     {
-        if ( sub_ )
-        {
+        if (sub_) {
             sub_->shutdown();
             sub_.reset();
         }
-        std::lock_guard<std::mutex> lk( mutex_ );
+        std::lock_guard<std::mutex> lk(mutex_);
         frames_.clear();
         buffered_bytes_ = 0;
     }
@@ -342,21 +314,28 @@ public:
      ********************************************************************/
     void purge_expired()
     {
-        std::lock_guard<std::mutex> lk( mutex_ );
-        purge_expired_locked( std::chrono::steady_clock::now() );
+        std::lock_guard<std::mutex> lk(mutex_);
+        purge_expired_locked(std::chrono::steady_clock::now());
     }
 
     // ---- 统计 ----
-    std::uint64_t received_frames()      const { return received_frames_.load(); }
-    std::uint64_t received_chunks()      const { return received_chunks_.load(); }
-    std::uint64_t received_bytes()       const { return received_bytes_.load(); }
-    std::uint64_t dropped_frames()       const { return dropped_frames_.load(); }
-    std::uint64_t dropped_chunks()       const { return dropped_chunks_.load(); }
-    std::uint64_t duplicate_chunks()     const { return duplicate_chunks_.load(); }
-    std::uint64_t malformed_chunks()     const { return malformed_chunks_.load(); }
-    std::size_t   inflight_frames()      const
+    std::uint64_t received_frames() const { return received_frames_.load(); }
+
+    std::uint64_t received_chunks() const { return received_chunks_.load(); }
+
+    std::uint64_t received_bytes() const { return received_bytes_.load(); }
+
+    std::uint64_t dropped_frames() const { return dropped_frames_.load(); }
+
+    std::uint64_t dropped_chunks() const { return dropped_chunks_.load(); }
+
+    std::uint64_t duplicate_chunks() const { return duplicate_chunks_.load(); }
+
+    std::uint64_t malformed_chunks() const { return malformed_chunks_.load(); }
+
+    std::size_t inflight_frames() const
     {
-        std::lock_guard<std::mutex> lk( mutex_ );
+        std::lock_guard<std::mutex> lk(mutex_);
         return frames_.size();
     }
 
@@ -364,122 +343,103 @@ private:
     struct FrameState
     {
         std::vector<uint8_t> buffer;
-        std::vector<uint8_t> seen;      // 每块 1 字节标记，简单可靠
-        std::uint32_t        got = 0;
-        std::uint32_t        chunk_count = 0;
-        std::uint64_t        total_size = 0;
-        std::uint64_t        received_bytes = 0;
+        std::vector<uint8_t> seen;  // 每块 1 字节标记，简单可靠
+        std::uint32_t got = 0;
+        std::uint32_t chunk_count = 0;
+        std::uint64_t total_size = 0;
+        std::uint64_t received_bytes = 0;
         std::chrono::steady_clock::time_point first_seen;
         std::chrono::steady_clock::time_point last_progress;
     };
 
-    bool should_emit_progress( const FrameState& st,
-                              std::chrono::steady_clock::time_point now ) const
+    bool should_emit_progress(const FrameState& st, std::chrono::steady_clock::time_point now) const
     {
-        if ( !progress_ )
-        {
+        if (!progress_) {
             return false;
         }
-        if ( st.got == 1 )
-        {
+        if (st.got == 1) {
             return true;
         }
-        if ( opt_.progress_every_chunks > 0
-             && ( st.got % opt_.progress_every_chunks ) == 0 )
-        {
+        if (opt_.progress_every_chunks > 0 && (st.got % opt_.progress_every_chunks) == 0) {
             return true;
         }
-        if ( opt_.progress_every_ms > 0
-             && now - st.last_progress
-                    >= std::chrono::milliseconds( opt_.progress_every_ms ) )
-        {
+        if (opt_.progress_every_ms > 0 &&
+            now - st.last_progress >= std::chrono::milliseconds(opt_.progress_every_ms)) {
             return true;
         }
         return false;
     }
 
-    void on_message( const Message& msg )
+    void on_message(const Message& msg)
     {
-        const auto* raw  = static_cast<const uint8_t*>( msg.data() );
-        const auto  size = msg.size();
-        if ( raw == nullptr || size < sizeof( chunked::Header ) )
-        {
+        const auto* raw = static_cast<const uint8_t*>(msg.data());
+        const auto size = msg.size();
+        if (raw == nullptr || size < sizeof(chunked::Header)) {
             ++malformed_chunks_;
             return;
         }
 
         chunked::Header h{};
-        std::memcpy( &h, raw, sizeof( h ) );
-        if ( h.magic != chunked::kMagic
-             || h.version != chunked::kVersion
-             || h.header_size != sizeof( chunked::Header )
-             || h.chunk_count == 0
-             || h.chunk_index >= h.chunk_count
-             || h.total_size == 0
-             || h.payload_size > size - sizeof( chunked::Header )
-             || h.offset > h.total_size
-             || h.offset + h.payload_size > h.total_size )
-        {
+        std::memcpy(&h, raw, sizeof(h));
+        if (h.magic != chunked::kMagic || h.version != chunked::kVersion ||
+            h.header_size != sizeof(chunked::Header) || h.chunk_count == 0 ||
+            h.chunk_index >= h.chunk_count || h.total_size == 0 ||
+            h.payload_size > size - sizeof(chunked::Header) || h.offset > h.total_size ||
+            h.offset + h.payload_size > h.total_size) {
             ++malformed_chunks_;
             return;
         }
 
         const auto now = std::chrono::steady_clock::now();
 
-        std::vector<uint8_t> completed;   // 收齐后移出，避免持锁回调
-        std::uint64_t        frame_id = h.frame_id;
+        std::vector<uint8_t> completed;  // 收齐后移出，避免持锁回调
+        std::uint64_t frame_id = h.frame_id;
 
-        bool          has_progress    = false;
-        std::uint32_t pg_got          = 0;
-        std::uint32_t pg_total        = 0;
-        std::uint64_t pg_bytes        = 0;
-        std::uint64_t pg_total_bytes  = 0;
+        bool has_progress = false;
+        std::uint32_t pg_got = 0;
+        std::uint32_t pg_total = 0;
+        std::uint64_t pg_bytes = 0;
+        std::uint64_t pg_total_bytes = 0;
 
         {
-            std::lock_guard<std::mutex> lk( mutex_ );
-            purge_expired_locked( now );
+            std::lock_guard<std::mutex> lk(mutex_);
+            purge_expired_locked(now);
 
-            if ( h.total_size > opt_.max_frame_bytes )
-            {
+            if (h.total_size > opt_.max_frame_bytes) {
                 ++dropped_frames_;
                 return;
             }
 
-            auto it = frames_.find( h.frame_id );
-            if ( it == frames_.end() )
-            {
+            auto it = frames_.find(h.frame_id);
+            if (it == frames_.end()) {
                 // 新帧：先保证在途数量与总内存不超限
-                while ( !frames_.empty()
-                        && ( frames_.size() >= opt_.max_inflight_frames
-                             || buffered_bytes_ + h.total_size
-                                    > opt_.max_buffered_bytes ) )
-                {
+                while (!frames_.empty() &&
+                       (frames_.size() >= opt_.max_inflight_frames ||
+                        buffered_bytes_ + h.total_size > opt_.max_buffered_bytes)) {
                     evict_oldest_locked();
                 }
 
                 FrameState st;
-                st.buffer.assign( h.total_size, 0 );
-                st.seen.assign( h.chunk_count, 0 );
+                st.buffer.assign(h.total_size, 0);
+                st.seen.assign(h.chunk_count, 0);
                 st.chunk_count = h.chunk_count;
-                st.total_size  = h.total_size;
-                st.first_seen  = now;
+                st.total_size = h.total_size;
+                st.first_seen = now;
                 st.last_progress = now;
                 buffered_bytes_ += h.total_size;
-                it = frames_.emplace( h.frame_id, std::move( st ) ).first;
+                it = frames_.emplace(h.frame_id, std::move(st)).first;
             }
             FrameState& st = it->second;
 
             // 头部一致性检查：同一帧的所有分块必须声明相同的 count/total
-            if ( st.chunk_count != h.chunk_count || st.total_size != h.total_size )
-            {
+            if (st.chunk_count != h.chunk_count || st.total_size != h.total_size) {
                 ++malformed_chunks_;
                 return;
             }
 
             ++received_chunks_;
 
-            if ( st.seen[h.chunk_index] != 0 )
-            {
+            if (st.seen[h.chunk_index] != 0) {
                 ++duplicate_chunks_;
                 return;
             }
@@ -487,59 +447,47 @@ private:
             ++st.got;
             st.received_bytes += h.payload_size;
 
-            std::memcpy( st.buffer.data() + h.offset,
-                         raw + sizeof( chunked::Header ),
-                         h.payload_size );
+            std::memcpy(st.buffer.data() + h.offset, raw + sizeof(chunked::Header), h.payload_size);
 
-            if ( st.got == st.chunk_count )
-            {
-                completed = std::move( st.buffer );
+            if (st.got == st.chunk_count) {
+                completed = std::move(st.buffer);
                 buffered_bytes_ -= st.total_size;
-                frames_.erase( it );
-            }
-            else if ( should_emit_progress( st, now ) )
-            {
-                has_progress   = true;
-                pg_got         = st.got;
-                pg_total       = st.chunk_count;
-                pg_bytes       = st.received_bytes;
+                frames_.erase(it);
+            } else if (should_emit_progress(st, now)) {
+                has_progress = true;
+                pg_got = st.got;
+                pg_total = st.chunk_count;
+                pg_bytes = st.received_bytes;
                 pg_total_bytes = st.total_size;
                 st.last_progress = now;
             }
         }
 
         // 锁外回调，避免用户回调里再调用统计/发布造成死锁
-        if ( has_progress )
-        {
-            progress_( frame_id, pg_got, pg_total, pg_bytes, pg_total_bytes );
+        if (has_progress) {
+            progress_(frame_id, pg_got, pg_total, pg_bytes, pg_total_bytes);
         }
 
-        if ( completed.empty() )
-        {
+        if (completed.empty()) {
             return;  // 未收齐，等后续分块
         }
 
         ++received_frames_;
-        received_bytes_.fetch_add( completed.size(), std::memory_order_relaxed );
-        if ( handler_ )
-        {
-            handler_( frame_id, completed.data(), completed.size() );
+        received_bytes_.fetch_add(completed.size(), std::memory_order_relaxed);
+        if (handler_) {
+            handler_(frame_id, completed.data(), completed.size());
         }
     }
 
-    void purge_expired_locked( std::chrono::steady_clock::time_point now )
+    void purge_expired_locked(std::chrono::steady_clock::time_point now)
     {
-        const auto timeout = std::chrono::milliseconds( opt_.timeout_ms );
-        for ( auto it = frames_.begin(); it != frames_.end(); )
-        {
-            if ( now - it->second.first_seen > timeout )
-            {
+        const auto timeout = std::chrono::milliseconds(opt_.timeout_ms);
+        for (auto it = frames_.begin(); it != frames_.end();) {
+            if (now - it->second.first_seen > timeout) {
                 ++dropped_frames_;
                 buffered_bytes_ -= it->second.total_size;
-                it = frames_.erase( it );
-            }
-            else
-            {
+                it = frames_.erase(it);
+            } else {
                 ++it;
             }
         }
@@ -547,40 +495,37 @@ private:
 
     void evict_oldest_locked()
     {
-        if ( frames_.empty() )
-        {
+        if (frames_.empty()) {
             return;
         }
         auto oldest = frames_.begin();
-        for ( auto it = frames_.begin(); it != frames_.end(); ++it )
-        {
-            if ( it->first < oldest->first )
-            {
+        for (auto it = frames_.begin(); it != frames_.end(); ++it) {
+            if (it->first < oldest->first) {
                 oldest = it;
             }
         }
         ++dropped_frames_;
         buffered_bytes_ -= oldest->second.total_size;
-        frames_.erase( oldest );
+        frames_.erase(oldest);
     }
 
 private:
-    std::unique_ptr<Subscriber>   sub_;
-    FrameHandler                  handler_;
-    ProgressHandler               progress_;
-    ChunkSubscriberOptions        opt_;
+    std::unique_ptr<Subscriber> sub_;
+    FrameHandler handler_;
+    ProgressHandler progress_;
+    ChunkSubscriberOptions opt_;
 
-    mutable std::mutex                       mutex_;
-    std::map<uint64_t, FrameState>           frames_;   // 按 frame_id 有序，便于淘汰最旧
-    std::size_t                              buffered_bytes_ = 0;
+    mutable std::mutex mutex_;
+    std::map<uint64_t, FrameState> frames_;  // 按 frame_id 有序，便于淘汰最旧
+    std::size_t buffered_bytes_ = 0;
 
-    std::atomic<uint64_t> received_frames_{ 0 };
-    std::atomic<uint64_t> received_chunks_{ 0 };
-    std::atomic<uint64_t> received_bytes_{ 0 };
-    std::atomic<uint64_t> dropped_frames_{ 0 };
-    std::atomic<uint64_t> dropped_chunks_{ 0 };
-    std::atomic<uint64_t> duplicate_chunks_{ 0 };
-    std::atomic<uint64_t> malformed_chunks_{ 0 };
+    std::atomic<uint64_t> received_frames_{0};
+    std::atomic<uint64_t> received_chunks_{0};
+    std::atomic<uint64_t> received_bytes_{0};
+    std::atomic<uint64_t> dropped_frames_{0};
+    std::atomic<uint64_t> dropped_chunks_{0};
+    std::atomic<uint64_t> duplicate_chunks_{0};
+    std::atomic<uint64_t> malformed_chunks_{0};
 };
 
 }  // namespace yymw

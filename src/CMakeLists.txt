@@ -3,7 +3,6 @@ set(YYMW_SHM_SOURCES
     shm/common/registry.cpp
     shm/common/allocator.cpp
     shm/common/pool_shm.cpp
-    shm/posix/fd_channel.cpp
     shm/qnx/qnx_shm.cpp
 )
 
@@ -30,14 +29,23 @@ set(YYMW_SOURCES
 if(ANDROID)
     # bionic/NDK 不暴露 shm_open，Android 只用 ashmem/memfd
     list(APPEND YYMW_SHM_SOURCES shm/android/ashmem_shm.cpp)
-elseif(NOT QNX)
-    # 通用 POSIX shm（Linux/桌面）；QNX 由 qnx_shm.cpp 提供 QnxPosix/TypedMem
+    list(APPEND YYMW_SHM_SOURCES shm/posix/fd_channel.cpp)
+elseif(WIN32)
+    # Windows：命名映射对象（CreateFileMapping/MapViewOfFile），无 shm_open、
+    # 无 AF_UNIX + SCM_RIGHTS，故不编 posix_shm / fd_channel / dmabuf
+    list(APPEND YYMW_SHM_SOURCES shm/windows/win_shm.cpp)
+elseif(QNX)
+    # QNX 由 qnx_shm.cpp 提供 QnxPosix/TypedMem，fd 通道仍在 posix/ 下
+    list(APPEND YYMW_SHM_SOURCES shm/posix/fd_channel.cpp)
+else()
+    # 通用 POSIX shm（Linux/桌面）+ fd 通道
     list(APPEND YYMW_SHM_SOURCES shm/linux/posix_shm.cpp)
+    list(APPEND YYMW_SHM_SOURCES shm/posix/fd_channel.cpp)
 endif()
 
 # dmabuf（dma-heap）：Linux 内核机制，Android（Linux 内核）同样可用；
 # QNX / Windows 无 dma-heap，源码内部已有编译开关，不参与构建
-if(NOT QNX)
+if(NOT QNX AND NOT WIN32)
     list(APPEND YYMW_SHM_SOURCES shm/linux/dmabuf_shm.cpp)
 endif()
 
@@ -54,14 +62,20 @@ if(YYMW_SHM_ONLY)
             ${CMAKE_CURRENT_SOURCE_DIR}
             ${CMAKE_CURRENT_SOURCE_DIR}/shm)
 
+    # 静态库：消费方不应看到 __declspec(dllimport)
+    target_compile_definitions(yymw_shm PUBLIC YYMW_STATIC_LIB)
+
     if(QNX)
         # QNX 的 AF_UNIX socket 位于 libsocket
         target_link_libraries(yymw_shm PRIVATE socket)
+    elseif(WIN32)
+        # std::thread 在 MSVC 下无需额外库；显式列出便于其它工具链（MinGW）
+        target_link_libraries(yymw_shm PUBLIC kernel32)
     endif()
 
     include(GNUInstallDirs)
     install(TARGETS yymw_shm ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
-    install(DIRECTORY ../include/yyshm
+    install(DIRECTORY ../include/yyshm ../include/yymw
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
         FILES_MATCHING PATTERN "*.h")
     return()
@@ -87,6 +101,11 @@ target_include_directories(yymw
         ${CMAKE_CURRENT_SOURCE_DIR}/shm)
 
 target_compile_definitions(yymw PRIVATE YYMW_BUILDING_LIBRARY)
+
+# 静态库不能带 dllexport/dllimport，否则 MSVC 会对符号可见性告警
+if(NOT YYMW_BUILD_SHARED)
+    target_compile_definitions(yymw PUBLIC YYMW_STATIC_LIB)
+endif()
 
 # 骨架阶段：yyshm 公共符号尚未全部标注导出宏，先使用默认可见性，
 # 量产时再给 yyshm 接口补 YYMW_API 并切回 hidden。
@@ -129,9 +148,9 @@ if(QNX)
     target_link_libraries(yymw INTERFACE ${YYMW_ZENOH_TARGET})
 endif()
 
-if(ANDROID)
-    target_link_libraries(yymw PRIVATE android log)
-endif()
+# Android：不链接 libandroid/liblog。
+# SHM 层使用 memfd_create 直调（无 ASharedMemory），日志用 stdout/stderr，
+# 保证 vendor 分区可用（libandroid.so 属 framework 库，vendor 不可访问）。
 
 # ---- 安装 ----
 include(GNUInstallDirs)

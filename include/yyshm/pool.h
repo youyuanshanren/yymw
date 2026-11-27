@@ -45,44 +45,41 @@ inline constexpr std::uint32_t kMaxPoolSlots = 64;
  ************************************************************************/
 struct SlotMeta
 {
-    std::atomic<std::uint32_t> refcount{ 0 };
-    std::atomic<std::uint32_t> state{ 0 };  ///< 0 free / 1 active
-    std::atomic<std::uint64_t> generation{ 0 };
-    std::atomic<std::uint64_t> length{ 0 };
+    std::atomic<std::uint32_t> refcount{0};
+    std::atomic<std::uint32_t> state{0};  ///< 0 free / 1 active
+    std::atomic<std::uint64_t> generation{0};
+    std::atomic<std::uint64_t> length{0};
 };
 
-struct alignas( 64 ) PoolHeader
+struct alignas(64) PoolHeader
 {
-    static constexpr std::uint32_t kMagic   = 0x5A504F4Fu;  // "ZPOO"
+    static constexpr std::uint32_t kMagic = 0x5A504F4Fu;  // "ZPOO"
     static constexpr std::uint16_t kVersion = 1;
 
-    std::uint32_t magic       = kMagic;
-    std::uint16_t version     = kVersion;
+    std::uint32_t magic = kMagic;
+    std::uint16_t version = kVersion;
     std::uint16_t header_size = 0;  ///< sizeof(PoolHeader)
-    std::uint64_t slot_size   = 0;
-    std::uint32_t slot_count  = 0;
-    std::uint32_t reserved    = 0;
+    std::uint64_t slot_size = 0;
+    std::uint32_t slot_count = 0;
+    std::uint32_t reserved = 0;
 
     SlotMeta slots[kMaxPoolSlots];
 };
 
-static_assert( std::atomic<std::uint32_t>::is_always_lock_free,
-               "pool slot refcount must be lock-free" );
-static_assert( std::atomic<std::uint64_t>::is_always_lock_free,
-               "pool slot generation must be lock-free" );
+static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
+              "pool slot refcount must be lock-free");
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
+              "pool slot generation must be lock-free");
 
-inline std::size_t pool_total_size( std::size_t slot_size,
-                                    std::uint32_t slot_count ) noexcept
+inline std::size_t pool_total_size(std::size_t slot_size, std::uint32_t slot_count) noexcept
 {
-    return sizeof( PoolHeader ) + slot_size * slot_count;
+    return sizeof(PoolHeader) + slot_size * slot_count;
 }
 
-bool init_pool_header( PoolHeader* header,
-                       std::size_t slot_size,
-                       std::uint32_t slot_count,
-                       std::string* err );
+bool init_pool_header(PoolHeader* header, std::size_t slot_size, std::uint32_t slot_count,
+                      std::string* err);
 
-bool validate_pool_header( const PoolHeader* header, std::string* err );
+bool validate_pool_header(const PoolHeader* header, std::string* err);
 
 /************************************************************************
  * @brief 池化 Provider — 包装平台 one-shot Provider
@@ -96,28 +93,26 @@ bool validate_pool_header( const PoolHeader* header, std::string* err );
 class PooledProvider final : public Provider
 {
 public:
-    explicit PooledProvider( ProviderPtr inner );
+    explicit PooledProvider(ProviderPtr inner);
     ~PooledProvider() override;
 
     [[nodiscard]] Protocol protocol() const override;
     [[nodiscard]] bool supports_fd_passing() const override;
     [[nodiscard]] bool supports_name_attach() const override;
+
     [[nodiscard]] bool is_pooled() const override { return true; }
 
-    bool init( const ProviderConfig& cfg, std::string* err ) override;
-    bool allocate( std::size_t size,
-                   Descriptor& desc,
-                   void** out_ptr ) override;
-    void deallocate( const Descriptor& desc ) override;
+    bool init(const ProviderConfig& cfg, std::string* err) override;
+    bool allocate(std::size_t size, Descriptor& desc, void** out_ptr) override;
+    void deallocate(const Descriptor& desc) override;
 
     [[nodiscard]] std::size_t available() const override;
+
     void defragment() override {}
+
     void shutdown() override;
 
-    [[nodiscard]] const ProviderConfig& config() const override
-    {
-        return cfg_;
-    }
+    [[nodiscard]] const ProviderConfig& config() const override { return cfg_; }
 
 private:
     struct Retired
@@ -127,26 +122,26 @@ private:
         std::chrono::steady_clock::time_point due;
     };
 
-    bool ensure_pool( std::size_t size_hint, std::string* err );
-    int  acquire_slot();
+    bool ensure_pool(std::size_t size_hint, std::string* err);
+    int acquire_slot();
     void collect();
     void start_reaper();
 
-    ProviderPtr    inner_;
+    ProviderPtr inner_;
     ProviderConfig cfg_;
 
     mutable std::mutex pool_mutex_;
-    bool               pool_ready_ = false;
-    Descriptor         pool_desc_{};
-    PoolHeader*        header_    = nullptr;
-    std::uint8_t*      pool_data_ = nullptr;
-    std::size_t        pool_size_ = 0;
+    bool pool_ready_ = false;
+    Descriptor pool_desc_{};
+    PoolHeader* header_ = nullptr;
+    std::uint8_t* pool_data_ = nullptr;
+    std::size_t pool_size_ = 0;
 
-    std::mutex           retired_mutex_;
+    std::mutex retired_mutex_;
     std::vector<Retired> retired_;
 
-    std::atomic<bool> reaper_stop_{ false };
-    std::thread       reaper_;
+    std::atomic<bool> reaper_stop_{false};
+    std::thread reaper_;
 };
 
 /************************************************************************
@@ -155,29 +150,25 @@ private:
 class PooledAttacher final : public Attacher
 {
 public:
-    explicit PooledAttacher( AttacherPtr inner );
+    explicit PooledAttacher(AttacherPtr inner);
     ~PooledAttacher() override;
 
     [[nodiscard]] Protocol protocol() const override;
-    [[nodiscard]] bool can_attach( const Descriptor& desc ) const override;
-    SegmentPtr attach( const Descriptor& desc,
-                       const AttachOptions& opts,
-                       std::string* err ) override;
+    [[nodiscard]] bool can_attach(const Descriptor& desc) const override;
+    SegmentPtr attach(const Descriptor& desc, const AttachOptions& opts, std::string* err) override;
 
 private:
     struct PoolMapping
     {
-        SegmentPtr    mapping;
-        PoolHeader*   header    = nullptr;
+        SegmentPtr mapping;
+        PoolHeader* header = nullptr;
         std::uint8_t* pool_data = nullptr;
     };
 
     AttacherPtr inner_;
 
     std::mutex mutex_;
-    std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>,
-             PoolMapping>
-        cache_;
+    std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>, PoolMapping> cache_;
 };
 
 }  // namespace yyshm

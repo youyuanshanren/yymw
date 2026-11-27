@@ -27,42 +27,44 @@ class Registry
 public:
     static Registry& instance();
 
-    Registry( const Registry& )            = delete;
-    Registry& operator=( const Registry& ) = delete;
+    Registry(const Registry&) = delete;
+    Registry& operator=(const Registry&) = delete;
 
     /// 注册/覆盖某协议的 Provider
-    void register_provider( ProviderPtr provider );
+    void register_provider(ProviderPtr provider);
 
     /// 注册/覆盖某协议的 Attacher
-    void register_attacher( AttacherPtr attacher );
+    void register_attacher(AttacherPtr attacher);
 
     /// 取消注册
-    void unregister_provider( Protocol protocol );
-    void unregister_attacher( Protocol protocol );
+    void unregister_provider(Protocol protocol);
+    void unregister_attacher(Protocol protocol);
 
-    [[nodiscard]] Provider* provider( Protocol protocol ) const;
-    [[nodiscard]] Attacher* attacher( Protocol protocol ) const;
+    [[nodiscard]] Provider* provider(Protocol protocol) const;
+    [[nodiscard]] Attacher* attacher(Protocol protocol) const;
 
     /// 共享所有权版本（池化包装器需要保活内层 one-shot 实现）
-    [[nodiscard]] ProviderPtr provider_shared( Protocol protocol ) const;
-    [[nodiscard]] AttacherPtr attacher_shared( Protocol protocol ) const;
+    [[nodiscard]] ProviderPtr provider_shared(Protocol protocol) const;
+    [[nodiscard]] AttacherPtr attacher_shared(Protocol protocol) const;
 
     /// 已注册的协议列表
     [[nodiscard]] std::vector<Protocol> protocols() const;
 
     /// 是否认识该协议
-    [[nodiscard]] bool supports( Protocol protocol ) const;
+    [[nodiscard]] bool supports(Protocol protocol) const;
 
     /************************************************************************
      * @brief 按当前编译平台注册默认 Provider / Attacher
      *
      * Linux   : Posix(+Memfd)
+     * Windows : Win32（命名映射对象）
      * Android : Ashmem/Memfd
      * QNX     : QnxPosix(+QnxTypedMem)
      *
-     * 返回 false 表示至少一个默认实现初始化失败，err 给出原因。
+     * 返回 false 表示至少一个默认实现初始化失败，或本平台没有任何可用
+     * provider（providers_ 为空），err 给出原因。
      ************************************************************************/
-    bool bootstrap( const ProviderConfig& cfg, std::string* err );
+    bool bootstrap(const ProviderConfig& cfg, std::string* err);
 
     /// 清空（测试用）
     void clear();

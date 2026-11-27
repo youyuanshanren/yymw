@@ -22,7 +22,7 @@
 │   FdChannel / EventNotifier / CacheOps / Allocator / RefCount          │
 ├──────────────────────────────────────────────────────────────────────┤
 │ 平台实现                                                                │
-│   POSIX(/dev/shm) │ Android(ashmem/memfd) │ QNX(/dev/shmem,tymem) │ 定制 │
+│   POSIX(/dev/shm) │ Android(memfd) │ QNX(/dev/shmem,tymem) │ Win32(命名映射) │ 定制 │
 ├──────────────────────────────────────────────────────────────────────┤
 │ 传输：zenoh-c(Rust) 或 zenoh-pico(C)，统一走 zenoh-cpp 头文件            │
 └──────────────────────────────────────────────────────────────────────┘
@@ -41,10 +41,19 @@
 | Linux x86_64 / aarch64 | zenoh-c | `ZENOHCXX_ZENOHC` | 有 | `Native` | zenoh 内部 | `SCM_RIGHTS`（可选） |
 | QNX 7.1 aarch64le | zenoh-pico | `ZENOHCXX_ZENOHPICO` | 无 | `External` | `shm_open("/name")`（`/dev/shmem`） | name 优先，`SCM_RIGHTS` 需实测 |
 | Android arm64 (API 28+) | zenoh-pico | `ZENOHCXX_ZENOHPICO` | 无 | `External` | fd 传递 | `AF_UNIX + SCM_RIGHTS` |
+| Windows x86_64（Win10+，MSVC） | zenoh-c（需自备 `zenoh-c/win-x64` 预编译；缺省时仅 shm-only 可构建） | `YYMW_HAS_WIN32_SHM` | 无 | `External` | `OpenFileMapping` 按名字 | 无（`supports_fd_passing()==false`） |
 | 同 SoC 的 Android+Linux | zenoh-pico（两侧） | `ZENOHCXX_ZENOHPICO` | 无 | `External` | 厂商地址映射 | 无（仅地址+事件） |
 
-> 说明：Linux 上也可以强制 `External`，用于与 Android/QNX 做同构验证；
+> 说明：Linux 上也可以强制 `External`，用于与 Android/QNX/Windows 做同构验证；
 > QNX/Android 上不能选 `Native`，编译期会剔除 `api/shm/*`。
+> Windows 的 SHM 走 Win32 命名映射 provider（`src/shm/windows/win_shm.cpp`，协议 `Protocol::Win32`），
+> 实测报告见 [`06-windows-test-report.md`](06-windows-test-report.md)。
+
+**后端静态优先链接**：`ZENOH_CPP_PREFER_STATIC`（默认 ON，定义于 `cmake/yymwOptions.cmake`）。
+各平台的 zenoh 包配置（`3rdpart/zenoh-cpp/*/lib/cmake/*/…Config.cmake`）在静态库可用时优先链接
+`libzenohc.a` / `libzenohpico.a`，`libyymw` 产物**不再依赖 `libzenohc.so` / `libzenohpico.so`**，
+部署时无需携带 zenoh 运行库；`OFF` 退回动态链接。三平台静态库位置见
+[`03-custom-and-build.md`](03-custom-and-build.md) §2.9。
 
 ## 3. 三种 SHM 模式
 
@@ -66,7 +75,7 @@ Publisher                                   Subscriber
 - 限制：要求双方都是 zenoh-c 且开启 `shared-memory`；pico 对端会自动回退成字节拷贝。
 - 开关：`cfg.shm.mode = Native`，编译期必须有 `Z_FEATURE_SHARED_MEMORY && Z_FEATURE_UNSTABLE_API`。
 
-### 3.2 External（QNX / Android / 跨后端）
+### 3.2 External（QNX / Android / Windows / 跨后端）
 
 ```
 Publisher                                        Subscriber
@@ -134,7 +143,7 @@ Publisher                                        Subscriber
 | 零拷贝 | `std::string` 所有权转移，仍是一次堆拷贝 | 真 SHM；`borrow()` 直接写段 |
 | 接收回调 | `(const uint8_t*, size_t, sender)` | `(const Message&)`，可持有段引用 |
 | 配置 | 后端、端点、可靠性 | 增加 `ShmConfig` |
-| 平台 | Windows/Linux | Linux / QNX / Android |
+| 平台 | Windows/Linux | Linux / QNX / Android / Windows |
 | RPC | 有 | 保留，SHM 只作用于 pub/sub 数据面 |
 
 兼容策略：保留旧回调重载，内部构造一个指向栈上拷贝的 `Message`，业务可渐进迁移。
@@ -145,10 +154,11 @@ Publisher                                        Subscriber
 | --- | --- | --- |
 | P0 | Linux zenoh-c 原生 SHM 双进程 | 8 MB 文件经 SHM 传输，`sha256` 一致，接收端 `as_shm()` 非空 |
 | P1 | `yyshm` + POSIX Provider/Attacher + `FdChannel` | Linux 上强制 `External` 模式，双进程互传 |
-| P2 | Android ashmem/memfd + fd 传递 | 真机双进程，/proc/fd 无泄漏，SELinux 策略记录 |
+| P2 | Android memfd + fd 传递 | 真机双进程，/proc/fd 无泄漏，SELinux 策略记录 |
 | P3 | QNX POSIX/typed mem | QNX 目标机双进程，name attach 成功 |
 | P4 | 定制 SHM 插件 + 事件/缓存操作 | SoC 两侧（Android+Linux）地址映射互通 |
 | P5 | 能力协商与混合模式 | Linux↔Android 自动选择、无重复投递 |
+| Win | Windows Win32 命名映射 provider | MSVC shm-only 构建 0 warning，`ctest` 5/5（含 `test_win32_shm`）；zenoh 全量待 `win-x64` 预编译 |
 
 ## 8. 已知问题（迁移时一并修复）
 
@@ -159,4 +169,5 @@ Publisher                                        Subscriber
    否则两个默认 pico 进程无法互联（已有实测结论）。
 3. QNX 的 `netinet/in.h` 不间接包含 `sys/socket.h`，移植 zenoh-pico 时需保留已有补丁。
 4. Android 的 bionic/NDK 不暴露 `shm_open`/`shm_unlink`，`PosixProvider` 在 Android 上不参与编译；
-   Android 只注册 `AshmemProvider`（`ASharedMemory_create`，底层 ashmem/memfd）。
+   Android 只注册 `AshmemProvider`——当前实现用 `memfd_create` 直调（`syscall(SYS_memfd_create)`，
+   见 `src/shm/android/ashmem_shm.cpp`），不依赖 `/dev/ashmem`，也不链接 `libandroid`。

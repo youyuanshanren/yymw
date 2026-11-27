@@ -20,18 +20,20 @@ public:
     [[nodiscard]] virtual bool enabled() const = 0;
 
     /// 发布端写完数据后调用
-    virtual void flush( const void* addr, std::size_t len ) = 0;
+    virtual void flush(const void* addr, std::size_t len) = 0;
 
     /// 订阅端读取前调用
-    virtual void invalidate( void* addr, std::size_t len ) = 0;
+    virtual void invalidate(void* addr, std::size_t len) = 0;
 };
 
 class NoopCacheOps final : public CacheOps
 {
 public:
     [[nodiscard]] bool enabled() const override { return false; }
-    void flush( const void*, std::size_t ) override {}
-    void invalidate( void*, std::size_t ) override {}
+
+    void flush(const void*, std::size_t) override {}
+
+    void invalidate(void*, std::size_t) override {}
 };
 
 using CacheOpsPtr = std::shared_ptr<CacheOps>;

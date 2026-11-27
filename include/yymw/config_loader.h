@@ -38,8 +38,6 @@ namespace yymw {
  * @param err  失败时写入错误描述
  * @return true 成功
  ************************************************************************/
-YYMW_API bool load_config_file( const std::string& path,
-                               Config& out,
-                               std::string* err = nullptr );
+YYMW_API bool load_config_file(const std::string& path, Config& out, std::string* err = nullptr);
 
 }  // namespace yymw

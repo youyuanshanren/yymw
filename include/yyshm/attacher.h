@@ -11,9 +11,9 @@ namespace yyshm {
 
 struct AttachOptions
 {
-    bool allow_name   = true;   ///< 允许 shm_open(name)
-    bool allow_fd     = true;   ///< 允许 fd 通道
-    bool read_only    = false;
+    bool allow_name = true;  ///< 允许 shm_open(name)
+    bool allow_fd = true;    ///< 允许 fd 通道
+    bool read_only = false;
     bool verify_generation = true;
     std::uint32_t fd_timeout_ms = 1000;
 
@@ -35,12 +35,11 @@ public:
     [[nodiscard]] virtual Protocol protocol() const = 0;
 
     /// 快速判断是否认识该描述符（协议 + 标志位）
-    [[nodiscard]] virtual bool can_attach( const Descriptor& desc ) const = 0;
+    [[nodiscard]] virtual bool can_attach(const Descriptor& desc) const = 0;
 
     /// 映射并校验；失败返回 nullptr，err 可选
-    virtual SegmentPtr attach( const Descriptor& desc,
-                               const AttachOptions& opts,
-                               std::string* err ) = 0;
+    virtual SegmentPtr attach(const Descriptor& desc, const AttachOptions& opts,
+                              std::string* err) = 0;
 };
 
 using AttacherPtr = std::shared_ptr<Attacher>;

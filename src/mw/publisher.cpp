@@ -6,58 +6,53 @@
 
 namespace yymw {
 
-Publisher::Publisher( std::unique_ptr<IPublisherBackend> backend )
-    : impl_( std::move( backend ) )
+Publisher::Publisher(std::unique_ptr<IPublisherBackend> backend)
+    : impl_(std::move(backend))
 {
 }
 
 Publisher::~Publisher() = default;
 
-Publisher::Publisher( Publisher&& ) noexcept            = default;
-Publisher& Publisher::operator=( Publisher&& ) noexcept = default;
+Publisher::Publisher(Publisher&&) noexcept = default;
+Publisher& Publisher::operator=(Publisher&&) noexcept = default;
 
-bool Publisher::publish( const void* data, std::size_t size )
+bool Publisher::publish(const void* data, std::size_t size)
 {
-    return impl_ != nullptr && impl_->publish( data, size );
+    return impl_ != nullptr && impl_->publish(data, size);
 }
 
-bool Publisher::publish( const std::string& data )
+bool Publisher::publish(const std::string& data)
 {
-    return publish( data.data(), data.size() );
+    return publish(data.data(), data.size());
 }
 
-ShmBuffer Publisher::borrow( std::size_t size )
+ShmBuffer Publisher::borrow(std::size_t size)
 {
-    if ( !impl_ || size == 0 )
-    {
-        return detail::ShmBufferAccess::make_heap( size );
+    if (!impl_ || size == 0) {
+        return detail::ShmBufferAccess::make_heap(size);
     }
 
-    if ( size >= impl_->shm_threshold() )
-    {
+    if (size >= impl_->shm_threshold()) {
         std::string err;
         ShmBuffer buffer;
-        if ( impl_->allocate_shm( size, buffer, &err ) && buffer.valid() )
-        {
+        if (impl_->allocate_shm(size, buffer, &err) && buffer.valid()) {
             return buffer;
         }
     }
-    return detail::ShmBufferAccess::make_heap( size );
+    return detail::ShmBufferAccess::make_heap(size);
 }
 
-bool Publisher::publish( ShmBuffer&& buffer )
+bool Publisher::publish(ShmBuffer&& buffer)
 {
-    if ( !impl_ )
-    {
+    if (!impl_) {
         return false;
     }
-    return impl_->publish( std::move( buffer ) );
+    return impl_->publish(std::move(buffer));
 }
 
 void Publisher::shutdown()
 {
-    if ( impl_ )
-    {
+    if (impl_) {
         impl_->shutdown();
         impl_.reset();
     }

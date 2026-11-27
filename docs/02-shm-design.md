@@ -275,9 +275,12 @@ else                               -> 发 InlineCopy 到 <topic>
 
 ### 7.1 为什么需要
 
-- Android 的 `ASharedMemory_create` / `shm_open` 底层是 ashmem，名字只用于调试，**不能跨进程按名打开**。
+- Android（bionic）不暴露 `shm_open`；当前 `AshmemProvider`（`src/shm/android/ashmem_shm.cpp`）用
+  `memfd_create` 直调（`syscall(SYS_memfd_create)`，NDK 的 libc 声明需 API 30+，低 API 目标走 syscall）
+  创建匿名段，**没有可跨进程寻址的名字**；同时不链接 `libandroid`，保证 vendor 分区可用。
 - 因此描述符只能携带段 id，真正的句柄由发布端通过 Unix 域套接字以 `SCM_RIGHTS` 传给订阅端。
 - Linux/QNX 的 POSIX shm 有名字，可优先 name attach；fd 通道作为“名字不可见/权限受限”时的备选。
+- Windows（Win32 命名映射）按名字 attach，不需要 fd 通道（见 §8.1）。
 
 ### 7.2 通道模型
 
@@ -340,7 +343,79 @@ attach(desc):
 
 校验项：`magic`、`version`、`segment_size >= offset+length`、`generation == desc.generation`、`state != DEAD`。
 
-## 8. Cache 一致性与内存序
+## 8. 平台 provider 补充：Win32 与 QNX 残留回收
+
+### 8.1 Win32 命名映射 provider（Windows）
+
+实现位于 `src/shm/windows/win_shm.cpp`（`Win32Provider` / `Win32Attacher` / `Win32Segment`），协议号
+`Protocol::Win32 = 8`（`protocol_name` 返回 `"win32"`），语义对齐 POSIX provider：
+
+- **创建**：`CreateFileMappingA(INVALID_HANDLE_VALUE, ..., PAGE_READWRITE, 高/低 32 位长度,
+  "Local\\<prefix>_<pid>_<n>")` + `MapViewOfFile`。页文件支撑的**命名映射对象**，跨进程直接按名字共享。
+- **attach**：`OpenFileMappingA` 按名字打开 + 整段映射 + 校验段头（magic/version/generation/越界），
+  `retain` 后返回段。**无 fd 传递**（`supports_fd_passing() == false`），描述符只需 `NameValid`。
+- **生命周期**：段头、跨进程引用计数、延迟回收复用 yyshm 公共实现；最后一个持有者 `CloseHandle`
+  关闭句柄，内核在所有句柄关闭且视图解除映射后销毁对象——**等价 `shm_unlink`**；创建者关闭句柄后
+  名字对新 attach 不可见，与 POSIX unlink 行为一致。
+- **崩溃安全**：进程崩溃时内核自动关闭其句柄，段随最后一个句柄消失，**不需要 orphan reaper**。
+- **限制**：`Local\` 前缀仅当前会话可见；服务进程（session 0）与用户进程互通需要 `Global\` 前缀 +
+  `SeCreateGlobalPrivilege`，属部署选项，不在默认路径。
+- **编译开关**：`YYMW_SHM_WIN32`（Windows 下强制 ON）→ `YYMW_HAS_WIN32_SHM`；Windows 下
+  `YYMW_SHM_POSIX` / `YYMW_SHM_FD_CHANNEL` / `YYMW_SHM_NATIVE` 强制 OFF（见 `cmake/yymwOptions.cmake`
+  与 `src/CMakeLists.txt` 的平台化源文件选择）。Windows 实测见 [`06-windows-test-report.md`](06-windows-test-report.md)。
+
+### 8.2 QNX 崩溃残留与孤儿段回收
+
+QNX 端 `QnxPosix` 协议（`Protocol::QnxPosix`）的段对应 `/dev/shmem/<name>` 下的一个文件，存在
+Linux POSIX 同款的“崩溃残留文件名”问题，并多一个 pid 复用撞名场景。
+
+**残留文件名机制**
+
+- 文件名只在 `shm_unlink()` 时被移除；当前代码中唯一的 unlink 点是
+  `src/shm/qnx/qnx_shm.cpp` 的 `QnxPosixSegment::release()`——最后一个持有者
+  （`yyshm::release` 返回 `left == 0`）析构时才 `shm_unlink`。
+- 崩溃路径（SIGKILL、段错误发生在析构之前）：析构不执行 → `release()` 不执行；
+  `refcount` 是跨进程原子计数，无内核级清理 → 没有任何进程会调用 `shm_unlink` →
+  名字永久残留在 `/dev/shmem`，占用空间。即使订阅端持有引用、发布端崩溃，
+  `refcount` 也会卡在大于 0，同样无人 unlink。
+- **pid 复用撞名**：`QnxPosixProvider::make_name()` 生成 `/<prefix>_<pid>_<n>`（pid + 进程内计数）。
+  进程重启后 pid 复用时，`allocate()` 中的 `shm_open(O_CREAT | O_EXCL)` 可能撞上残留文件名返回
+  `EEXIST`，新段创建失败。
+- `QnxTypedMem` 不受影响：typed object 是 BSP 管理的持久资源，按设计不 `shm_unlink`，无文件名残留。
+
+**修复方案（orphan reaper，方案已定稿，代码尚未落地）**
+
+当前 `QnxPosixProvider::collect()` 的 reaper 线程只处理本进程 `retired_` 延迟回收列表，
+`src/` 中尚无 `/dev/shmem` 目录扫描与 `kill(owner_pid, 0)` 存活检测。定稿方案：
+
+1. reaper 线程以 1~2 s 周期扫描 `/dev/shmem`，只处理 `<prefix>_` 前缀条目。注意
+   `readdir` 返回的 `dirent.d_name` 不带前导 `/`，而 `make_name()` 返回的名字带 `/`，
+   匹配前缀时要先去掉前导 `/`，拼路径给 `shm_open` 时再补上。
+2. 对候选名 `shm_open(name, O_RDWR, 0600)` + `fstat` + `mmap` 首屏，校验段头
+   `magic` / `version` / `protocol == Protocol::QnxPosix` / `state != DEAD`，
+   且段头 `owner_pid` 与名字中嵌入的 pid 一致，避免误删其他进程/协议的段。
+3. 存活检测：`kill(owner_pid, 0)` **仅 `ESRCH` 视为 owner 已死**；`EPERM`（进程存在但属主不同）
+   按存活处理，不得删除；`EACCES`（段权限 0600、非属主无法 `shm_open`）视为无法确认、跳过——
+   orphan reaper 实际只能清理同 uid 的孤儿段；`owner_pid` 等于本进程 pid 时跳过。
+4. 稳定性判断：记录上一轮扫描的 `refcount`，连续 N 轮（约 1 s）不变才回收，防止误删被存活订阅端
+   活跃使用的段；这层判断同时兜住 **pid 复用盲区**——即使 `owner_pid` 被新进程复用（`kill` 成功），
+   只要 refcount 长期不变，说明新进程不是原始 owner、也没人在活跃使用，仍应回收。
+5. 回收动作：无条件 store `state = DEAD`（`refcount.h` 的 `mark_dead()` 是 store 而非 CAS，
+   多进程并发 reaper 时第二次 `shm_unlink` 返回 `ENOENT` 属正常忽略；要严格防竞争可补
+   `compare_exchange_strong(ACTIVE, DEAD)` 版本），然后 `shm_unlink(name)`、`munmap` + `close`。
+6. `allocate()` 中 `shm_open(O_CREAT | O_EXCL)` 返回 `EEXIST` 时，先触发一次孤儿扫描再重试创建，
+   解决 pid 复用撞残留名导致的新建失败。
+
+安全要点：`shm_unlink` 只移除名字，已建立的 `mmap` 映射与 fd 仍有效，存活订阅端不受影响；
+只处理前缀/协议/owner 匹配且 owner 确认死亡的段，**绝不触碰** BSP 管理的 typed memory 路径
+（`/dev/mem/...`）。Linux 的 `PosixProvider`（`src/shm/linux/posix_shm.cpp`）存在同类缺口
+（§10 要求扫描 `/dev/shm`），落地时同步对齐。
+
+另：段头 `state` 的 `DRAINING` 已定义（`refcount.h` 提供 `mark_draining()`）但当前无调用点，
+`release()` 与 attach 校验只区分 ACTIVE/DEAD；若后续引入 DRAINING，需同时修改 release
+（owner 析构时标记）与 Attacher（拒绝 Draining 段的新 attach），与 orphan reaper 是相互独立的问题。
+
+## 9. Cache 一致性与内存序
 
 - 同一 OS 内的多进程共享内存默认一致性由硬件保证；`std::atomic` 使用 `memory_order_acquire/release`。
 - 跨 OS（同一 SoC 的 Android+Linux）若互连非一致性：
@@ -349,18 +424,18 @@ attach(desc):
   - 由 `Custom Provider` 返回具体实现，默认 `NoopCacheOps`。
 - 释放语义：`refcount.fetch_sub(1, acq_rel) == 1` 才执行回收，保证之前的所有读写对回收者可见。
 
-## 9. 故障恢复清单
+## 10. 故障恢复清单
 
 | 故障 | 检测 | 处理 |
 | --- | --- | --- |
-| 发布端崩溃，段未 unlink | reaper 周期扫描 `/dev/shm`，`kill(owner_pid,0)==ESRCH` | 标记 DEAD，`shm_unlink` |
+| 发布端崩溃，段未 unlink | reaper 周期扫描 `/dev/shm`，`kill(owner_pid,0)==ESRCH`（方案见 §8.2，代码尚未落地；Win32 无此问题，见 §8.1） | 标记 DEAD，`shm_unlink` |
 | 接收端崩溃，refcount 未减 | 段头 `refcount` 长时间不降 + 持有者 pid 检测（可选记录 pid 位图） | 保守：等 owner 退出后整段回收 |
 | attach 超时 | `FdChannel` 超时 | 回退 `RequestCopy` 或丢弃并计数 |
 | 段被复用导致 ABA | `generation` 不匹配 | attach 失败，回退拷贝 |
 | fd 泄漏 | 测试脚本统计 `/proc/<pid>/fd` | 单测门禁 |
 | Android SELinux 拒绝 | `SCM_RIGHTS` 返回 EACCES | 记录策略，改用同 uid 通道或 Binder |
 
-## 10. 与 yytools 已有实现的关系
+## 11. 与 yytools 已有实现的关系
 
 `yytools/libyytools/share_memory.cpp` 的 `PosixShareMemory` 已经覆盖：
 

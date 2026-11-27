@@ -24,18 +24,16 @@ class Middleware;
 class YYMW_API Subscriber
 {
 public:
-    using MessageHandler =
-        std::function<void( const Message& )>;
+    using MessageHandler = std::function<void(const Message&)>;
 
-    using LegacyHandler =
-        std::function<void( const std::uint8_t*, std::size_t, const std::string& )>;
+    using LegacyHandler = std::function<void(const std::uint8_t*, std::size_t, const std::string&)>;
 
     ~Subscriber();
 
-    Subscriber( const Subscriber& )            = delete;
-    Subscriber& operator=( const Subscriber& ) = delete;
-    Subscriber( Subscriber&& ) noexcept;
-    Subscriber& operator=( Subscriber&& ) noexcept;
+    Subscriber(const Subscriber&) = delete;
+    Subscriber& operator=(const Subscriber&) = delete;
+    Subscriber(Subscriber&&) noexcept;
+    Subscriber& operator=(Subscriber&&) noexcept;
 
     void shutdown();
 
@@ -52,7 +50,7 @@ public:
 private:
     friend class Middleware;
 
-    explicit Subscriber( std::unique_ptr<ISubscriberBackend> backend );
+    explicit Subscriber(std::unique_ptr<ISubscriberBackend> backend);
 
     std::unique_ptr<ISubscriberBackend> impl_;
 };

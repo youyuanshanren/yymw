@@ -24,8 +24,8 @@ struct YYMW_API ShmConfig
     /// max_chunk 默认 32 MiB：覆盖 1080p/4K YUYV（含 stride padding）；
     /// 8K 或单帧 100 MB 需显式调大（例如 128 MiB）。
     std::size_t segment_size = 64ull << 20;
-    std::size_t max_chunk    = 32ull << 20;
-    std::size_t alignment    = 64;
+    std::size_t max_chunk = 32ull << 20;
+    std::size_t alignment = 64;
 
     /// External 模式下是否额外发一份普通字节副本，保证非 SHM 订阅者也能收到
     bool fallback_copy = true;

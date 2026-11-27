@@ -8,11 +8,11 @@
 #include <unordered_map>
 #include <vector>
 
-#include "yyshm/protocol.h"
 #include "yymw/config.h"
 #include "yymw/message.h"
 #include "yymw/shm_buffer.h"
 #include "yymw/subscriber.h"
+#include "yyshm/protocol.h"
 
 namespace yyshm {
 class Provider;
@@ -52,22 +52,17 @@ public:
     /// External 模式的分配器；Native/Disabled 返回 nullptr
     [[nodiscard]] virtual yyshm::Provider* shm_provider() = 0;
 
-    virtual std::unique_ptr<IPublisherBackend> create_publisher(
-        const std::string& topic ) = 0;
+    virtual std::unique_ptr<IPublisherBackend> create_publisher(const std::string& topic) = 0;
 
     virtual std::unique_ptr<ISubscriberBackend> create_subscriber(
-        const std::string& topic,
-        Subscriber::MessageHandler handler ) = 0;
+        const std::string& topic, Subscriber::MessageHandler handler) = 0;
 
     virtual std::unique_ptr<IRpcServerBackend> create_rpc_server(
-        const std::string& service,
-        std::function<std::string( const std::string& )> handler ) = 0;
+        const std::string& service, std::function<std::string(const std::string&)> handler) = 0;
 
-    virtual std::unique_ptr<IRpcClientBackend> create_rpc_client(
-        const std::string& service ) = 0;
+    virtual std::unique_ptr<IRpcClientBackend> create_rpc_client(const std::string& service) = 0;
 
-    static std::unique_ptr<IBackendManager> create( BackendType type,
-                                                    const Config& config );
+    static std::unique_ptr<IBackendManager> create(BackendType type, const Config& config);
 };
 
 /************************************************************************
@@ -79,24 +74,22 @@ public:
  *     register_backend()，Middleware / 应用层零改动；
  *   - 未注册的后端自动回退到 Zenoh。
  ************************************************************************/
-using BackendFactory =
-    std::function<std::unique_ptr<IBackendManager>( const Config& )>;
+using BackendFactory = std::function<std::unique_ptr<IBackendManager>(const Config&)>;
 
 class BackendRegistry
 {
 public:
     static BackendRegistry& instance();
 
-    void register_backend( BackendType type, BackendFactory factory );
+    void register_backend(BackendType type, BackendFactory factory);
 
-    [[nodiscard]] bool contains( BackendType type ) const;
+    [[nodiscard]] bool contains(BackendType type) const;
     [[nodiscard]] std::vector<BackendType> types() const;
 
-    std::unique_ptr<IBackendManager> create( BackendType type,
-                                             const Config& config ) const;
+    std::unique_ptr<IBackendManager> create(BackendType type, const Config& config) const;
 
 private:
-    mutable std::mutex                              mutex_;
+    mutable std::mutex mutex_;
     std::unordered_map<BackendType, BackendFactory> factories_;
 };
 
@@ -108,14 +101,12 @@ class IPublisherBackend
 public:
     virtual ~IPublisherBackend() = default;
 
-    virtual bool publish( const void* data, std::size_t size ) = 0;
-    virtual bool publish( ShmBuffer&& buffer ) = 0;
+    virtual bool publish(const void* data, std::size_t size) = 0;
+    virtual bool publish(ShmBuffer&& buffer) = 0;
     virtual void shutdown() = 0;
 
     /// 供 Publisher::borrow() 使用；失败时调用方回退到堆缓冲
-    virtual bool allocate_shm( std::size_t size,
-                               ShmBuffer& out,
-                               std::string* err ) = 0;
+    virtual bool allocate_shm(std::size_t size, ShmBuffer& out, std::string* err) = 0;
     [[nodiscard]] virtual std::size_t shm_threshold() const = 0;
 
     [[nodiscard]] virtual std::uint64_t published_count() const = 0;
@@ -153,12 +144,10 @@ class IRpcClientBackend
 {
 public:
     virtual ~IRpcClientBackend() = default;
-    virtual std::string call( const std::string& request,
-                              std::uint64_t timeout_ms = 10000 ) = 0;
-    virtual void call_async(
-        const std::string& request,
-        std::function<void( const std::string& )> reply,
-        std::uint64_t timeout_ms = 10000 ) = 0;
+    virtual std::string call(const std::string& request, std::uint64_t timeout_ms = 10000) = 0;
+    virtual void call_async(const std::string& request,
+                            std::function<void(const std::string&)> reply,
+                            std::uint64_t timeout_ms = 10000) = 0;
     virtual void shutdown() = 0;
 };
 

@@ -5,10 +5,10 @@
 #include <string>
 #include <unordered_map>
 
-#include "yyshm/protocol.h"
 #include "yymw/config.h"
 #include "yymw/export.h"
 #include "yymw/subscriber.h"
+#include "yyshm/protocol.h"
 
 namespace yymw {
 
@@ -29,15 +29,15 @@ class YYMW_API Middleware
 public:
     ~Middleware();
 
-    Middleware( const Middleware& )            = delete;
-    Middleware& operator=( const Middleware& ) = delete;
-    Middleware( Middleware&& ) noexcept;
-    Middleware& operator=( Middleware&& ) noexcept;
+    Middleware(const Middleware&) = delete;
+    Middleware& operator=(const Middleware&) = delete;
+    Middleware(Middleware&&) noexcept;
+    Middleware& operator=(Middleware&&) noexcept;
 
-    bool initialize( const Config& config );
+    bool initialize(const Config& config);
 
     /// 从 JSON 配置文件初始化（应用只替换配置文件即可切换后端）
-    bool initialize( const std::string& config_file );
+    bool initialize(const std::string& config_file);
 
     void shutdown();
 
@@ -57,35 +57,29 @@ public:
     // ------------------------------------------------------------------
     // 工厂方法
     // ------------------------------------------------------------------
-    [[nodiscard]] std::unique_ptr<Publisher> create_publisher(
-        const std::string& topic );
+    [[nodiscard]] std::unique_ptr<Publisher> create_publisher(const std::string& topic);
 
-    [[nodiscard]] std::unique_ptr<Subscriber> create_subscriber(
-        const std::string& topic,
-        Subscriber::MessageHandler handler );
+    [[nodiscard]] std::unique_ptr<Subscriber> create_subscriber(const std::string& topic,
+                                                                Subscriber::MessageHandler handler);
 
-    [[nodiscard]] std::unique_ptr<Subscriber> create_subscriber(
-        const std::string& topic,
-        Subscriber::LegacyHandler handler );
+    [[nodiscard]] std::unique_ptr<Subscriber> create_subscriber(const std::string& topic,
+                                                                Subscriber::LegacyHandler handler);
 
     [[nodiscard]] std::unique_ptr<RpcServer> create_rpc_server(
-        const std::string& service,
-        std::function<std::string( const std::string& )> handler );
+        const std::string& service, std::function<std::string(const std::string&)> handler);
 
-    [[nodiscard]] std::unique_ptr<RpcClient> create_rpc_client(
-        const std::string& service );
+    [[nodiscard]] std::unique_ptr<RpcClient> create_rpc_client(const std::string& service);
 
     // ------------------------------------------------------------------
     // 节点发现
     // ------------------------------------------------------------------
-    bool enable_discovery(
-        std::function<void( const std::string& )> on_alive,
-        std::function<void( const std::string& )> on_dead );
+    bool enable_discovery(std::function<void(const std::string&)> on_alive,
+                          std::function<void(const std::string&)> on_dead);
 
     void disable_discovery();
 
 private:
-    explicit Middleware( BackendType backend );
+    explicit Middleware(BackendType backend);
 
     struct Impl;
     std::unique_ptr<Impl> pimpl_;
@@ -97,20 +91,18 @@ private:
 class YYMW_API MiddlewareFactory
 {
 public:
-    static Middleware& get_or_create(
-        const std::string& name,
-        BackendType backend = BackendType::Zenoh );
+    static Middleware& get_or_create(const std::string& name,
+                                     BackendType backend = BackendType::Zenoh);
 
-    static void shutdown( const std::string& name );
+    static void shutdown(const std::string& name);
     static void shutdown_all();
-    [[nodiscard]] static bool has( const std::string& name );
+    [[nodiscard]] static bool has(const std::string& name);
 
     MiddlewareFactory() = delete;
 
 private:
     static std::mutex& mutex();
-    static std::unordered_map<std::string, std::unique_ptr<Middleware>>&
-    instances();
+    static std::unordered_map<std::string, std::unique_ptr<Middleware>>& instances();
 };
 
 }  // namespace yymw

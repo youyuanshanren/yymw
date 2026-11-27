@@ -24,11 +24,11 @@ class ZenohBackend;
 class ZenohBackend final : public IBackendManager
 {
 public:
-    explicit ZenohBackend( const Config& config );
+    explicit ZenohBackend(const Config& config);
     ~ZenohBackend() override;
 
-    ZenohBackend( const ZenohBackend& )            = delete;
-    ZenohBackend& operator=( const ZenohBackend& ) = delete;
+    ZenohBackend(const ZenohBackend&) = delete;
+    ZenohBackend& operator=(const ZenohBackend&) = delete;
 
     bool initialize() override;
     void shutdown() override;
@@ -42,19 +42,16 @@ public:
     [[nodiscard]] yyshm::ShmCapability shm_capability() const override;
     [[nodiscard]] yyshm::Provider* shm_provider() override;
 
-    std::unique_ptr<IPublisherBackend> create_publisher(
-        const std::string& topic ) override;
+    std::unique_ptr<IPublisherBackend> create_publisher(const std::string& topic) override;
 
     std::unique_ptr<ISubscriberBackend> create_subscriber(
-        const std::string& topic,
-        Subscriber::MessageHandler handler ) override;
+        const std::string& topic, Subscriber::MessageHandler handler) override;
 
     std::unique_ptr<IRpcServerBackend> create_rpc_server(
         const std::string& service,
-        std::function<std::string( const std::string& )> handler ) override;
+        std::function<std::string(const std::string&)> handler) override;
 
-    std::unique_ptr<IRpcClientBackend> create_rpc_client(
-        const std::string& service ) override;
+    std::unique_ptr<IRpcClientBackend> create_rpc_client(const std::string& service) override;
 
     // ------------------------------------------------------------------
     // 供内部 publisher/subscriber 使用
@@ -79,15 +76,13 @@ public:
     ZenohPublisherBackend();
     ~ZenohPublisherBackend() override;
 
-    bool initialize( ZenohBackend* backend, const std::string& topic );
+    bool initialize(ZenohBackend* backend, const std::string& topic);
 
-    bool publish( const void* data, std::size_t size ) override;
-    bool publish( ShmBuffer&& buffer ) override;
+    bool publish(const void* data, std::size_t size) override;
+    bool publish(ShmBuffer&& buffer) override;
     void shutdown() override;
 
-    bool allocate_shm( std::size_t size,
-                       ShmBuffer& out,
-                       std::string* err ) override;
+    bool allocate_shm(std::size_t size, ShmBuffer& out, std::string* err) override;
     [[nodiscard]] std::size_t shm_threshold() const override;
 
     [[nodiscard]] std::uint64_t published_count() const override;
@@ -105,9 +100,8 @@ public:
     ZenohSubscriberBackend();
     ~ZenohSubscriberBackend() override;
 
-    bool initialize( ZenohBackend* backend,
-                     const std::string& topic,
-                     Subscriber::MessageHandler handler );
+    bool initialize(ZenohBackend* backend, const std::string& topic,
+                    Subscriber::MessageHandler handler);
 
     void shutdown() override;
 
@@ -133,9 +127,8 @@ public:
     ZenohRpcServerBackend();
     ~ZenohRpcServerBackend() override;
 
-    bool initialize( ZenohBackend* backend,
-                     const std::string& service,
-                     std::function<std::string( const std::string& )> handler );
+    bool initialize(ZenohBackend* backend, const std::string& service,
+                    std::function<std::string(const std::string&)> handler);
 
     void shutdown() override;
 
@@ -156,14 +149,12 @@ public:
     ZenohRpcClientBackend();
     ~ZenohRpcClientBackend() override;
 
-    bool initialize( ZenohBackend* backend, const std::string& service );
+    bool initialize(ZenohBackend* backend, const std::string& service);
 
-    std::string call( const std::string& request,
-                      std::uint64_t timeout_ms = 10000 ) override;
-    void call_async(
-        const std::string& request,
-        std::function<void( const std::string& )> reply_callback,
-        std::uint64_t timeout_ms = 10000 ) override;
+    std::string call(const std::string& request, std::uint64_t timeout_ms = 10000) override;
+    void call_async(const std::string& request,
+                    std::function<void(const std::string&)> reply_callback,
+                    std::uint64_t timeout_ms = 10000) override;
     void shutdown() override;
 
 private:
@@ -171,6 +162,6 @@ private:
     std::unique_ptr<Impl> pimpl_;
 };
 
-std::unique_ptr<IBackendManager> create_zenoh_backend( const Config& config );
+std::unique_ptr<IBackendManager> create_zenoh_backend(const Config& config);
 
 }  // namespace yymw

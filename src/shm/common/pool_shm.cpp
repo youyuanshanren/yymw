@@ -1,8 +1,8 @@
-#include "yyshm/pool.h"
-
 #include <algorithm>
 #include <cstring>
 #include <new>
+
+#include "yyshm/pool.h"
 
 namespace yyshm {
 namespace {
@@ -13,61 +13,48 @@ namespace {
 class SlotSegment final : public Segment
 {
 public:
-    SlotSegment( SegmentPtr mapping,
-                 PoolHeader* header,
-                 std::uint8_t* pool_data,
-                 Descriptor desc )
-        : mapping_( std::move( mapping ) )
-        , header_( header )
-        , pool_data_( pool_data )
-        , desc_( desc )
-        , slot_( &header->slots[desc.chunk_index] )
+    SlotSegment(SegmentPtr mapping, PoolHeader* header, std::uint8_t* pool_data, Descriptor desc)
+        : mapping_(std::move(mapping))
+        , header_(header)
+        , pool_data_(pool_data)
+        , desc_(desc)
+        , slot_(&header->slots[desc.chunk_index])
     {
     }
 
     ~SlotSegment() override { release(); }
 
-    [[nodiscard]] const Descriptor& descriptor() const override
-    {
-        return desc_;
-    }
+    [[nodiscard]] const Descriptor& descriptor() const override { return desc_; }
+
     [[nodiscard]] void* base() override { return mapping_->base(); }
-    [[nodiscard]] const void* base() const override
-    {
-        return mapping_->base();
-    }
-    [[nodiscard]] void* data() override
-    {
-        return pool_data_ + desc_.offset;
-    }
-    [[nodiscard]] const void* data() const override
-    {
-        return pool_data_ + desc_.offset;
-    }
+
+    [[nodiscard]] const void* base() const override { return mapping_->base(); }
+
+    [[nodiscard]] void* data() override { return pool_data_ + desc_.offset; }
+
+    [[nodiscard]] const void* data() const override { return pool_data_ + desc_.offset; }
+
     [[nodiscard]] std::size_t size() const override
     {
-        return static_cast<std::size_t>( desc_.length );
+        return static_cast<std::size_t>(desc_.length);
     }
+
     [[nodiscard]] std::size_t segment_size() const override
     {
-        return static_cast<std::size_t>( header_->slot_size );
+        return static_cast<std::size_t>(header_->slot_size);
     }
+
     [[nodiscard]] bool writable() const override { return true; }
-    [[nodiscard]] Protocol protocol() const override
-    {
-        return desc_.protocol_enum();
-    }
-    [[nodiscard]] std::uint64_t generation() const override
-    {
-        return desc_.chunk_generation;
-    }
+
+    [[nodiscard]] Protocol protocol() const override { return desc_.protocol_enum(); }
+
+    [[nodiscard]] std::uint64_t generation() const override { return desc_.chunk_generation; }
 
     void retain() override { retain_slot(); }
 
     void release() override
     {
-        if ( released_.exchange( true ) )
-        {
+        if (released_.exchange(true)) {
             return;
         }
         release_slot();
@@ -75,21 +62,16 @@ public:
 
     [[nodiscard]] std::uint64_t refcount() const override
     {
-        return slot_->refcount.load( std::memory_order_acquire );
+        return slot_->refcount.load(std::memory_order_acquire);
     }
 
 private:
     void retain_slot()
     {
-        std::uint32_t cur = slot_->refcount.load( std::memory_order_acquire );
-        while ( cur > 0 )
-        {
-            if ( slot_->refcount.compare_exchange_weak(
-                     cur,
-                     cur + 1,
-                     std::memory_order_acq_rel,
-                     std::memory_order_acquire ) )
-            {
+        std::uint32_t cur = slot_->refcount.load(std::memory_order_acquire);
+        while (cur > 0) {
+            if (slot_->refcount.compare_exchange_weak(cur, cur + 1, std::memory_order_acq_rel,
+                                                      std::memory_order_acquire)) {
                 return;
             }
         }
@@ -97,31 +79,25 @@ private:
 
     void release_slot()
     {
-        std::uint32_t cur = slot_->refcount.load( std::memory_order_acquire );
-        while ( cur > 0 )
-        {
-            if ( slot_->refcount.compare_exchange_weak(
-                     cur,
-                     cur - 1,
-                     std::memory_order_acq_rel,
-                     std::memory_order_acquire ) )
-            {
-                if ( cur == 1 )
-                {
-                    slot_->length.store( 0, std::memory_order_release );
-                    slot_->state.store( 0, std::memory_order_release );
+        std::uint32_t cur = slot_->refcount.load(std::memory_order_acquire);
+        while (cur > 0) {
+            if (slot_->refcount.compare_exchange_weak(cur, cur - 1, std::memory_order_acq_rel,
+                                                      std::memory_order_acquire)) {
+                if (cur == 1) {
+                    slot_->length.store(0, std::memory_order_release);
+                    slot_->state.store(0, std::memory_order_release);
                 }
                 return;
             }
         }
     }
 
-    SegmentPtr    mapping_;
-    PoolHeader*   header_    = nullptr;
+    SegmentPtr mapping_;
+    PoolHeader* header_ = nullptr;
     std::uint8_t* pool_data_ = nullptr;
-    Descriptor    desc_;
-    SlotMeta*     slot_ = nullptr;
-    std::atomic<bool> released_{ false };
+    Descriptor desc_;
+    SlotMeta* slot_ = nullptr;
+    std::atomic<bool> released_{false};
 };
 
 }  // namespace
@@ -130,50 +106,46 @@ private:
 // PoolHeader helpers
 // ======================================================================
 
-bool init_pool_header( PoolHeader* header,
-                       std::size_t slot_size,
-                       std::uint32_t slot_count,
-                       std::string* err )
+bool init_pool_header(PoolHeader* header, std::size_t slot_size, std::uint32_t slot_count,
+                      std::string* err)
 {
-    if ( header == nullptr || slot_size == 0 || slot_count == 0
-         || slot_count > kMaxPoolSlots )
-    {
-        if ( err ) { *err = "pool: invalid layout"; }
+    if (header == nullptr || slot_size == 0 || slot_count == 0 || slot_count > kMaxPoolSlots) {
+        if (err) {
+            *err = "pool: invalid layout";
+        }
         return false;
     }
 
-    new ( header ) PoolHeader();
-    header->magic       = PoolHeader::kMagic;
-    header->version     = PoolHeader::kVersion;
-    header->header_size = static_cast<std::uint16_t>( sizeof( PoolHeader ) );
-    header->slot_size   = slot_size;
-    header->slot_count  = slot_count;
+    new (header) PoolHeader();
+    header->magic = PoolHeader::kMagic;
+    header->version = PoolHeader::kVersion;
+    header->header_size = static_cast<std::uint16_t>(sizeof(PoolHeader));
+    header->slot_size = slot_size;
+    header->slot_count = slot_count;
 
-    for ( std::uint32_t i = 0; i < slot_count; ++i )
-    {
-        header->slots[i].refcount.store( 0, std::memory_order_relaxed );
-        header->slots[i].state.store( 0, std::memory_order_relaxed );
-        header->slots[i].generation.store( 0, std::memory_order_relaxed );
-        header->slots[i].length.store( 0, std::memory_order_relaxed );
+    for (std::uint32_t i = 0; i < slot_count; ++i) {
+        header->slots[i].refcount.store(0, std::memory_order_relaxed);
+        header->slots[i].state.store(0, std::memory_order_relaxed);
+        header->slots[i].generation.store(0, std::memory_order_relaxed);
+        header->slots[i].length.store(0, std::memory_order_relaxed);
     }
     return true;
 }
 
-bool validate_pool_header( const PoolHeader* header, std::string* err )
+bool validate_pool_header(const PoolHeader* header, std::string* err)
 {
-    if ( header == nullptr )
-    {
-        if ( err ) { *err = "pool: null header"; }
+    if (header == nullptr) {
+        if (err) {
+            *err = "pool: null header";
+        }
         return false;
     }
-    if ( header->magic != PoolHeader::kMagic
-         || header->version != PoolHeader::kVersion
-         || header->header_size != sizeof( PoolHeader )
-         || header->slot_size == 0
-         || header->slot_count == 0
-         || header->slot_count > kMaxPoolSlots )
-    {
-        if ( err ) { *err = "pool: bad header"; }
+    if (header->magic != PoolHeader::kMagic || header->version != PoolHeader::kVersion ||
+        header->header_size != sizeof(PoolHeader) || header->slot_size == 0 ||
+        header->slot_count == 0 || header->slot_count > kMaxPoolSlots) {
+        if (err) {
+            *err = "pool: bad header";
+        }
         return false;
     }
     return true;
@@ -183,8 +155,8 @@ bool validate_pool_header( const PoolHeader* header, std::string* err )
 // PooledProvider
 // ======================================================================
 
-PooledProvider::PooledProvider( ProviderPtr inner )
-    : inner_( std::move( inner ) )
+PooledProvider::PooledProvider(ProviderPtr inner)
+    : inner_(std::move(inner))
 {
 }
 
@@ -208,12 +180,13 @@ bool PooledProvider::supports_name_attach() const
     return inner_ && inner_->supports_name_attach();
 }
 
-bool PooledProvider::init( const ProviderConfig& cfg, std::string* err )
+bool PooledProvider::init(const ProviderConfig& cfg, std::string* err)
 {
     cfg_ = cfg;
-    if ( cfg_.pool_slot_count == 0 || cfg_.pool_slot_count > kMaxPoolSlots )
-    {
-        if ( err ) { *err = "pool: invalid slot configuration"; }
+    if (cfg_.pool_slot_count == 0 || cfg_.pool_slot_count > kMaxPoolSlots) {
+        if (err) {
+            *err = "pool: invalid slot configuration";
+        }
         return false;
     }
     // pool_slot_size == 0 允许：首次 allocate 时按帧大小自动决定
@@ -222,85 +195,70 @@ bool PooledProvider::init( const ProviderConfig& cfg, std::string* err )
 
 void PooledProvider::start_reaper()
 {
-    reaper_stop_.store( false, std::memory_order_release );
-    if ( reaper_.joinable() )
-    {
+    reaper_stop_.store(false, std::memory_order_release);
+    if (reaper_.joinable()) {
         reaper_.join();
     }
-    reaper_ = std::thread(
-        [ this ]
-        {
-            while ( !reaper_stop_.load( std::memory_order_acquire ) )
-            {
-                std::this_thread::sleep_for(
-                    std::chrono::milliseconds( 50 ) );
-                collect();
-            }
-        } );
+    reaper_ = std::thread([this] {
+        while (!reaper_stop_.load(std::memory_order_acquire)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            collect();
+        }
+    });
 }
 
-bool PooledProvider::ensure_pool( std::size_t size_hint, std::string* err )
+bool PooledProvider::ensure_pool(std::size_t size_hint, std::string* err)
 {
-    std::lock_guard<std::mutex> lk( pool_mutex_ );
-    if ( pool_ready_ )
-    {
+    std::lock_guard<std::mutex> lk(pool_mutex_);
+    if (pool_ready_) {
         return true;
     }
-    if ( !inner_ )
-    {
-        if ( err ) { *err = "pool: no inner provider"; }
+    if (!inner_) {
+        if (err) {
+            *err = "pool: no inner provider";
+        }
         return false;
     }
 
     // slot 大小：显式配置优先；0 = 按首帧大小向上取整（64B 对齐）
     std::size_t slot_size = cfg_.pool_slot_size;
-    if ( slot_size == 0 )
-    {
-        slot_size = ( size_hint + 63u ) & ~static_cast<std::size_t>( 63u );
-        if ( slot_size == 0 )
-        {
+    if (slot_size == 0) {
+        slot_size = (size_hint + 63u) & ~static_cast<std::size_t>(63u);
+        if (slot_size == 0) {
             slot_size = 64;
         }
     }
 
-    const auto slot_count =
-        static_cast<std::uint32_t>( cfg_.pool_slot_count );
-    const std::size_t total = pool_total_size( slot_size, slot_count );
+    const auto slot_count = static_cast<std::uint32_t>(cfg_.pool_slot_count);
+    const std::size_t total = pool_total_size(slot_size, slot_count);
 
     // 内层 one-shot provider 一次性分配整个池，受其 max_chunk 约束
-    if ( total > inner_->config().max_chunk )
-    {
-        if ( err )
-        {
-            *err = "pool: inner max_chunk (" +
-                   std::to_string( inner_->config().max_chunk ) +
-                   ") too small for pool total " + std::to_string( total ) +
-                   " (slot_size=" + std::to_string( slot_size ) +
-                   " x slot_count=" + std::to_string( slot_count) +
-                   "); raise segment/max_chunk";
+    if (total > inner_->config().max_chunk) {
+        if (err) {
+            *err = "pool: inner max_chunk (" + std::to_string(inner_->config().max_chunk) +
+                   ") too small for pool total " + std::to_string(total) +
+                   " (slot_size=" + std::to_string(slot_size) +
+                   " x slot_count=" + std::to_string(slot_count) + "); raise segment/max_chunk";
         }
         return false;
     }
 
     Descriptor desc;
-    void*      ptr = nullptr;
-    if ( !inner_->allocate( total, desc, &ptr ) || ptr == nullptr )
-    {
-        if ( err ) { *err = "pool: inner allocate failed"; }
+    void* ptr = nullptr;
+    if (!inner_->allocate(total, desc, &ptr) || ptr == nullptr) {
+        if (err) {
+            *err = "pool: inner allocate failed";
+        }
         return false;
     }
-    if ( !init_pool_header( static_cast<PoolHeader*>( ptr ),
-                            slot_size,
-                            slot_count,
-                            err ) )
-    {
-        inner_->deallocate( desc );
+    if (!init_pool_header(static_cast<PoolHeader*>(ptr), slot_size, slot_count, err)) {
+        inner_->deallocate(desc);
         return false;
     }
 
     pool_desc_ = desc;
-    header_    = static_cast<PoolHeader*>( ptr );
-    pool_data_ = static_cast<std::uint8_t*>( ptr ) + sizeof( PoolHeader );
+    header_ = static_cast<PoolHeader*>(ptr);
+    pool_data_ = static_cast<std::uint8_t*>(ptr) + sizeof(PoolHeader);
     pool_size_ = total;
     pool_ready_ = true;
     start_reaper();
@@ -309,73 +267,55 @@ bool PooledProvider::ensure_pool( std::size_t size_hint, std::string* err )
 
 int PooledProvider::acquire_slot()
 {
-    if ( header_ == nullptr || header_->slot_count == 0 )
-    {
+    if (header_ == nullptr || header_->slot_count == 0) {
         return -1;
     }
 
-    const auto deadline = std::chrono::steady_clock::now()
-                          + std::chrono::milliseconds( cfg_.pool_wait_ms );
-    for ( ;; )
-    {
-        for ( std::uint32_t i = 0; i < header_->slot_count; ++i )
-        {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg_.pool_wait_ms);
+    for (;;) {
+        for (std::uint32_t i = 0; i < header_->slot_count; ++i) {
             std::uint32_t expected = 0;
-            if ( header_->slots[i].refcount.compare_exchange_strong(
-                     expected,
-                     1,
-                     std::memory_order_acq_rel,
-                     std::memory_order_acquire ) )
-            {
-                header_->slots[i].state.store( 1,
-                                               std::memory_order_release );
-                return static_cast<int>( i );
+            if (header_->slots[i].refcount.compare_exchange_strong(
+                    expected, 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                header_->slots[i].state.store(1, std::memory_order_release);
+                return static_cast<int>(i);
             }
         }
 
-        if ( cfg_.pool_wait_ms == 0
-             || std::chrono::steady_clock::now() >= deadline )
-        {
+        if (cfg_.pool_wait_ms == 0 || std::chrono::steady_clock::now() >= deadline) {
             return -1;
         }
-        std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 }
 
-bool PooledProvider::allocate( std::size_t size,
-                               Descriptor& desc,
-                               void** out_ptr )
+bool PooledProvider::allocate(std::size_t size, Descriptor& desc, void** out_ptr)
 {
-    if ( size == 0 || out_ptr == nullptr )
-    {
+    if (size == 0 || out_ptr == nullptr) {
         return false;
     }
-    if ( !ensure_pool( size, nullptr ) || header_ == nullptr )
-    {
+    if (!ensure_pool(size, nullptr) || header_ == nullptr) {
         return false;
     }
-    if ( size > header_->slot_size )
-    {
+    if (size > header_->slot_size) {
         return false;
     }
 
     const int slot = acquire_slot();
-    if ( slot < 0 )
-    {
+    if (slot < 0) {
         return false;
     }
 
     auto& meta = header_->slots[slot];
-    const std::uint64_t generation =
-        meta.generation.fetch_add( 1, std::memory_order_acq_rel ) + 1;
-    meta.length.store( size, std::memory_order_release );
-    meta.state.store( 1, std::memory_order_release );
+    const std::uint64_t generation = meta.generation.fetch_add(1, std::memory_order_acq_rel) + 1;
+    meta.length.store(size, std::memory_order_release);
+    meta.state.store(1, std::memory_order_release);
 
     desc = pool_desc_;
-    desc.offset =
-        static_cast<std::uint64_t>( slot ) * header_->slot_size;
-    desc.length           = size;
-    desc.chunk_index      = static_cast<std::uint32_t>( slot );
+    desc.offset = static_cast<std::uint64_t>(slot) * header_->slot_size;
+    desc.length = size;
+    desc.chunk_index = static_cast<std::uint32_t>(slot);
     desc.chunk_generation = generation;
 
     *out_ptr = pool_data_ + desc.offset;
@@ -384,122 +324,100 @@ bool PooledProvider::allocate( std::size_t size,
 
 void PooledProvider::collect()
 {
-    if ( header_ == nullptr )
-    {
+    if (header_ == nullptr) {
         return;
     }
 
     const auto now = std::chrono::steady_clock::now();
-    std::lock_guard<std::mutex> lk( retired_mutex_ );
-    for ( auto it = retired_.begin(); it != retired_.end(); )
-    {
-        if ( it->due > now )
-        {
+    std::lock_guard<std::mutex> lk(retired_mutex_);
+    for (auto it = retired_.begin(); it != retired_.end();) {
+        if (it->due > now) {
             ++it;
             continue;
         }
 
         auto& meta = header_->slots[it->slot];
-        if ( meta.generation.load( std::memory_order_acquire )
-             == it->generation )
-        {
-            std::uint32_t cur =
-                meta.refcount.load( std::memory_order_acquire );
-            while ( cur > 0 )
-            {
-                if ( meta.refcount.compare_exchange_weak(
-                         cur,
-                         cur - 1,
-                         std::memory_order_acq_rel,
-                         std::memory_order_acquire ) )
-                {
-                    if ( cur == 1 )
-                    {
-                        meta.length.store( 0, std::memory_order_release );
-                        meta.state.store( 0, std::memory_order_release );
+        if (meta.generation.load(std::memory_order_acquire) == it->generation) {
+            std::uint32_t cur = meta.refcount.load(std::memory_order_acquire);
+            while (cur > 0) {
+                if (meta.refcount.compare_exchange_weak(cur, cur - 1, std::memory_order_acq_rel,
+                                                        std::memory_order_acquire)) {
+                    if (cur == 1) {
+                        meta.length.store(0, std::memory_order_release);
+                        meta.state.store(0, std::memory_order_release);
                     }
                     break;
                 }
             }
         }
-        it = retired_.erase( it );
+        it = retired_.erase(it);
     }
 }
 
-void PooledProvider::deallocate( const Descriptor& desc )
+void PooledProvider::deallocate(const Descriptor& desc)
 {
-    if ( header_ == nullptr || desc.chunk_index >= header_->slot_count )
-    {
+    if (header_ == nullptr || desc.chunk_index >= header_->slot_count) {
         return;
     }
 
     {
-        std::lock_guard<std::mutex> lk( retired_mutex_ );
-        retired_.push_back(
-            { desc.chunk_index,
-              desc.chunk_generation,
-              std::chrono::steady_clock::now()
-                  + std::chrono::milliseconds(
-                      cfg_.pool_retire_grace_ms < 10
-                          ? 10
-                          : cfg_.pool_retire_grace_ms ) } );
+        std::lock_guard<std::mutex> lk(retired_mutex_);
+        retired_.push_back({desc.chunk_index, desc.chunk_generation,
+                            std::chrono::steady_clock::now() +
+                                std::chrono::milliseconds(cfg_.pool_retire_grace_ms < 10
+                                                              ? 10
+                                                              : cfg_.pool_retire_grace_ms)});
     }
     collect();
 }
 
 std::size_t PooledProvider::available() const
 {
-    if ( header_ == nullptr )
-    {
+    if (header_ == nullptr) {
         return cfg_.pool_slot_size * cfg_.pool_slot_count;
     }
     std::size_t free_slots = 0;
-    for ( std::uint32_t i = 0; i < header_->slot_count; ++i )
-    {
-        if ( header_->slots[i].refcount.load( std::memory_order_acquire )
-             == 0 )
-        {
+    for (std::uint32_t i = 0; i < header_->slot_count; ++i) {
+        if (header_->slots[i].refcount.load(std::memory_order_acquire) == 0) {
             ++free_slots;
         }
     }
-    return free_slots * static_cast<std::size_t>( header_->slot_size );
+    return free_slots * static_cast<std::size_t>(header_->slot_size);
 }
 
 void PooledProvider::shutdown()
 {
-    reaper_stop_.store( true, std::memory_order_release );
-    if ( reaper_.joinable() )
-    {
+    reaper_stop_.store(true, std::memory_order_release);
+    if (reaper_.joinable()) {
         reaper_.join();
     }
     {
-        std::lock_guard<std::mutex> lk( retired_mutex_ );
+        std::lock_guard<std::mutex> lk(retired_mutex_);
         retired_.clear();
     }
 
-    std::lock_guard<std::mutex> lk( pool_mutex_ );
-    if ( pool_ready_ && inner_ )
-    {
-        inner_->deallocate( pool_desc_ );
+    std::lock_guard<std::mutex> lk(pool_mutex_);
+    if (pool_ready_ && inner_) {
+        inner_->deallocate(pool_desc_);
     }
     pool_ready_ = false;
-    header_     = nullptr;
-    pool_data_  = nullptr;
-    pool_size_  = 0;
+    header_ = nullptr;
+    pool_data_ = nullptr;
+    pool_size_ = 0;
 }
 
 // ======================================================================
 // PooledAttacher
 // ======================================================================
 
-PooledAttacher::PooledAttacher( AttacherPtr inner )
-    : inner_( std::move( inner ) )
+PooledAttacher::PooledAttacher(AttacherPtr inner)
+    : inner_(std::move(inner))
 {
 }
 
 PooledAttacher::~PooledAttacher()
 {
-    std::lock_guard<std::mutex> lk( mutex_ );
+    std::lock_guard<std::mutex> lk(mutex_);
     cache_.clear();
 }
 
@@ -508,106 +426,91 @@ Protocol PooledAttacher::protocol() const
     return inner_ ? inner_->protocol() : Protocol::Invalid;
 }
 
-bool PooledAttacher::can_attach( const Descriptor& desc ) const
+bool PooledAttacher::can_attach(const Descriptor& desc) const
 {
-    return inner_ && inner_->can_attach( desc );
+    return inner_ && inner_->can_attach(desc);
 }
 
-SegmentPtr PooledAttacher::attach( const Descriptor& desc,
-                                   const AttachOptions& opts,
-                                   std::string* err )
+SegmentPtr PooledAttacher::attach(const Descriptor& desc, const AttachOptions& opts,
+                                  std::string* err)
 {
-    if ( !inner_ || !inner_->can_attach( desc ) )
-    {
-        if ( err ) { *err = "pool: unsupported descriptor"; }
+    if (!inner_ || !inner_->can_attach(desc)) {
+        if (err) {
+            *err = "pool: unsupported descriptor";
+        }
         return nullptr;
     }
 
-    std::lock_guard<std::mutex> lk( mutex_ );
-    const auto key = std::make_tuple( desc.segment_lo,
-                                      desc.segment_hi,
-                                      desc.generation );
+    std::lock_guard<std::mutex> lk(mutex_);
+    const auto key = std::make_tuple(desc.segment_lo, desc.segment_hi, desc.generation);
 
-    auto it = cache_.find( key );
-    if ( it == cache_.end() )
-    {
-        SegmentPtr mapping = inner_->attach( desc, opts, err );
-        if ( !mapping )
-        {
+    auto it = cache_.find(key);
+    if (it == cache_.end()) {
+        SegmentPtr mapping = inner_->attach(desc, opts, err);
+        if (!mapping) {
             return nullptr;
         }
 
-        auto* inner_header =
-            static_cast<ShmHeader*>( mapping->base() );
-        if ( inner_header == nullptr
-             || !validate_header( inner_header,
-                                  desc.protocol_enum(),
-                                  err ) )
-        {
+        auto* inner_header = static_cast<ShmHeader*>(mapping->base());
+        if (inner_header == nullptr || !validate_header(inner_header, desc.protocol_enum(), err)) {
             return nullptr;
         }
 
         auto* pool_header = reinterpret_cast<PoolHeader*>(
-            static_cast<std::uint8_t*>( mapping->base() )
-            + inner_header->header_size );
-        if ( !validate_pool_header( pool_header, err ) )
-        {
+            static_cast<std::uint8_t*>(mapping->base()) + inner_header->header_size);
+        if (!validate_pool_header(pool_header, err)) {
             return nullptr;
         }
 
         PoolMapping pm;
-        pm.mapping = std::move( mapping );
-        pm.header  = pool_header;
-        pm.pool_data = reinterpret_cast<std::uint8_t*>( pool_header )
-                       + sizeof( PoolHeader );
-        it = cache_.emplace( key, std::move( pm ) ).first;
+        pm.mapping = std::move(mapping);
+        pm.header = pool_header;
+        pm.pool_data = reinterpret_cast<std::uint8_t*>(pool_header) + sizeof(PoolHeader);
+        it = cache_.emplace(key, std::move(pm)).first;
     }
 
     PoolMapping& pm = it->second;
     auto* header = pm.header;
 
-    if ( desc.chunk_index >= header->slot_count )
-    {
-        if ( err ) { *err = "pool: slot index out of range"; }
+    if (desc.chunk_index >= header->slot_count) {
+        if (err) {
+            *err = "pool: slot index out of range";
+        }
         return nullptr;
     }
-    if ( desc.length == 0 || desc.length > header->slot_size )
-    {
-        if ( err ) { *err = "pool: bad slot length"; }
+    if (desc.length == 0 || desc.length > header->slot_size) {
+        if (err) {
+            *err = "pool: bad slot length";
+        }
         return nullptr;
     }
-    if ( desc.offset
-         != static_cast<std::uint64_t>( desc.chunk_index )
-                * header->slot_size )
-    {
-        if ( err ) { *err = "pool: bad slot offset"; }
+    if (desc.offset != static_cast<std::uint64_t>(desc.chunk_index) * header->slot_size) {
+        if (err) {
+            *err = "pool: bad slot offset";
+        }
         return nullptr;
     }
 
     auto& meta = header->slots[desc.chunk_index];
-    if ( meta.generation.load( std::memory_order_acquire )
-             != desc.chunk_generation
-         || meta.length.load( std::memory_order_acquire ) != desc.length )
-    {
-        if ( err ) { *err = "pool: slot generation mismatch"; }
+    if (meta.generation.load(std::memory_order_acquire) != desc.chunk_generation ||
+        meta.length.load(std::memory_order_acquire) != desc.length) {
+        if (err) {
+            *err = "pool: slot generation mismatch";
+        }
         return nullptr;
     }
 
-    std::uint32_t cur = meta.refcount.load( std::memory_order_acquire );
-    while ( cur > 0 )
-    {
-        if ( meta.refcount.compare_exchange_weak(
-                 cur,
-                 cur + 1,
-                 std::memory_order_acq_rel,
-                 std::memory_order_acquire ) )
-        {
-            return std::make_shared<SlotSegment>(
-                pm.mapping, header, pm.pool_data, desc );
+    std::uint32_t cur = meta.refcount.load(std::memory_order_acquire);
+    while (cur > 0) {
+        if (meta.refcount.compare_exchange_weak(cur, cur + 1, std::memory_order_acq_rel,
+                                                std::memory_order_acquire)) {
+            return std::make_shared<SlotSegment>(pm.mapping, header, pm.pool_data, desc);
         }
     }
 
-    if ( err ) { *err = "pool: slot already released"; }
+    if (err) {
+        *err = "pool: slot already released";
+    }
     return nullptr;
 }
 

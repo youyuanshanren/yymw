@@ -9,22 +9,22 @@ namespace yymw {
 struct Message::Impl
 {
     std::shared_ptr<std::vector<std::uint8_t>> owned;  ///< 拷贝模式
-    yyshm::SegmentPtr segment;                          ///< SHM 模式
-    std::size_t offset  = 0;
-    std::size_t length  = 0;
-    const void* data    = nullptr;
+    yyshm::SegmentPtr segment;                         ///< SHM 模式
+    std::size_t offset = 0;
+    std::size_t length = 0;
+    const void* data = nullptr;
     std::string sender;
     std::uint64_t msg_id = 0;
-    bool shm             = false;
-    bool native          = false;
+    bool shm = false;
+    bool native = false;
 };
 
 Message::Message() = default;
 Message::~Message() = default;
-Message::Message( const Message& )            = default;
-Message& Message::operator=( const Message& ) = default;
-Message::Message( Message&& ) noexcept            = default;
-Message& Message::operator=( Message&& ) noexcept = default;
+Message::Message(const Message&) = default;
+Message& Message::operator=(const Message&) = default;
+Message::Message(Message&&) noexcept = default;
+Message& Message::operator=(Message&&) noexcept = default;
 
 const void* Message::data() const
 {
@@ -49,8 +49,7 @@ const std::string& Message::sender() const
 
 const yyshm::Descriptor* Message::descriptor() const
 {
-    if ( !impl_ || !impl_->segment || impl_->native )
-    {
+    if (!impl_ || !impl_->segment || impl_->native) {
         return nullptr;
     }
     return &impl_->segment->descriptor();
@@ -71,47 +70,38 @@ bool Message::valid() const
     return impl_ && impl_->data != nullptr;
 }
 
-Message Message::make_copy( const void* data,
-                            std::size_t size,
-                            std::string sender,
-                            std::uint64_t msg_id )
+Message Message::make_copy(const void* data, std::size_t size, std::string sender,
+                           std::uint64_t msg_id)
 {
     Message msg;
-    msg.impl_          = std::make_shared<Impl>();
-    msg.impl_->owned   = std::make_shared<std::vector<std::uint8_t>>( size );
-    if ( data != nullptr && size > 0 )
-    {
-        std::memcpy( msg.impl_->owned->data(), data, size );
+    msg.impl_ = std::make_shared<Impl>();
+    msg.impl_->owned = std::make_shared<std::vector<std::uint8_t>>(size);
+    if (data != nullptr && size > 0) {
+        std::memcpy(msg.impl_->owned->data(), data, size);
     }
-    msg.impl_->data   = msg.impl_->owned->data();
+    msg.impl_->data = msg.impl_->owned->data();
     msg.impl_->length = size;
-    msg.impl_->sender = std::move( sender );
+    msg.impl_->sender = std::move(sender);
     msg.impl_->msg_id = msg_id;
-    msg.impl_->shm    = false;
+    msg.impl_->shm = false;
     return msg;
 }
 
-Message Message::make_shm( yyshm::SegmentPtr segment,
-                           std::size_t offset,
-                           std::size_t length,
-                           std::string sender,
-                           std::uint64_t msg_id,
-                           bool native )
+Message Message::make_shm(yyshm::SegmentPtr segment, std::size_t offset, std::size_t length,
+                          std::string sender, std::uint64_t msg_id, bool native)
 {
     Message msg;
-    if ( !segment )
-    {
+    if (!segment) {
         return msg;
     }
-    msg.impl_          = std::make_shared<Impl>();
-    msg.impl_->segment = std::move( segment );
-    msg.impl_->offset  = offset;
-    msg.impl_->length  = length;
-    msg.impl_->data =
-        static_cast<const std::uint8_t*>( msg.impl_->segment->data() ) + offset;
-    msg.impl_->sender = std::move( sender );
+    msg.impl_ = std::make_shared<Impl>();
+    msg.impl_->segment = std::move(segment);
+    msg.impl_->offset = offset;
+    msg.impl_->length = length;
+    msg.impl_->data = static_cast<const std::uint8_t*>(msg.impl_->segment->data()) + offset;
+    msg.impl_->sender = std::move(sender);
     msg.impl_->msg_id = msg_id;
-    msg.impl_->shm    = true;
+    msg.impl_->shm = true;
     msg.impl_->native = native;
     return msg;
 }

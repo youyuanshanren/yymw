@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "yymw/platform.h"
+
 namespace yyshm {
 
 /************************************************************************
@@ -12,56 +14,79 @@ namespace yyshm {
  * 低号段为内置协议，0x10000 起为第三方定制协议。
  * 描述符与能力通告都使用该编号。
  ************************************************************************/
-enum class Protocol : std::uint32_t
-{
-    Invalid     = 0,
-    Posix       = 1,  ///< Linux/macOS POSIX shm (/dev/shm)，可按名字 attach
-    Ashmem      = 2,  ///< Android ASharedMemory/ashmem，必须传 fd
-    Memfd       = 3,  ///< Linux/Android memfd_create，必须传 fd
-    QnxPosix    = 4,  ///< QNX POSIX shm (/dev/shmem)，可按名字 attach
+enum class Protocol : std::uint32_t {
+    Invalid = 0,
+    Posix = 1,        ///< Linux/macOS POSIX shm (/dev/shm)，可按名字 attach
+    Ashmem = 2,       ///< Android ASharedMemory/ashmem，必须传 fd
+    Memfd = 3,        ///< Linux/Android memfd_create，必须传 fd
+    QnxPosix = 4,     ///< QNX POSIX shm (/dev/shmem)，可按名字 attach
     QnxTypedMem = 5,  ///< QNX posix_typed_mem，物理连续内存
     ZenohNative = 6,  ///< zenoh-c 原生 SHM，仅 Linux，无描述符
-    Dmabuf      = 7,  ///< dma-heap/dmabuf：Linux 内核机制，fd 可交硬件零拷贝
-                       ///< Android 形态为 gralloc/AHardwareBuffer 句柄透传
-    CustomBase  = 0x10000,
+    Dmabuf = 7,       ///< dma-heap/dmabuf：Linux 内核机制，fd 可交硬件零拷贝
+                      ///< Android 形态为 gralloc/AHardwareBuffer 句柄透传
+    Win32 = 8,        ///< Windows 命名映射对象（CreateFileMapping/MapViewOfFile）
+                      ///< 跨进程按名字 attach，不需要传句柄
+    CustomBase = 0x10000,
 };
 
 inline constexpr std::uint32_t kProtocolCustomBase =
-    static_cast<std::uint32_t>( Protocol::CustomBase );
+    static_cast<std::uint32_t>(Protocol::CustomBase);
 
-inline bool is_custom_protocol( Protocol p ) noexcept
+inline bool is_custom_protocol(Protocol p) noexcept
 {
-    return static_cast<std::uint32_t>( p ) >= kProtocolCustomBase;
+    return static_cast<std::uint32_t>(p) >= kProtocolCustomBase;
 }
 
-inline bool is_valid_protocol( Protocol p ) noexcept
+inline bool is_valid_protocol(Protocol p) noexcept
 {
     return p != Protocol::Invalid;
 }
 
-inline const char* protocol_name( Protocol p ) noexcept
+inline const char* protocol_name(Protocol p) noexcept
 {
-    switch ( p )
-    {
-        case Protocol::Posix :
+    switch (p) {
+        case Protocol::Posix:
             return "posix";
-        case Protocol::Ashmem :
+        case Protocol::Ashmem:
             return "ashmem";
-        case Protocol::Memfd :
+        case Protocol::Memfd:
             return "memfd";
-        case Protocol::QnxPosix :
+        case Protocol::QnxPosix:
             return "qnx-posix";
-        case Protocol::QnxTypedMem :
+        case Protocol::QnxTypedMem:
             return "qnx-typed-mem";
-        case Protocol::ZenohNative :
+        case Protocol::ZenohNative:
             return "zenoh-native";
-        case Protocol::Dmabuf :
+        case Protocol::Dmabuf:
             return "dmabuf";
-        case Protocol::Invalid :
+        case Protocol::Win32:
+            return "win32";
+        case Protocol::Invalid:
             return "invalid";
-        default :
+        default:
             return "custom";
     }
+}
+
+/************************************************************************
+ * @brief 当前编译平台的默认共享内存协议
+ *
+ * Registry::bootstrap() 与 ShmStrategy 的"平台默认"优先级都以此为准，
+ * 新增平台只需改这里 + 对应 Provider 实现。
+ ************************************************************************/
+inline constexpr Protocol default_platform_protocol() noexcept
+{
+#if YYMW_PLATFORM_WINDOWS
+    return Protocol::Win32;
+#elif YYMW_PLATFORM_ANDROID
+    return Protocol::Ashmem;
+#elif YYMW_PLATFORM_QNX
+    return Protocol::QnxPosix;
+#elif YYMW_PLATFORM_APPLE || YYMW_PLATFORM_LINUX
+    return Protocol::Posix;
+#else
+    return Protocol::Invalid;
+#endif
 }
 
 /// 协议集合（位图），用于能力通告
@@ -70,32 +95,30 @@ class ProtocolSet
 public:
     ProtocolSet() = default;
 
-    void add( Protocol p )
+    void add(Protocol p)
     {
-        const auto idx = static_cast<std::uint32_t>( p );
-        if ( idx < kMaxProtocols )
-        {
-            bits_ |= ( 1ull << idx );
+        const auto idx = static_cast<std::uint32_t>(p);
+        if (idx < kMaxProtocols) {
+            bits_ |= (1ull << idx);
         }
     }
 
-    [[nodiscard]] bool contains( Protocol p ) const noexcept
+    [[nodiscard]] bool contains(Protocol p) const noexcept
     {
-        const auto idx = static_cast<std::uint32_t>( p );
-        return idx < kMaxProtocols && ( bits_ & ( 1ull << idx ) ) != 0;
+        const auto idx = static_cast<std::uint32_t>(p);
+        return idx < kMaxProtocols && (bits_ & (1ull << idx)) != 0;
     }
 
     [[nodiscard]] bool empty() const noexcept { return bits_ == 0; }
+
     [[nodiscard]] std::uint64_t bits() const noexcept { return bits_; }
 
     std::vector<Protocol> list() const
     {
         std::vector<Protocol> out;
-        for ( std::uint32_t i = 0; i < kMaxProtocols; ++i )
-        {
-            if ( ( bits_ & ( 1ull << i ) ) != 0 )
-            {
-                out.push_back( static_cast<Protocol>( i ) );
+        for (std::uint32_t i = 0; i < kMaxProtocols; ++i) {
+            if ((bits_ & (1ull << i)) != 0) {
+                out.push_back(static_cast<Protocol>(i));
             }
         }
         return out;
@@ -110,25 +133,23 @@ private:
 /************************************************************************
  * @brief fd 传递方式
  ************************************************************************/
-enum class FdMethod : std::uint8_t
-{
-    None       = 0,
-    ScmRights  = 1,  ///< AF_UNIX + SCM_RIGHTS
-    BinderFd   = 2,  ///< Android Binder（可选，非本库默认）
-    VendorIpc  = 3,  ///< 厂商私有 IPC
+enum class FdMethod : std::uint8_t {
+    None = 0,
+    ScmRights = 1,  ///< AF_UNIX + SCM_RIGHTS
+    BinderFd = 2,   ///< Android Binder（可选，非本库默认）
+    VendorIpc = 3,  ///< 厂商私有 IPC
 };
 
-inline const char* fd_method_name( FdMethod m ) noexcept
+inline const char* fd_method_name(FdMethod m) noexcept
 {
-    switch ( m )
-    {
-        case FdMethod::ScmRights :
+    switch (m) {
+        case FdMethod::ScmRights:
             return "scm-rights";
-        case FdMethod::BinderFd :
+        case FdMethod::BinderFd:
             return "binder";
-        case FdMethod::VendorIpc :
+        case FdMethod::VendorIpc:
             return "vendor";
-        default :
+        default:
             return "none";
     }
 }
@@ -138,13 +159,13 @@ inline const char* fd_method_name( FdMethod m ) noexcept
  ************************************************************************/
 struct ShmCapability
 {
-    std::string backend;          ///< "zenohc" / "zenohpico"
-    ProtocolSet protocols;        ///< 支持的共享内存协议
+    std::string backend;    ///< "zenohc" / "zenohpico"
+    ProtocolSet protocols;  ///< 支持的共享内存协议
     std::vector<FdMethod> fd_methods;
     std::uint64_t max_segment = 0;  ///< 单段最大字节数
-    std::uint32_t alignment   = 64; ///< 最大对齐要求
+    std::uint32_t alignment = 64;   ///< 最大对齐要求
     bool supports_name_attach = false;
-    bool supports_cross_os    = false;
+    bool supports_cross_os = false;
 };
 
 }  // namespace yyshm
