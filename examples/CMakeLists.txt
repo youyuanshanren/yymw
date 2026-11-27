@@ -1,0 +1,38 @@
+add_executable(yymw_pub pub_shm.cpp)
+target_link_libraries(yymw_pub PRIVATE yymw::yymw)
+
+add_executable(yymw_sub sub_shm.cpp)
+target_link_libraries(yymw_sub PRIVATE yymw::yymw)
+
+add_executable(yymw_custom_plugin custom_shm_plugin.cpp)
+target_link_libraries(yymw_custom_plugin PRIVATE yymw::yymw)
+
+add_executable(yymw_video_pub video_pub.cpp)
+target_link_libraries(yymw_video_pub PRIVATE yymw::yymw)
+
+add_executable(yymw_video_sub video_sub.cpp)
+target_link_libraries(yymw_video_sub PRIVATE yymw::yymw)
+
+add_executable(yymw_rpc_server rpc_server.cpp)
+target_link_libraries(yymw_rpc_server PRIVATE yymw::yymw)
+
+add_executable(yymw_rpc_client rpc_client.cpp)
+target_link_libraries(yymw_rpc_client PRIVATE yymw::yymw)
+
+# 大帧分块传输（雷达点云等：一帧切多包，接收端重组）
+add_executable(yymw_chunk_pub chunked_pub.cpp)
+target_link_libraries(yymw_chunk_pub PRIVATE yymw::yymw)
+
+add_executable(yymw_chunk_sub chunked_sub.cpp)
+target_link_libraries(yymw_chunk_sub PRIVATE yymw::yymw)
+
+# 大文件完整性传输测试（整文件一帧，接收端落盘 + FNV-1a 64 校验）
+add_executable(yymw_file_pub file_pub.cpp)
+target_link_libraries(yymw_file_pub PRIVATE yymw::yymw)
+
+add_executable(yymw_file_sub file_sub.cpp)
+target_link_libraries(yymw_file_sub PRIVATE yymw::yymw)
+
+# zenoh 组播发现验证（peer 模式，无 connect/listen，只靠 topic + 组播 scouting）
+add_executable(yymw_mcast_discovery mcast_discovery.cpp)
+target_link_libraries(yymw_mcast_discovery PRIVATE yymw::yymw)

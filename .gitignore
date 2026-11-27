@@ -1,0 +1,15 @@
+build/
+build-*/
+output/
+*.o
+*.so
+*.a
+*.dylib
+*.dll
+build-qnx/
+
+# 预编译 zenoh 运行库随仓库分发（Linux/Android/QNX），不能被上面的 *.so/*.a 忽略
+!3rdpart/zenoh-cpp/**/*.so
+!3rdpart/zenoh-cpp/**/*.a
+!prebuilt/**/*.so
+!prebuilt/**/*.a
