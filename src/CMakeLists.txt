@@ -49,6 +49,32 @@ if(NOT QNX AND NOT WIN32)
     list(APPEND YYMW_SHM_SOURCES shm/linux/dmabuf_shm.cpp)
 endif()
 
+# ---- find_package(yymw) 包配置 ----
+# 生成 yymwConfig.cmake / yymwConfigVersion.cmake，连同 install(EXPORT
+# yymwTargets ...) 安装到 <prefix>/<libdir>/cmake/yymw/；第三方工程
+# find_package(yymw CONFIG REQUIRED) 即可拿到 yymw::yymw / yymw::yymw_shm。
+# 注意：需在 include(GNUInstallDirs) 与 install(... EXPORT yymwTargets)
+# 之后调用；配置模板位于仓库根目录 cmake/yymwConfig.cmake.in。
+function(yymw_install_package_config)
+    include(CMakePackageConfigHelpers)
+    set(YYMW_INSTALL_CMAKEDIR ${CMAKE_INSTALL_LIBDIR}/cmake/yymw)
+    configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/yymwConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/yymwConfig.cmake"
+        INSTALL_DESTINATION ${YYMW_INSTALL_CMAKEDIR})
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/yymwConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion)
+    install(EXPORT yymwTargets
+        NAMESPACE yymw::
+        DESTINATION ${YYMW_INSTALL_CMAKEDIR})
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/yymwConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/yymwConfigVersion.cmake"
+        DESTINATION ${YYMW_INSTALL_CMAKEDIR})
+endfunction()
+
 # ---- shm-only 构建：QNX 等平台只编译共享内存层，不依赖 zenoh ----
 if(YYMW_SHM_ONLY)
     add_library(yymw_shm STATIC ${YYMW_SHM_SOURCES})
@@ -74,10 +100,13 @@ if(YYMW_SHM_ONLY)
     endif()
 
     include(GNUInstallDirs)
-    install(TARGETS yymw_shm ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(TARGETS yymw_shm EXPORT yymwTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
     install(DIRECTORY ../include/yyshm ../include/yymw
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
         FILES_MATCHING PATTERN "*.h")
+    # ---- find_package(yymw) 支持（shm-only：yymw::yymw_shm）----
+    yymw_install_package_config()
     return()
 endif()
 
@@ -154,10 +183,12 @@ endif()
 
 # ---- 安装 ----
 include(GNUInstallDirs)
-install(TARGETS yymw
+install(TARGETS yymw EXPORT yymwTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY ../include/yymw ../include/yyshm
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     FILES_MATCHING PATTERN "*.h")
+# ---- find_package(yymw) 支持（yymw::yymw / yymw::yymw_shm）----
+yymw_install_package_config()
