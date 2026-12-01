@@ -6,53 +6,11 @@
 namespace yymw {
 
 /************************************************************************
- * @brief 底层通信后端
+ * @brief 传输层后端
  *
- * 新增后端只需：实现 IBackendManager → 在 BackendRegistry 注册 →
- * 配置文件中填 "backend": "<名字>"。应用层无需修改。
- *
- * 注意：Zmq / Nng 仅在编译期启用对应后端时才可用；未启用时
- * IBackendManager::create() 会自动回退到 Zenoh。
+ * 默认后端为 zenoh；第三方传输层通过继承 IBackendManager
+ * （yymw/backend.h）实现并注入 Middleware，适配层由外部维护。
  ************************************************************************/
-enum class BackendType : std::uint8_t {
-    Zenoh = 0,
-    Zmq = 1,
-    Nng = 2,
-};
-
-inline const char* backend_type_name(BackendType t) noexcept
-{
-    switch (t) {
-        case BackendType::Zenoh:
-            return "Zenoh";
-        case BackendType::Zmq:
-            return "Zmq";
-        case BackendType::Nng:
-            return "Nng";
-    }
-    return "Unknown";
-}
-
-/************************************************************************
- * @brief 解析后端名字（配置文件 / 命令行使用）
- * @return false 表示名字无法识别
- ************************************************************************/
-inline bool backend_type_from_string(const std::string& name, BackendType& out) noexcept
-{
-    if (name == "zenoh" || name == "zenohc" || name == "zenohpico") {
-        out = BackendType::Zenoh;
-        return true;
-    }
-    if (name == "zmq" || name == "zeromq") {
-        out = BackendType::Zmq;
-        return true;
-    }
-    if (name == "nng") {
-        out = BackendType::Nng;
-        return true;
-    }
-    return false;
-}
 
 /// QoS / 可靠性
 enum class Reliability : std::uint8_t {

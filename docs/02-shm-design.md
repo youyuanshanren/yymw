@@ -343,6 +343,23 @@ attach(desc):
 
 校验项：`magic`、`version`、`segment_size >= offset+length`、`generation == desc.generation`、`state != DEAD`。
 
+### 7.4 厂商共享内存注入入口
+
+发布端 / 订阅端把自定义实现交给 `ExternalShmStrategy` 的入口是 `ShmConfig`：
+
+```cpp
+cfg.shm.custom_provider = std::make_shared<VendorProvider>();  // 非空即强制 External
+cfg.shm.custom_attacher = std::make_shared<VendorAttacher>();  // 必须同时提供
+```
+
+- 注入的 Provider 由策略调 `init(ProviderConfig)` 完成初始化并注册进 `yyshm::Registry`，
+  `ProviderConfig.device` 来自 `cfg.shm.device`；
+- 协议选择优先级：注入的 `custom_provider->protocol()` → `cfg.shm.protocols`
+  （含 `custom:<id>` 数字形式）→ 平台默认 → Posix 兜底；
+- 对端进程可不注入 Provider：仅 `register_attacher()` + 配置 `"custom:<id>"` 即可接收；
+- 生命周期为 `shared_ptr` 与 Registry 共享；策略 shutdown 时调 `provider->shutdown()`。
+  详细用法与示例见 [`03-custom-and-build.md`](03-custom-and-build.md) §1.6 / §1.7。
+
 ## 8. 平台 provider 补充：Win32 与 QNX 残留回收
 
 ### 8.1 Win32 命名映射 provider（Windows）

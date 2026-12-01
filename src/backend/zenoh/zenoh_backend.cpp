@@ -72,9 +72,11 @@ bool ZenohBackend::initialize()
 
         pimpl_->session = std::make_unique<zenoh::Session>(zenoh::Session::open(std::move(zc)));
 
-        // 解析 SHM 模式
+        // 解析 SHM 模式；注入了自定义共享内存实现时强制 External
         ShmMode resolved = pimpl_->config.shm.mode;
-        if (resolved == ShmMode::Auto) {
+        if (pimpl_->config.shm.custom_provider) {
+            resolved = ShmMode::External;
+        } else if (resolved == ShmMode::Auto) {
             resolved = ShmStrategy::native_available() ? ShmMode::Native : ShmMode::External;
         }
         if (resolved == ShmMode::Native &&
@@ -121,11 +123,6 @@ bool ZenohBackend::is_initialized() const
 {
     std::lock_guard<std::mutex> lk(pimpl_->mutex);
     return pimpl_->initialized && pimpl_->session != nullptr;
-}
-
-BackendType ZenohBackend::type() const
-{
-    return BackendType::Zenoh;
 }
 
 const Config& ZenohBackend::get_config() const

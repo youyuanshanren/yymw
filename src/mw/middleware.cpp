@@ -3,28 +3,35 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
-#include "../backend_base.h"
+#include "yymw/backend.h"
 #include "yymw/config_loader.h"
 #include "yymw/publisher.h"
 #include "yymw/rpc_client.h"
 #include "yymw/rpc_server.h"
+#include "../backend/zenoh/zenoh_backend.h"
 
 namespace yymw {
 
 struct Middleware::Impl
 {
-    BackendType backend_type = BackendType::Zenoh;
+    std::unique_ptr<IBackendManager> custom_backend;
     Config config;
     std::unique_ptr<IBackendManager> backend;
     bool initialized = false;
     mutable std::mutex mutex;
 };
 
-Middleware::Middleware(BackendType backend)
+Middleware::Middleware()
     : pimpl_(std::make_unique<Impl>())
 {
-    pimpl_->backend_type = backend;
+}
+
+Middleware::Middleware(std::unique_ptr<IBackendManager> custom_backend)
+    : pimpl_(std::make_unique<Impl>())
+{
+    pimpl_->custom_backend = std::move(custom_backend);
 }
 
 Middleware::~Middleware()
@@ -46,8 +53,13 @@ bool Middleware::initialize(const Config& config)
     }
 
     pimpl_->config = config;
-    pimpl_->backend_type = config.backend;
-    pimpl_->backend = IBackendManager::create(config.backend, config);
+    if (pimpl_->custom_backend) {
+        // 注入的自定义传输后端：外部构造时已自带配置，这里只负责启停
+        pimpl_->backend = std::move(pimpl_->custom_backend);
+    } else {
+        // 默认 zenoh 后端
+        pimpl_->backend = create_zenoh_backend(config);
+    }
     if (!pimpl_->backend || !pimpl_->backend->initialize()) {
         pimpl_->backend.reset();
         return false;
@@ -87,11 +99,6 @@ bool Middleware::is_initialized() const
 const Config& Middleware::get_config() const
 {
     return pimpl_->config;
-}
-
-BackendType Middleware::get_backend_type() const
-{
-    return pimpl_->backend_type;
 }
 
 ShmMode Middleware::effective_shm_mode() const
@@ -197,15 +204,22 @@ std::unordered_map<std::string, std::unique_ptr<Middleware>>& MiddlewareFactory:
     return map;
 }
 
-Middleware& MiddlewareFactory::get_or_create(const std::string& name, BackendType backend)
+Middleware& MiddlewareFactory::get_or_create(const std::string& name)
+{
+    return get_or_create(name, nullptr);
+}
+
+Middleware& MiddlewareFactory::get_or_create(const std::string& name,
+                                             std::unique_ptr<IBackendManager> backend)
 {
     std::lock_guard<std::mutex> lk(mutex());
     auto& map = instances();
     auto it = map.find(name);
     if (it != map.end()) {
+        // 实例已存在：忽略传入的 backend（调用方可用 has() 先检查）
         return *it->second;
     }
-    auto middleware = std::unique_ptr<Middleware>(new Middleware(backend));
+    auto middleware = std::unique_ptr<Middleware>(new Middleware(std::move(backend)));
     auto& ref = *middleware;
     map.emplace(name, std::move(middleware));
     return ref;

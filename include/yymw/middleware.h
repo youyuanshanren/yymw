@@ -5,6 +5,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "yymw/backend.h"
 #include "yymw/config.h"
 #include "yymw/export.h"
 #include "yymw/subscriber.h"
@@ -27,6 +28,20 @@ class YYMW_API Middleware
     friend class MiddlewareFactory;
 
 public:
+    /************************************************************************
+     * @brief 默认使用 zenoh 传输后端
+     ************************************************************************/
+    Middleware();
+
+    /************************************************************************
+     * @brief 注入自定义传输后端（zmq / nng / 厂商私有协议等）
+     *
+     * 外部实现 IBackendManager（yymw/backend.h）并自行构造完成
+     * （后端在构造函数中消化自己的配置）；所有权由 Middleware 接管，
+     * 析构时自动 shutdown 并销毁。传 nullptr 等价于默认 zenoh。
+     ************************************************************************/
+    explicit Middleware(std::unique_ptr<IBackendManager> custom_backend);
+
     ~Middleware();
 
     Middleware(const Middleware&) = delete;
@@ -36,14 +51,13 @@ public:
 
     bool initialize(const Config& config);
 
-    /// 从 JSON 配置文件初始化（应用只替换配置文件即可切换后端）
+    /// 从 JSON 配置文件初始化（应用只替换配置文件即可调整连接参数）
     bool initialize(const std::string& config_file);
 
     void shutdown();
 
     [[nodiscard]] bool is_initialized() const;
     [[nodiscard]] const Config& get_config() const;
-    [[nodiscard]] BackendType get_backend_type() const;
 
     /// 实际生效的 SHM 模式（Auto 解析之后）
     [[nodiscard]] ShmMode effective_shm_mode() const;
@@ -51,7 +65,7 @@ public:
     /// 本节点 SHM 能力（用于能力通告）
     [[nodiscard]] yyshm::ShmCapability shm_capability() const;
 
-    /// 实际使用的后端名称（"zenohc" / "zenohpico"）
+    /// 实际使用的传输层名称（"zenohc" / "zenohpico"，或注入后端的自定义名字）
     [[nodiscard]] const char* backend_name() const;
 
     // ------------------------------------------------------------------
@@ -79,8 +93,6 @@ public:
     void disable_discovery();
 
 private:
-    explicit Middleware(BackendType backend);
-
     struct Impl;
     std::unique_ptr<Impl> pimpl_;
 };
@@ -91,8 +103,13 @@ private:
 class YYMW_API MiddlewareFactory
 {
 public:
+    /// 默认 zenoh 后端
+    static Middleware& get_or_create(const std::string& name);
+
+    /// 注入自定义传输后端；name 已存在时返回已有实例，传入的 backend
+    /// 不会被使用（调用方可用 has() 先检查）。
     static Middleware& get_or_create(const std::string& name,
-                                     BackendType backend = BackendType::Zenoh);
+                                     std::unique_ptr<IBackendManager> backend);
 
     static void shutdown(const std::string& name);
     static void shutdown_all();

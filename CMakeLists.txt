@@ -16,28 +16,6 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/lib")
 include(cmake/yymwOptions.cmake)
 
 # ======================================================================
-# 可选后端：ZMQ 示例
-#
-# 打开 YYMW_ENABLE_ZMQ 时用 pkg-config 搜索 libzmq：
-#   - 找到：编译 zmq 示例后端，运行时用配置 "backend": "zmq" 切换；
-#   - 找不到：打印提示并自动收敛到 zenoh，不影响构建。
-# ======================================================================
-if(YYMW_ENABLE_ZMQ)
-    find_package(PkgConfig QUIET)
-    if(PkgConfig_FOUND)
-        pkg_check_modules(YYMW_ZMQ QUIET IMPORTED_TARGET libzmq)
-    endif()
-    if(YYMW_ZMQ_FOUND)
-        add_compile_definitions(YYMW_HAS_ZMQ=1)
-        message(STATUS "[yymw] zmq backend : enabled")
-    else()
-        message(WARNING
-            "[yymw] libzmq not found; ZMQ backend disabled, falling back to zenoh")
-        set(YYMW_ENABLE_ZMQ OFF CACHE BOOL "" FORCE)
-    endif()
-endif()
-
-# ======================================================================
 # zenoh-cpp（仓库内置的预编译集成树）
 #
 #   3rd/yymw/3rdpart/zenoh-cpp/

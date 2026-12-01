@@ -3,7 +3,7 @@
 #include <memory>
 #include <string>
 
-#include "../../backend_base.h"
+#include "yymw/backend.h"
 
 namespace zenoh {
 class Session;
@@ -34,7 +34,6 @@ public:
     void shutdown() override;
 
     [[nodiscard]] bool is_initialized() const override;
-    [[nodiscard]] BackendType type() const override;
     [[nodiscard]] const Config& get_config() const override;
 
     [[nodiscard]] const char* backend_name() const override;

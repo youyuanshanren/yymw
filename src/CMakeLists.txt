@@ -7,7 +7,6 @@ set(YYMW_SHM_SOURCES
 )
 
 set(YYMW_SOURCES
-    backend_base.cpp
     mw/middleware.cpp
     mw/config_loader.cpp
     mw/publisher.cpp
@@ -23,7 +22,6 @@ set(YYMW_SOURCES
     backend/zenoh/zenoh_subscriber.cpp
     backend/zenoh/zenoh_rpc_server.cpp
     backend/zenoh/zenoh_rpc_client.cpp
-    backend/zmq/zmq_backend.cpp
 )
 
 if(ANDROID)
@@ -158,11 +156,6 @@ else()
 endif()
 
 target_link_libraries(yymw PRIVATE ${YYMW_ZENOH_TARGET})
-
-# ---- 可选 ZMQ 示例后端 ----
-if(YYMW_ENABLE_ZMQ AND TARGET PkgConfig::YYMW_ZMQ)
-    target_link_libraries(yymw PRIVATE PkgConfig::YYMW_ZMQ)
-endif()
 
 if(UNIX AND NOT APPLE)
     find_package(Threads REQUIRED)

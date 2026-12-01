@@ -54,6 +54,7 @@ public:
         pc.alignment = cfg.alignment;
         pc.name_prefix = cfg.name_prefix;
         pc.fd_channel_address = cfg.fd_channel;
+        pc.device = cfg.device;
         pc.retire_grace_ms = cfg.retire_grace_ms;
 
         if (cfg.alloc_mode == ShmAllocMode::Pooled) {
@@ -86,7 +87,25 @@ public:
             return false;
         }
 
-        protocol_ = choose_protocol(cfg);
+        // 注入的自定义共享内存实现（厂商内置机制）：初始化并注册进
+        // Registry，choose_protocol() 会优先选中其 protocol()。
+        // attacher 必须同时提供，否则对端无法 attach。
+        if (cfg.custom_provider) {
+            if (!cfg.custom_attacher) {
+                if (err != nullptr) {
+                    *err = "shm: custom_provider requires a matching custom_attacher";
+                }
+                return false;
+            }
+            if (!cfg.custom_provider->init(pc, err)) {
+                return false;
+            }
+            yyshm::Registry::instance().register_provider(cfg.custom_provider);
+            yyshm::Registry::instance().register_attacher(cfg.custom_attacher);
+            custom_protocol_ = cfg.custom_provider->protocol();
+        }
+
+        protocol_ = choose_protocol(cfg, custom_protocol_);
         if (protocol_ == yyshm::Protocol::Invalid) {
             if (err) {
                 *err = "shm: no available provider";
@@ -164,12 +183,35 @@ private:
         if (name == "dmabuf" || name == "gralloc") {
             return yyshm::Protocol::Dmabuf;
         }
+        // 自定义协议编号（外部已通过 Registry 注册的厂商实现），
+        // 如 "custom:0x10001"；十进制 / 0x 十六进制均可。
+        if (name.rfind("custom:", 0) == 0) {
+            const std::string id_text = name.substr(7);
+            if (id_text.empty()) {
+                return yyshm::Protocol::Invalid;
+            }
+            try {
+                std::size_t pos = 0;
+                const auto id = std::stoul(id_text, &pos, 0);
+                if (pos != id_text.size() || id > 0xFFFFFFFFu) {
+                    return yyshm::Protocol::Invalid;
+                }
+                return static_cast<yyshm::Protocol>(static_cast<std::uint32_t>(id));
+            } catch (...) {
+                return yyshm::Protocol::Invalid;
+            }
+        }
         return yyshm::Protocol::Invalid;
     }
 
-    static yyshm::Protocol choose_protocol(const ShmConfig& cfg)
+    static yyshm::Protocol choose_protocol(const ShmConfig& cfg, yyshm::Protocol custom)
     {
         auto& registry = yyshm::Registry::instance();
+
+        // 0. 注入的自定义实现优先于一切内置协议
+        if (custom != yyshm::Protocol::Invalid && registry.provider(custom) != nullptr) {
+            return custom;
+        }
 
         // 1. 用户显式指定的优先级
         for (const auto& name : cfg.protocols) {
@@ -196,6 +238,7 @@ private:
     ShmConfig cfg_;
     yyshm::Provider* provider_ = nullptr;
     yyshm::Protocol protocol_ = yyshm::Protocol::Invalid;
+    yyshm::Protocol custom_protocol_ = yyshm::Protocol::Invalid;
 };
 
 }  // namespace

@@ -1,8 +1,6 @@
 {
-  // 应用只替换这个文件即可切换通信后端（zenoh / zmq / nng）。
-  // zmq 需编译期打开 -DYYMW_ENABLE_ZMQ=ON 且系统存在 libzmq；
-  // 未编译 zmq 时运行期会自动回退到 zenoh。
-  "backend": "zenoh",
+  // 传输后端默认为 zenoh；自定义传输层通过 API 注入
+  // IBackendManager 实现（见 examples/custom_backend.cpp）。
 
   "connect_endpoint": "tcp/127.0.0.1:7447",
   "listen_endpoint": "",
@@ -10,7 +8,7 @@
   "reliability": "reliable",
   "peer_mode": false,
 
-  // 仅非 zenoh 后端使用（如 zmq REQ/REP）
+  // 仅自定义传输层后端使用（zenoh 忽略）
   "rpc_listen_endpoint": "tcp://*:5556",
   "rpc_connect_endpoint": "tcp://127.0.0.1:5556",
 

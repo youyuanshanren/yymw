@@ -3,8 +3,8 @@
 跨平台（Linux / QNX / Android / Windows）通信中间件方案与骨架实现。
 
 - **控制面**：统一使用 `zenoh-cpp` 标准 API（Session / Publisher / Subscriber / Querier / Queryable / Liveliness）。
-- **后端选型**：Linux 用 **zenoh-c**（Rust 后端），QNX / Android 用 **zenoh-pico**（纯 C 后端）。
-- **数据面**：Linux 走 zenoh-c 原生共享内存；QNX / Android / Windows 走自研共享内存 + 描述符控制消息；同一 SoC 跨 OS 场景支持厂商定制共享内存插件。
+- **后端选型**：默认 **zenoh**——Linux 用 **zenoh-c**（Rust 后端），QNX / Android 用 **zenoh-pico**（纯 C 后端）；仓库内不再包含 zmq 等其他传输实现，自定义传输通过注入 `IBackendManager` 接入（见 §4）。
+- **数据面**：Linux 走 zenoh-c 原生共享内存；QNX / Android / Windows 走自研共享内存 + 描述符控制消息；同一 SoC 跨 OS 场景支持注入厂商定制共享内存（`Provider`/`Attacher`），见 docs/03 §1。
 - **后端链接**：`ZENOH_CPP_PREFER_STATIC`（默认 ON）静态优先链接，产物不依赖 `libzenohc.so` / `libzenohpico.so`。
 
 ### 平台支持状态
@@ -59,8 +59,9 @@ yymw/
 │   └── 06-windows-test-report.md # Windows/MSVC 兼容性测试报告：问题发现→修复→复测→遗留问题
 ├── include/
 │   ├── yymw/                      # 统一通信层（类似 libmw 的对外 API）
-│   │   ├── config.h              #   Config + ShmConfig
-│   │   ├── types.h               #   BackendType / Reliability / ShmMode
+│   │   ├── config.h              #   Config + ShmConfig（含 SHM 注入字段）
+│   │   ├── types.h               #   Reliability / ShmMode
+│   │   ├── backend.h             #   后端抽象接口（IBackendManager/...，可注入自定义传输）
 │   │   ├── message.h             #   统一消息视图（含 SHM 句柄）
 │   │   ├── shm_buffer.h          #   可借出/发布的零拷贝缓冲区
 │   │   ├── publisher.h
@@ -81,8 +82,6 @@ yymw/
 │       ├── event_notifier.h      #   跨 OS 事件/门铃抽象
 │       └── cache_ops.h           #   非一致性互连的 cache flush/invalidate
 ├── src/
-│   ├── backend_base.h            # 后端抽象接口（IBackendManager/...）
-│   ├── backend_base.cpp          # 后端注册表与工厂（未注册后端回退 Zenoh）
 │   ├── mw/                       # 应用层实现
 │   │   ├── middleware.cpp        #   Middleware + 工厂
 │   │   ├── config_loader.cpp     #   JSON 配置加载
@@ -92,8 +91,8 @@ yymw/
 │   │   ├── shm_buffer.cpp        #   零拷贝缓冲区
 │   │   ├── rpc_server.cpp
 │   │   └── rpc_client.cpp
-│   ├── backend/                  # 通信后端（按厂商分子目录，可替换）
-│   │   ├── zenoh/
+│   ├── backend/                  # 通信后端（默认 zenoh；其他传输经 backend.h 注入）
+│   │   └── zenoh/
 │   │   │   ├── zenoh_backend.h
 │   │   │   ├── zenoh_backend.cpp
 │   │   │   ├── zenoh_publisher.cpp
@@ -103,8 +102,6 @@ yymw/
 │   │   │   ├── zenoh_shm_strategy.h  #   Native / External / Copy 三种策略
 │   │   │   ├── zenoh_shm_strategy.cpp#   Copy + External 实现
 │   │   │   └── zenoh_native_shm.cpp  #   仅 zenohc 编译
-│   │   └── zmq/
-│   │       └── zmq_backend.h/.cpp   #   可选示例后端，YYMW_ENABLE_ZMQ 控制
 │   ├── shm/                      # 共享内存实现（按平台分层）
 │   │   ├── common/               #   平台无关
 │   │   │   ├── descriptor.cpp    #     Envelope/Descriptor 编解码
@@ -132,7 +129,8 @@ yymw/
 │   ├── file_pub.cpp / file_sub.cpp
 │   ├── rpc_server.cpp / rpc_client.cpp
 │   ├── mcast_discovery.cpp       # 组播自动发现示例（docs/04）
-│   └── custom_shm_plugin.cpp
+│   ├── custom_backend.cpp        # 自定义传输后端注入示例（进程内回环）
+│   └── custom_shm_plugin.cpp     # 自定义共享内存注入示例（可运行）
 ├── tests/
 │   ├── test_descriptor.cpp
 │   ├── test_refcount.cpp
@@ -166,7 +164,8 @@ cfg.shm.mode = yymw::ShmMode::Auto;      // Linux→Native, QNX/Android→Extern
 cfg.shm.threshold = 4096;               // 小于该值直接拷贝
 cfg.shm.segment_size = 64ull << 20;
 
-auto& mw = yymw::MiddlewareFactory::get_or_create("default", cfg.backend);
+// 默认 zenoh 后端
+auto& mw = yymw::MiddlewareFactory::get_or_create("default");
 if (!mw.initialize(cfg)) { return 1; }
 
 auto pub = mw.create_publisher("sensor/image");
@@ -181,6 +180,25 @@ auto sub = mw.create_subscriber("sensor/image",
 auto buf = pub->borrow(1920 * 1080 * 3);
 std::memcpy(buf.data(), frame, buf.size());
 pub->publish(std::move(buf));
+```
+
+注入自定义传输后端（zmq / nng / 厂商私有协议等，实现见 `yymw/backend.h`）：
+
+```cpp
+// 方式一：直接构造，所有权由 Middleware 接管
+yymw::Middleware mw(std::make_unique<MyBackend>());
+mw.initialize(yymw::Config::create_default());
+
+// 方式二：经工厂（name 已存在时返回已有实例，传入 backend 被忽略）
+auto& mw = yymw::MiddlewareFactory::get_or_create("vendor",
+                                                  std::make_unique<MyBackend>());
+```
+
+注入自定义共享内存（单芯片多系统平台，实现见 docs/03 §1）：
+
+```cpp
+cfg.shm.custom_provider = std::make_shared<VendorProvider>();  // 非空即强制 External
+cfg.shm.custom_attacher = std::make_shared<VendorAttacher>();
 ```
 
 不传 `Message` 的旧风格仍可用：`create_subscriber(topic, [](const uint8_t*, size_t, const std::string&){})`，
@@ -203,8 +221,14 @@ pub->publish(std::move(buf));
    `FdChannel` 负责 `AF_UNIX + SCM_RIGHTS`；Android 默认用它，QNX/Linux 优先用 name，
    无 fd 的定制平台不需要实现它。
 5. **定制 SHM 是纯插件**
-   新增一种共享内存 = 实现 `yyshm::Provider` + `yyshm::Attacher` 并注册，
+   新增一种共享内存 = 实现 `yyshm::Provider` + `yyshm::Attacher` 并注入
+   `cfg.shm.custom_provider/custom_attacher`（或对端仅注册 + `"custom:<id>"` 协议配置），
    不需要改通信层，也不需要改 zenoh 后端。
+6. **传输层注入式**
+   默认后端固定为 zenoh；第三方传输（zmq / nng / 厂商私有协议）实现
+   `IBackendManager` 及四个组件接口（`yymw/backend.h`）后注入
+   `Middleware` / `MiddlewareFactory`，适配层完全由外部维护，
+   仓库内不携带其他传输实现。与 SHM 注入可自由组合。
 
 ---
 
@@ -297,6 +321,9 @@ ctest --test-dir build --output-on-failure
 | Linux External POSIX：双方 `--shm external` | 50/50 收到，`shm=1`，运行后 `/dev/shm` 无 `yymw_*` 残留 |
 | Linux Disabled：双方 `--shm disabled` | 50/50 收到，数据正确 |
 | fd 通道 `SCM_RIGHTS` | 同 uid 传 fd 成功；未注册 segment 被拒绝 |
+| 传输层注入（`yymw_custom_backend` 回环后端） | `backend=loopback`，pub→sub 投递 + RPC 正常 |
+| 共享内存注入（`yymw_custom_plugin`，厂商 Provider 分配 1 MB × 10） | `shm=external`，10/10 `shm=yes`，`alloc_fail=0` |
+| 配置兼容：`"backend":"zenoh"` / `"backend":"zmq"` | 前者忽略；后者报错 `unsupported backend` |
 | **Android External SHM（ashmem + fd），1 MB × 50** | **50/50 收到，`shm=1`，`attach_fail=0`，`dup=0`** |
 | Android Disabled，64 B × 50 | 50/50 收到，`shm=0` |
 | **Android 1 发 2 收，100 × 1 MB（100 MB）** | SUB1/SUB2 各 100/100，`shm=100`，`verify_fail=0`，`attach_fail=0`；`rc_min=2 rc_max=3`；发布端 fds 107→5 |
@@ -357,6 +384,16 @@ adb shell "cd /data/local/tmp/yymw_android && LD_LIBRARY_PATH=. ./yymw_pub \
 ```bash
 PORT=17476 ./scripts/android_shm_test.sh
 ```
+
+注入示例同样已在 Android 真机验证（2026-11-30）：
+
+| 验证项 | 结果 |
+| --- | --- |
+| 传输层注入 `yymw_custom_backend`（回环） | `backend=loopback`，收发 + RPC 正常 |
+| 共享内存注入 `yymw_custom_plugin`（厂商 Provider，1 MB × 10） | `shm=external`，10/10 `shm=yes` |
+
+> 注意：该设备上 zenoh-pico **peer 模式无端点时组播 scout 失败**（错误码 -87），
+> 无端点会话打不开；示例与脚本均显式给 listen/connect 端点绕开（详见 docs/04 §5）。
 
 ### Android 视频帧 1 发 2 收（100 MB）
 

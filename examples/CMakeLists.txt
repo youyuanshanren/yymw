@@ -7,6 +7,10 @@ target_link_libraries(yymw_sub PRIVATE yymw::yymw)
 add_executable(yymw_custom_plugin custom_shm_plugin.cpp)
 target_link_libraries(yymw_custom_plugin PRIVATE yymw::yymw)
 
+# 自定义传输后端注入（进程内回环，演示 IBackendManager 适配层写法）
+add_executable(yymw_custom_backend custom_backend.cpp)
+target_link_libraries(yymw_custom_backend PRIVATE yymw::yymw)
+
 add_executable(yymw_video_pub video_pub.cpp)
 target_link_libraries(yymw_video_pub PRIVATE yymw::yymw)
 

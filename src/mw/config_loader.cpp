@@ -450,14 +450,15 @@ bool apply_root(const Json& root, Config& cfg, std::string* err)
 
     std::string text;
     if (read_string(root, "backend", text)) {
-        BackendType type = cfg.backend;
-        if (!backend_type_from_string(text, type)) {
+        // 兼容校验：传输层后端固定为 zenoh（或外部注入），配置仅接受
+        // zenoh 系取值（忽略）；其他取值报错，避免旧配置静默走错后端。
+        if (text != "zenoh" && text != "zenohc" && text != "zenohpico") {
             if (err != nullptr) {
-                *err = "config: unknown backend '" + text + "'";
+                *err = "config: unsupported backend '" + text
+                       + "' (only zenoh; custom backends are injected via API)";
             }
             return false;
         }
-        cfg.backend = type;
     }
 
     read_string(root, "config_file", cfg.config_file);

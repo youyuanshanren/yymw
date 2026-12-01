@@ -10,8 +10,8 @@
 // 用法：
 //   yymw_rpc_server [config.json]
 //
-// 不传配置文件时使用默认配置（zenoh）。切换传输只需换配置文件：
-//   { "backend": "zmq", "rpc_listen_endpoint": "tcp://*:5556" }
+// 不传配置文件时使用默认配置（zenoh 传输）。自定义传输后端通过
+// Middleware / MiddlewareFactory 注入 IBackendManager 实现。
 int main(int argc, char** argv)
 {
     auto& mw = yymw::MiddlewareFactory::get_or_create("default");

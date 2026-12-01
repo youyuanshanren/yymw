@@ -3,12 +3,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <unordered_map>
-#include <vector>
 
 #include "yymw/config.h"
+#include "yymw/export.h"
 #include "yymw/message.h"
 #include "yymw/shm_buffer.h"
 #include "yymw/subscriber.h"
@@ -27,8 +25,12 @@ class IRpcClientBackend;
 
 /************************************************************************
  * @brief 后端管理器接口 — 生命周期与组件工厂
+ *
+ * 默认实现为 zenoh（Middleware 默认构造即使用）；第三方传输层
+ * （zmq / nng / 厂商私有协议等）通过继承本接口实现自己的后端，
+ * 再注入 Middleware / MiddlewareFactory，适配层完全由外部维护。
  ************************************************************************/
-class IBackendManager
+class YYMW_API IBackendManager
 {
 public:
     virtual ~IBackendManager() = default;
@@ -37,10 +39,9 @@ public:
     virtual void shutdown() = 0;
 
     [[nodiscard]] virtual bool is_initialized() const = 0;
-    [[nodiscard]] virtual BackendType type() const = 0;
     [[nodiscard]] virtual const Config& get_config() const = 0;
 
-    /// 实际使用的 zenoh 后端名
+    /// 实际使用的传输层名（如 "zenohc" / "zenohpico" / 自定义名字）
     [[nodiscard]] virtual const char* backend_name() const = 0;
 
     /// 实际生效的 SHM 模式
@@ -61,42 +62,12 @@ public:
         const std::string& service, std::function<std::string(const std::string&)> handler) = 0;
 
     virtual std::unique_ptr<IRpcClientBackend> create_rpc_client(const std::string& service) = 0;
-
-    static std::unique_ptr<IBackendManager> create(BackendType type, const Config& config);
-};
-
-/************************************************************************
- * @brief 后端工厂注册表
- *
- * 把「配置里的后端名 → 具体后端实现」从 switch 解耦：
- *   - 内置后端在首次 create() 时注册；
- *   - 新增后端（如 NNG）只需实现 IBackendManager 并调用
- *     register_backend()，Middleware / 应用层零改动；
- *   - 未注册的后端自动回退到 Zenoh。
- ************************************************************************/
-using BackendFactory = std::function<std::unique_ptr<IBackendManager>(const Config&)>;
-
-class BackendRegistry
-{
-public:
-    static BackendRegistry& instance();
-
-    void register_backend(BackendType type, BackendFactory factory);
-
-    [[nodiscard]] bool contains(BackendType type) const;
-    [[nodiscard]] std::vector<BackendType> types() const;
-
-    std::unique_ptr<IBackendManager> create(BackendType type, const Config& config) const;
-
-private:
-    mutable std::mutex mutex_;
-    std::unordered_map<BackendType, BackendFactory> factories_;
 };
 
 /************************************************************************
  * @brief 发布者后端
  ************************************************************************/
-class IPublisherBackend
+class YYMW_API IPublisherBackend
 {
 public:
     virtual ~IPublisherBackend() = default;
@@ -117,7 +88,7 @@ public:
 /************************************************************************
  * @brief 订阅者后端
  ************************************************************************/
-class ISubscriberBackend
+class YYMW_API ISubscriberBackend
 {
 public:
     virtual ~ISubscriberBackend() = default;
@@ -131,16 +102,19 @@ public:
 };
 
 /************************************************************************
- * @brief RPC 后端（骨架，沿用 libmw 语义）
+ * @brief RPC 服务端后端
  ************************************************************************/
-class IRpcServerBackend
+class YYMW_API IRpcServerBackend
 {
 public:
     virtual ~IRpcServerBackend() = default;
     virtual void shutdown() = 0;
 };
 
-class IRpcClientBackend
+/************************************************************************
+ * @brief RPC 客户端后端
+ ************************************************************************/
+class YYMW_API IRpcClientBackend
 {
 public:
     virtual ~IRpcClientBackend() = default;

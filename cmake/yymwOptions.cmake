@@ -8,9 +8,6 @@ option(YYMW_BUILD_TESTS "Build unit tests" OFF)
 # 只构建共享内存层（不依赖 zenoh），用于 QNX 等平台的编译性检查
 option(YYMW_SHM_ONLY "Build only the shm layer (no zenoh backend)" OFF)
 
-# 可选的 ZMQ 示例后端（需 libzmq；找不到时自动回退 zenoh）
-option(YYMW_ENABLE_ZMQ "Build optional ZMQ backend example (requires libzmq)" OFF)
-
 set(YYMW_BACKEND "" CACHE STRING "zenoh backend: zenohc | zenohpico")
 
 # zenoh 静态优先（默认 ON）：把 libzenohc.a / libzenohpico.a 链进 libyymw，

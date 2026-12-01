@@ -33,6 +33,10 @@
 1. **通信层不出现 zenoh 类型**：`include/yymw` 全部 PIMPL，zenoh 头文件只在 `src/backend/zenoh` 内。
 2. **SHM 层不出现 zenoh 类型**：`yyshm` 只描述“段、偏移、长度、协议、fd、事件”。
 3. **后端适配层是唯一知道两者如何拼接的地方**。
+4. **默认 zenoh + 注入式扩展**：仓库只内置 zenoh 后端；第三方传输实现
+   `IBackendManager`（`include/yymw/backend.h`）后注入 `Middleware`，第三方共享内存
+   实现 `Provider`/`Attacher` 后经 `cfg.shm.custom_provider/custom_attacher` 注入。
+   不再使用「工厂 + 后端枚举/字符串」选择机制，适配层完全由外部维护。
 
 ## 2. 平台与后端矩阵
 
@@ -139,10 +143,10 @@ Publisher                                        Subscriber
 
 | 能力 | libmw | yymw |
 | --- | --- | --- |
-| 后端 | 仅 Zenoh | Zenoh（zenohc / zenohpico） |
+| 后端 | 仅 Zenoh | 默认 zenoh（zenohc / zenohpico）；自定义传输经 `IBackendManager` 注入 |
 | 零拷贝 | `std::string` 所有权转移，仍是一次堆拷贝 | 真 SHM；`borrow()` 直接写段 |
 | 接收回调 | `(const uint8_t*, size_t, sender)` | `(const Message&)`，可持有段引用 |
-| 配置 | 后端、端点、可靠性 | 增加 `ShmConfig` |
+| 配置 | 后端、端点、可靠性 | 增加 `ShmConfig`（含厂商 SHM 注入字段） |
 | 平台 | Windows/Linux | Linux / QNX / Android / Windows |
 | RPC | 有 | 保留，SHM 只作用于 pub/sub 数据面 |
 

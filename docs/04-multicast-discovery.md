@@ -68,7 +68,6 @@ adb shell 'cd /data/local/tmp/zenoh_mc && LD_LIBRARY_PATH=. \
 
 ```json
 {
-  "backend": "zenoh",
   "peer_mode": true,
   "connect_endpoint": "",
   "listen_endpoint": "",

@@ -1,6 +1,36 @@
-# 03 第三方 SHM 扩展、构建与测试
+# 03 第三方扩展（传输层 / SHM）、构建与测试
 
-## 1. 第三方共享内存扩展
+## 1. 第三方扩展
+
+### 1.0 传输层注入
+
+仓库只内置 zenoh 后端。第三方传输（zmq / nng / 厂商私有总线 / 共享内存环形队列等）
+实现 `IBackendManager` 及四个组件接口（发布 / 订阅 / RPC 服务端 / RPC 客户端，
+全部定义在公开头 `include/yymw/backend.h`），即可注入使用——上层
+`Publisher / Subscriber / RpcServer / RpcClient` 与配置加载完全不变：
+
+```cpp
+class MyBackend final : public yymw::IBackendManager { /* ... */ };
+
+// 方式一：直接构造，所有权由 Middleware 接管（析构自动 shutdown）
+yymw::Middleware mw(std::make_unique<MyBackend>());
+mw.initialize(cfg);
+
+// 方式二：经工厂按名管理
+auto& mw = yymw::MiddlewareFactory::get_or_create("vendor",
+                                                  std::make_unique<MyBackend>());
+```
+
+注入语义：
+
+- 后端由外部**构造完成**（构造函数中消化自己的配置）；`initialize(cfg)` 对注入后端
+  只调用 `backend->initialize()`，不走任何工厂/枚举选择；
+- `backend_name()` 返回自定义名字（如 `"loopback"`），`backend_name()`/`effective_shm_mode()`/
+  `shm_capability()`/`shm_provider()` 由实现如实汇报；
+- 传输注入与 SHM 注入（§1.6）可自由组合；
+- 配置文件的 `"backend"` 字段只接受 `zenoh/zenohc/zenohpico`（忽略），其他值报错。
+
+完整可运行示例：`examples/custom_backend.cpp`（进程内回环传输，演示四个组件接口的最小实现）。
 
 ### 1.1 场景
 
@@ -11,7 +41,7 @@
 - 同步通常靠**事件/门铃**，而不是 socket；
 - 可能要求 cache flush / invalidate。
 
-这类平台只需实现两个接口并注册，通信层与 zenoh 后端无需改动。
+这类平台只需实现两个接口并注入，通信层与 zenoh 后端无需改动。
 
 ### 1.2 扩展接口
 
@@ -23,6 +53,7 @@ public:
     virtual Protocol protocol() const = 0;
     virtual bool supports_fd_passing() const = 0;
     virtual bool supports_name_attach() const = 0;
+    virtual bool is_pooled() const = 0;
     virtual bool init(const ProviderConfig&, std::string* err) = 0;
     virtual bool allocate(size_t size, Descriptor& desc, void** out_ptr) = 0;
     virtual void deallocate(const Descriptor&) = 0;
@@ -35,8 +66,9 @@ public:
 class Attacher {
 public:
     virtual ~Attacher() = default;
+    virtual Protocol protocol() const = 0;
     virtual bool can_attach(const Descriptor&) const = 0;
-    virtual SegmentPtr attach(const Descriptor&, const AttachOptions&) = 0;
+    virtual SegmentPtr attach(const Descriptor&, const AttachOptions&, std::string* err) = 0;
 };
 
 // include/yyshm/registry.h
@@ -97,10 +129,42 @@ auto bytes    = zenoh::Bytes(std::move(yyshm_mut));
 适配层 `src/backend/zenoh/zenoh_custom_shm_adapter.h` 预留了把 `yyshm::Provider` 包装成
 `CppShmProviderBackend` 的实现位；**仅 zenohc 可用**，pico 端仍走 External 描述符。
 
-### 1.6 示例插件
+### 1.6 注入方式与协议选择（推荐用法）
 
-`examples/custom_shm_plugin.cpp` 给出一个最小可编译示例：
-固定物理地址、`AddressValid|CrossOs|NoRefcount`、`/dev/yymw-soc` ioctl 映射、门铃 signal/wait。
+实现好 Provider/Attacher 后，**发布端**通过 `ShmConfig` 注入（无需再手动注册 Registry）：
+
+```cpp
+cfg.shm.custom_provider = std::make_shared<VendorProvider>();  // 非空即强制 External 路径
+cfg.shm.custom_attacher = std::make_shared<VendorAttacher>();  // 必须同时提供
+```
+
+- 注入的 Provider 会在 `ExternalShmStrategy::initialize()` 中以 `ProviderConfig`
+  完成初始化并注册进 `yyshm::Registry`（与平台默认实现共存）；
+- 协议选择优先级：**注入的 custom_provider** → `cfg.shm.protocols` 白名单 → 平台默认 → Posix 兜底；
+- `ProviderConfig.device` 由 `cfg.shm.device` 透传，可承载厂商设备节点等参数；
+- 所有权为 `shared_ptr`，与 Registry 共享；策略 shutdown 时调用 `provider->shutdown()`。
+
+**对端进程**（另一个 OS 的订阅端）不注入 Provider，只需：
+
+```cpp
+// 1. 注册映射端
+yyshm::Registry::instance().register_attacher(std::make_shared<VendorAttacher>());
+```
+
+```json
+// 2. 配置文件指定自定义协议编号（十进制或 0x 十六进制）
+{ "shm": { "protocols": ["custom:0x10001"] } }
+```
+
+`custom:<id>` 由 `choose_protocol()` 解析并要求该协议已有注册的 Provider/Attacher，
+不认识则返回 Invalid。
+
+### 1.7 示例插件
+
+`examples/custom_shm_plugin.cpp` 给出一个**可运行**的完整示例：
+`VendorProvider`/`VendorAttacher`（示例用进程内 malloc 模拟厂商分配器，真实实现替换为
+ioctl/mmap/门铃）→ `cfg.shm.custom_provider/custom_attacher` 注入 → 默认 zenoh 传输 +
+厂商共享内存发布 10 帧 1 MB。已在本机 Linux（zenohc）与 Android 真机（zenohpico）验证。
 
 ---
 
@@ -432,6 +496,8 @@ ctest --test-dir build-win --output-on-failure
 | External Win32 命名映射 | Windows（MSVC） | `test_win32_shm`：bootstrap → allocate → 按名 attach → 数据一致 → refcount 归零 |
 | External QNX POSIX | QNX | name attach 成功 |
 | Custom 物理地址 | SoC 两侧 | 地址映射 + 事件唤醒，内容一致 |
+| **传输层注入** | Linux / Android | `yymw_custom_backend`（回环）：pub→sub 投递 + RPC，`backend=loopback` |
+| **SHM 注入** | Linux / Android | `yymw_custom_plugin`：厂商 Provider 分配 10 × 1 MB，`shm=external`，`alloc_fail=0` |
 | 混合后端 | Linux(zenohc) ↔ Android(pico) | 自动回退 Copy，数据正确 |
 | 崩溃恢复 | 各平台 | `kill -9` 发布端，reaper 清理段，订阅端不 hang（方案见 [`02-shm-design.md`](02-shm-design.md) §8.2） |
 | 压力 | Linux/Android | 4 pub × 8 sub，1KB/64KB/4MB，30 min，RSS/fd 稳定 |

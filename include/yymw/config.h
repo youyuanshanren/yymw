@@ -2,9 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "yyshm/attacher.h"
+#include "yyshm/provider.h"
 #include "yymw/export.h"
 #include "yymw/types.h"
 
@@ -51,6 +54,12 @@ struct YYMW_API ShmConfig
     /// 段名/通道名前缀
     std::string name_prefix = "yymw";
 
+    /// 注入自定义共享内存实现（厂商内置机制，如单芯片多系统平台的
+    /// 跨系统共享内存）：非空时强制走 External 路径并优先使用；
+    /// custom_attacher 必须同时提供（对端 attach 用）
+    yyshm::ProviderPtr custom_provider;   // std::shared_ptr<Provider>
+    yyshm::AttacherPtr custom_attacher;
+
     /// msg_id 去重窗口大小
     std::size_t dedup_window = 1024;
 
@@ -78,8 +87,6 @@ struct YYMW_API ShmConfig
  ************************************************************************/
 struct YYMW_API Config
 {
-    BackendType backend = BackendType::Zenoh;
-
     /// Zenoh JSON5 配置文件；存在时优先于默认配置
     std::string config_file;
 
@@ -100,7 +107,7 @@ struct YYMW_API Config
     /// 组播 scouting 使用的网卡（可选）
     std::string multicast_interface;
 
-    /// RPC 端点（仅非 zenoh 后端使用，如 zmq REQ/REP；空 = 后端默认端口）
+    /// RPC 端点（仅自定义传输层后端使用，如 zmq REQ/REP；空 = 后端默认端口）
     /// zenoh 后端用 key expression 表示 service，忽略这两个字段。
     std::string rpc_listen_endpoint;
     std::string rpc_connect_endpoint;
