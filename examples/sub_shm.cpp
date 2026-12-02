@@ -37,6 +37,8 @@ int main(int argc, char** argv)
         } else if (arg == "--slots" && i + 1 < argc) {
             cfg.shm.pool_slot_count =
                 static_cast<std::size_t>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (arg == "--multicast-interface" && i + 1 < argc) {
+            cfg.multicast_interface = argv[++i];
         } else {
             cfg.connect_endpoint = arg;
         }

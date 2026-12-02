@@ -194,6 +194,10 @@ cp -a "$_PROJ_DIR/include/yymw" "$_PROJ_DIR/include/yyshm" "$_DIST_DIR/include/"
 echo "[pkg] 同步集成包配置 ..."
 cp "$_SCRIPT_DIR/pkg/CMakeLists.txt" "$_DIST_DIR/"
 cp "$_SCRIPT_DIR/pkg/README.md" "$_DIST_DIR/"
+# USAGE.md 使用指南（给集成方和 examples 使用者）
+cp -f "$_PROJ_DIR/docs/USAGE.md" "$_DIST_DIR/USAGE.md" 2>/dev/null \
+    || cp -f "$_SCRIPT_DIR/pkg/USAGE.md" "$_DIST_DIR/USAGE.md" 2>/dev/null \
+    || echo "[pkg] WARN: 没找到 USAGE.md"
 mkdir -p "$_DIST_DIR/cmake/yymw"
 sed "s/set(YYMW_VERSION \"[0-9.]*\")/set(YYMW_VERSION \"$_VERSION\")/" \
     "$_SCRIPT_DIR/pkg/yymwConfig.cmake" > "$_DIST_DIR/cmake/yymw/yymwConfig.cmake"

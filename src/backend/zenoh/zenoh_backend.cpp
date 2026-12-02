@@ -48,8 +48,14 @@ bool ZenohBackend::initialize()
 
 #if defined(ZENOHCXX_ZENOHPICO)
         // pico 默认 client，无 router 时必须 peer 或显式 connect/listen
+        // 关键：pico 纯 peer mode（无 listen/connect）会只 scouting 不 listen,
+        // 第一个起来的 peer 会因为 scouting 无对端而报 -87 SCOUT_NO_RESULTS.
+        // 所以 peer_mode 但没有显式 listen 时, 自动补默认 listen 让首个 peer 能起来等待.
         if (pimpl_->config.peer_mode || !pimpl_->config.listen_endpoint.empty()) {
             zc.insert(Z_CONFIG_MODE_KEY, Z_CONFIG_MODE_PEER);
+            if (pimpl_->config.listen_endpoint.empty() && pimpl_->config.connect_endpoint.empty()) {
+                zc.insert(Z_CONFIG_LISTEN_KEY, "tcp/0.0.0.0:7447");
+            }
         }
         if (!pimpl_->config.connect_endpoint.empty()) {
             zc.insert(Z_CONFIG_CONNECT_KEY, pimpl_->config.connect_endpoint.c_str());
@@ -58,6 +64,12 @@ bool ZenohBackend::initialize()
             zc.insert(Z_CONFIG_LISTEN_KEY, pimpl_->config.listen_endpoint.c_str());
         }
 #elif defined(ZENOHCXX_ZENOHC)
+        // mode: peer (listen 或显式 peer_mode) / client (只有 connect) / 默认
+        if (pimpl_->config.peer_mode || !pimpl_->config.listen_endpoint.empty()) {
+            zc.insert_json5("mode", "\"peer\"");
+        } else if (!pimpl_->config.connect_endpoint.empty()) {
+            zc.insert_json5("mode", "\"client\"");
+        }
         if (!pimpl_->config.connect_endpoint.empty()) {
             zc.insert_json5("connect/endpoints", "[\"" + pimpl_->config.connect_endpoint + "\"]");
         }

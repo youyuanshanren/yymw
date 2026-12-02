@@ -62,6 +62,8 @@ int main(int argc, char** argv)
     std::string shm = "auto";
     double duration = 10.0;
     bool verify = true;
+    bool peer_mode = false;
+    std::string multicast_interface;
 
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -89,6 +91,12 @@ int main(int argc, char** argv)
             duration = std::atof(v.c_str());
         } else if (a == "--no-verify") {
             verify = false;
+        } else if (a == "--peer") {
+            peer_mode = true;
+            connect.clear();
+            listen.clear();
+        } else if (a == "--multicast-interface" && next(v)) {
+            multicast_interface = v;
         } else {
             std::fprintf(stderr, "未知参数: %s\n", a.c_str());
             return 2;
@@ -97,8 +105,10 @@ int main(int argc, char** argv)
 
     yymw::Config cfg = yymw::Config::create_default();
     cfg.uuid = "yymw-chunk-sub";
-    cfg.connect_endpoint = connect;
-    cfg.listen_endpoint = listen;
+    cfg.peer_mode = peer_mode;
+    cfg.connect_endpoint = peer_mode ? "" : connect;
+    cfg.listen_endpoint = peer_mode ? "" : listen;
+    cfg.multicast_interface = multicast_interface;
     cfg.shm.mode = parseShm(shm);
     cfg.shm.threshold = 4096;
 

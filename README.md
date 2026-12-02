@@ -56,7 +56,8 @@ yymw/
 │   ├── 03-custom-and-build.md    # 第三方 SHM 扩展、构建/交叉编译（含 Windows）、测试与风险
 │   ├── 04-multicast-discovery.md # PC↔Android 组播自动发现：不填 IP、只按 topic 连接（含五个必踩坑）
 │   ├── 05-zenoh-backend-build.md # zenoh-cpp 两后端各平台编译指南与踩坑（含 Android arm64 静态库补编）
-│   └── 06-windows-test-report.md # Windows/MSVC 兼容性测试报告：问题发现→修复→复测→遗留问题
+│   ├── 06-windows-test-report.md # Windows/MSVC 兼容性测试报告：问题发现→修复→复测→遗留问题
+│   └── 07-security-design.md     # 访问控制与安全设计（设计稿）：威胁模型、白/黑名单方案对比、分层防线、实施分期
 ├── include/
 │   ├── yymw/                      # 统一通信层（类似 libmw 的对外 API）
 │   │   ├── config.h              #   Config + ShmConfig（含 SHM 注入字段）
@@ -287,6 +288,7 @@ Linux 实测（2026-11-18）：`--shm external --pool`，4 MB 帧 × 50，50/50 
 | [`docs/04-multicast-discovery.md`](docs/04-multicast-discovery.md) | **PC↔Android 组播自动发现**：不填 IP、只按 topic 连接；pico 端点约束、启动顺序、网卡/路由配置、排障命令 |
 | [`docs/05-zenoh-backend-build.md`](docs/05-zenoh-backend-build.md) | zenoh-cpp 两个后端（zenoh-c / zenoh-pico）在 Linux/QNX/Android 的编译指南与踩坑，含 Android arm64 静态库补编 |
 | [`docs/06-windows-test-report.md`](docs/06-windows-test-report.md) | Windows/MSVC 兼容性测试报告：问题发现 → 修复实施 → 复测结果 → 遗留问题 |
+| [`docs/07-security-design.md`](docs/07-security-design.md) | **访问控制与安全设计（设计稿，未实施）**：威胁模型与攻击面盘点、身份凭据方案对比（I 系列）、白/黑名单强制机制对比（M 系列）、L1/L2/L3 分层设计、P1-P3 实施分期、能力边界与开放问题 |
 
 ## 7. 与现有工程的关系
 
