@@ -4,6 +4,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "yymw/backend.h"
 #include "yymw/config_loader.h"
@@ -13,7 +14,7 @@
 #if defined(YYMW_TRANSPORT_NNG)
 #include "../backend/nng/nng_backend.h"
 #else
-#include "../backend/zenoh/zenoh_backend.h"
+#include "../backend/core/core_backend.h"
 #endif
 
 namespace yymw {
@@ -61,11 +62,11 @@ bool Middleware::initialize(const Config& config)
         // 注入的自定义传输后端：外部构造时已自带配置，这里只负责启停
         pimpl_->backend = std::move(pimpl_->custom_backend);
     } else {
-        // 默认后端由编译期决定（YYMW_TRANSPORT=zenoh|nng），应用与配置均不感知。
+        // 默认后端：自研网络层（DESIGN 取代 zenoh/nng）。
 #if defined(YYMW_TRANSPORT_NNG)
         pimpl_->backend = create_nng_backend(config);
 #else
-        pimpl_->backend = create_zenoh_backend(config);
+        pimpl_->backend = create_core_backend(config);
 #endif
     }
     if (!pimpl_->backend || !pimpl_->backend->initialize()) {
@@ -92,8 +93,10 @@ void Middleware::shutdown()
 {
     std::lock_guard<std::mutex> lk(pimpl_->mutex);
     if (pimpl_->backend) {
+        // 幂等 shutdown；backend 对象保留到 Middleware 析构时释放。
+        // 不在此处 reset：组件（Publisher/Subscriber/Rpc*）持有后端裸指针，
+        // 若用户在 mw shutdown 后才 shutdown 组件，悬空指针会 UAF（实测教训）。
         pimpl_->backend->shutdown();
-        pimpl_->backend.reset();
     }
     pimpl_->initialized = false;
 }
@@ -223,6 +226,21 @@ void Middleware::disable_discovery()
     if (pimpl_->backend) {
         pimpl_->backend->disable_discovery();
     }
+}
+
+bool Middleware::flush(int timeout_ms)
+{
+    return pimpl_->backend ? pimpl_->backend->flush(timeout_ms) : false;
+}
+
+NodeStats Middleware::stats() const
+{
+    return pimpl_->backend ? pimpl_->backend->stats() : NodeStats{};
+}
+
+std::vector<LocalNodeInfo> Middleware::local_nodes() const
+{
+    return pimpl_->backend ? pimpl_->backend->local_nodes() : std::vector<LocalNodeInfo>{};
 }
 
 // ======================================================================

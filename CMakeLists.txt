@@ -13,53 +13,23 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/bin")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/lib")
 
-include(cmake/yymwOptions.cmake)
-
 # ======================================================================
-# zenoh-cpp（仓库内置的预编译集成树）
-#
-#   3rd/yymw/3rdpart/zenoh-cpp/
-#     include/zenoh/                 zenoh-cpp 头文件
-#     zenoh-c/linux-x64/             zenoh-c（Linux/PC）
-#     zenoh-pico/linux-x64/          zenoh-pico（Linux 可选）
-#     zenoh-pico/android-arm64/      zenoh-pico（Android arm64）
-#     zenoh-pico/qnx-aarch64/        zenoh-pico（QNX aarch64）
-#     cmake/zenoh-cpp/               find_package(zenoh-cpp) 配置
-#
-# 平台目录由 zenoh-cppConfig.cmake 按 CMAKE_SYSTEM_NAME + 架构自动选择。
+# yymw-new：自研通信中间件。后端为自研 core 网络层，零第三方依赖
+# （不链接 zenoh / nng / 3rdpart）。仅 Threads + Linux rt。
 # ======================================================================
-set(ZENOH_CPP_ROOT
-    "${CMAKE_CURRENT_SOURCE_DIR}/3rdpart/zenoh-cpp"
-    CACHE PATH "Path to zenoh-cpp integration tree (prebuilt, per platform)")
+option(YYMW_BUILD_SHARED "Build shared library" OFF)
+option(YYMW_BUILD_TESTS "Build unit tests" ON)
+option(YYMW_BUILD_EXAMPLES "Build examples" OFF)
 
-if(YYMW_SHM_ONLY)
-    message(STATUS "[yymw] shm-only build: zenoh backend skipped")
-elseif(YYMW_ZENOH_PICO_FROM_SOURCE AND YYMW_BACKEND STREQUAL "zenohpico")
-    # 换工具链时从子模块源码现编 zenoh-pico；zenoh-c++ 的 C++ 头仍取预编译集成树。
-    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/zenohPicoFromSource.cmake")
-else()
-    # Windows 预编译树目前不含 win-x64：提前给出可执行的提示，
-    # 避免用户直接撞上 zenoh-cppConfig.cmake 的 "no backend found"。
-    if(WIN32
-       AND NOT EXISTS "${ZENOH_CPP_ROOT}/zenoh-c/win-x64/lib/cmake/zenohc/zenohcConfig.cmake"
-       AND NOT EXISTS "${ZENOH_CPP_ROOT}/zenoh-pico/win-x64/lib/cmake/zenohpico/zenohpicoConfig.cmake")
-        message(FATAL_ERROR
-            "[yymw] Windows 缺少 zenoh 预编译后端（${ZENOH_CPP_ROOT}/zenoh-c|zenoh-pico/win-x64）。\n"
-            "       三种解决方式：\n"
-            "         1) 仅构建共享内存层：-DYYMW_SHM_ONLY=ON\n"
-            "         2) 把 Windows 版 zenoh-c 按 <root>/zenoh-c/win-x64 的目录布局放好\n"
-            "         3) 把 ZENOH_CPP_ROOT 指到自备的 zenoh-cpp 集成树：-DZENOH_CPP_ROOT=<path>")
-    endif()
-
-    # 注意：Android NDK 工具链把 CMAKE_FIND_ROOT_PATH_MODE_PACKAGE 设为 ONLY，
-    # find_package 只搜 sysroot。仓库内的配置目录必须同时加进 CMAKE_FIND_ROOT_PATH，
-    # 并显式给出 <pkg>_DIR，交叉编译时才能发现。
-    list(APPEND CMAKE_PREFIX_PATH "${ZENOH_CPP_ROOT}/cmake/zenoh-cpp")
-    list(APPEND CMAKE_FIND_ROOT_PATH "${ZENOH_CPP_ROOT}/cmake")
-    set(zenoh-cpp_DIR "${ZENOH_CPP_ROOT}/cmake/zenoh-cpp")
-    find_package(zenoh-cpp REQUIRED)
+# ---- 传输后端（编译期单选；自研后端为默认且唯一实现）----
+# core : 自研网络层（DESIGN 取代 zenoh/nng）
+set(YYMW_TRANSPORT "core" CACHE STRING "compiled-in transport backend: core")
+set_property(CACHE YYMW_TRANSPORT PROPERTY STRINGS core)
+if(NOT YYMW_TRANSPORT STREQUAL "core")
+    message(FATAL_ERROR "[yymw] YYMW_TRANSPORT must be 'core', got: ${YYMW_TRANSPORT}")
 endif()
 
+# ---- 平台 ----
 if(WIN32)
     set(YYMW_PLATFORM_DESC "windows")
 elseif(ANDROID)
@@ -69,22 +39,68 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "QNX")
 else()
     set(YYMW_PLATFORM_DESC "${CMAKE_SYSTEM_NAME}")
 endif()
+message(STATUS "[yymw] platform : ${YYMW_PLATFORM_DESC} / ${CMAKE_SYSTEM_PROCESSOR}")
+message(STATUS "[yymw] transport: ${YYMW_TRANSPORT} (self-research, zero 3rd-party)")
 
-message(STATUS "[yymw] platform  : ${YYMW_PLATFORM_DESC} / ${CMAKE_SYSTEM_PROCESSOR}")
-message(STATUS "[yymw] backend   : ${YYMW_BACKEND}")
-message(STATUS "[yymw] shm native : ${YYMW_SHM_NATIVE}")
-message(STATUS "[yymw] shm posix  : ${YYMW_SHM_POSIX}")
-message(STATUS "[yymw] shm win32  : ${YYMW_SHM_WIN32}")
-message(STATUS "[yymw] shm ashmem : ${YYMW_SHM_ASHMEM}")
-message(STATUS "[yymw] fd channel : ${YYMW_SHM_FD_CHANNEL}")
+# ---- SHM 能力开关（沿用 yymw 语义；M3 起 core 后端接入数据面）----
+option(YYMW_SHM_POSIX "Enable POSIX shm provider/attacher" ON)
+option(YYMW_SHM_ASHMEM "Enable Android ashmem/memfd provider" OFF)
+option(YYMW_SHM_QNX "Enable QNX typed-memory provider" OFF)
+option(YYMW_SHM_WIN32 "Enable Win32 named-mapping provider" OFF)
+option(YYMW_SHM_FD_CHANNEL "Enable AF_UNIX + SCM_RIGHTS fd channel" OFF)
+option(YYMW_SHM_CUSTOM "Enable third-party provider registry" ON)
+
+if(ANDROID)
+    set(YYMW_SHM_ASHMEM ON)
+    set(YYMW_SHM_FD_CHANNEL ON)
+endif()
+if(WIN32)
+    set(YYMW_SHM_WIN32 ON)
+    set(YYMW_SHM_POSIX OFF)
+    set(YYMW_SHM_FD_CHANNEL OFF)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+    set(YYMW_SHM_QNX ON)
+    # QNX 7.1 SDP 是 GCC 8.3，不支持 C++20；代码仅依赖 C++17。
+    set(CMAKE_CXX_STANDARD 17)
+    set(CMAKE_CXX_EXTENSIONS ON)
+    add_compile_options("-include" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/qnx_gpp_fix.h")
+endif()
+
+if(YYMW_SHM_POSIX)
+    add_compile_definitions(YYMW_HAS_POSIX_SHM=1)
+endif()
+if(YYMW_SHM_WIN32)
+    add_compile_definitions(YYMW_HAS_WIN32_SHM=1)
+endif()
+if(YYMW_SHM_ASHMEM)
+    add_compile_definitions(YYMW_HAS_ASHMEM_SHM=1)
+endif()
+if(YYMW_SHM_FD_CHANNEL)
+    add_compile_definitions(YYMW_HAS_FD_CHANNEL=1)
+endif()
+if(YYMW_SHM_CUSTOM)
+    add_compile_definitions(YYMW_HAS_CUSTOM_SHM=1)
+endif()
+if(YYMW_SHM_QNX)
+    add_compile_definitions(YYMW_HAS_QNX_TYPED_SHM=1)
+endif()
+
+# ---- 编译器选项 ----
+if(MSVC)
+    add_compile_options(/utf-8 /permissive- /Zc:__cplusplus /Zc:preprocessor /W3)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+elseif(MINGW)
+    add_compile_options(-fno-strict-aliasing)
+endif()
 
 add_subdirectory(src)
-
-if(YYMW_BUILD_EXAMPLES)
-    add_subdirectory(examples)
-endif()
 
 if(YYMW_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+if(YYMW_BUILD_EXAMPLES)
+    add_subdirectory(examples)
 endif()

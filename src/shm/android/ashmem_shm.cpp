@@ -31,6 +31,11 @@ std::uint64_t next_generation()
     return gen.fetch_add(1, std::memory_order_relaxed);
 }
 
+// 进程内 provider 实例序号：fd 通道地址唯一化。同一进程可有多个 Provider
+// 实例（如两个 Middleware 各持一个 ShmPlane），uuid 不含序号会在抽象 socket
+// bind 时 EADDRINUSE。
+std::atomic<int> g_provider_seq{0};
+
 /************************************************************************
  * @brief Android ashmem 段
  *
@@ -140,7 +145,8 @@ public:
         grace_ms_ = cfg.retire_grace_ms < 100 ? 100 : cfg.retire_grace_ms;
         FdChannelOptions opts;
         opts.address = cfg.fd_channel_address;
-        opts.uuid = cfg.name_prefix + "-ashmem-" + std::to_string(static_cast<long>(::getpid()));
+        opts.uuid = cfg.name_prefix + "-ashmem-" + std::to_string(static_cast<long>(::getpid())) +
+                    "-" + std::to_string(g_provider_seq.fetch_add(1, std::memory_order_relaxed));
         // 默认只允许同 uid 的进程来取 fd；跨 uid 协作（root 发布 + apk 订阅）
         // 必须由 provider 显式放开，否则对端 attach 会拿到 Denied
         opts.verify_peer = !cfg.allow_any_peer_uid;

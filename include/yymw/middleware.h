@@ -8,6 +8,8 @@
 #include "yymw/backend.h"
 #include "yymw/config.h"
 #include "yymw/export.h"
+#include "yymw/global_registry.h"
+#include "yymw/stats.h"
 #include "yymw/subscriber.h"
 #include "yyshm/protocol.h"
 
@@ -105,6 +107,19 @@ public:
     bool update_discovery_metadata(const std::string& metadata);
 
     void disable_discovery();
+
+    // ------------------------------------------------------------------
+    // 扩展能力（DESIGN §4.1）：排空可靠发送队列、指标、本机节点枚举
+    // ------------------------------------------------------------------
+
+    /// 排空所有可靠发送队列（超时毫秒）；shutdown() 默认先 flush。
+    bool flush(int timeout_ms = 1000);
+
+    /// 节点指标快照（诊断用）。
+    [[nodiscard]] NodeStats stats() const;
+
+    /// 本机全局注册表中存活节点列表（只读遍历，DESIGN §9.2）。
+    [[nodiscard]] std::vector<LocalNodeInfo> local_nodes() const;
 
 private:
     struct Impl;

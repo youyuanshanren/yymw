@@ -24,11 +24,29 @@ std::string RpcClient::call(const std::string& request, std::uint64_t timeout_ms
     return impl_->call(request, timeout_ms);
 }
 
+bool RpcClient::call(const std::string& request, RpcResult& out, std::uint64_t timeout_ms)
+{
+    if (!impl_) {
+        out = RpcResult{RpcStatus::TransportError, std::string(), "rpc client not initialized"};
+        return false;
+    }
+    out = impl_->call_result(request, timeout_ms);
+    return out.ok();
+}
+
 void RpcClient::call_async(const std::string& request,
                            std::function<void(const std::string&)> reply, std::uint64_t timeout_ms)
 {
     if (impl_) {
         impl_->call_async(request, std::move(reply), timeout_ms);
+    }
+}
+
+void RpcClient::call_async(const std::string& request, std::function<void(const RpcResult&)> reply,
+                           std::uint64_t timeout_ms)
+{
+    if (impl_) {
+        impl_->call_async_result(request, std::move(reply), timeout_ms);
     }
 }
 

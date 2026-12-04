@@ -1,49 +1,29 @@
-add_executable(yymw_pub pub_shm.cpp)
-target_link_libraries(yymw_pub PRIVATE yymw::yymw)
+# =============================================================================
+# examples — 每个公开类 / 功能面一个自校验 demo（DESIGN §14.1 类清单）。
+# 全部打印 PASS/FAIL 并以 0/非 0 退出，可脚本化验证。
+# 跨机配对 demo：comm_demo / big_frame_demo（两台主机各跑一端）。
+# =============================================================================
+set(YYMW_DEMO_LIST
+    hello_pubsub        # Middleware / Publisher / Subscriber / Message / stats
+    net_pubsub_demo     # 跨节点 TCP 发布订阅 + NodeStats 计数
+    qos_demo            # QoSConfig 全局默认 + topic 级规则 + 丢帧审计
+    shm_demo            # ShmBuffer 零拷贝（Android 堆兜底路径）
+    rpc_demo            # RpcServer / RpcClient / RpcResult 错误码
+    config_demo         # Config / load_config_file / Endpoint 全 scheme
+    chunked_demo        # 大帧自动拆包 / 组包 + 双端统计
+    acl_demo            # AclEngine 白黑名单语义（运行时挂接待接入）
+    discovery_demo      # DiscoveryManager beacon 自动发现 + 掉线检测
+    registry_demo       # ShmGlobalRegistry / local_nodes（Android 桩 → SKIP）
+    yyshm_pool_demo     # yyshm Provider/Pool/RefCount/崩溃强收
+    big_frame_demo      # 跨机 4MB 大帧配对 demo（pub|sub）
+    fanout_demo         # 视频帧多发：同机 SHM + 局域网网络（pub|local|remote）
+    comm_demo)          # 跨机综合验证（pub/sub + RPC 双向）
 
-add_executable(yymw_sub sub_shm.cpp)
-target_link_libraries(yymw_sub PRIVATE yymw::yymw)
-
-add_executable(yymw_custom_plugin custom_shm_plugin.cpp)
-target_link_libraries(yymw_custom_plugin PRIVATE yymw::yymw)
-
-# 自定义传输后端注入（进程内回环，演示 IBackendManager 适配层写法）
-add_executable(yymw_custom_backend custom_backend.cpp)
-target_link_libraries(yymw_custom_backend PRIVATE yymw::yymw)
-
-add_executable(yymw_video_pub video_pub.cpp)
-target_link_libraries(yymw_video_pub PRIVATE yymw::yymw)
-
-add_executable(yymw_video_sub video_sub.cpp)
-target_link_libraries(yymw_video_sub PRIVATE yymw::yymw)
-
-add_executable(yymw_rpc_server rpc_server.cpp)
-target_link_libraries(yymw_rpc_server PRIVATE yymw::yymw)
-
-add_executable(yymw_rpc_client rpc_client.cpp)
-target_link_libraries(yymw_rpc_client PRIVATE yymw::yymw)
-
-# 大帧分块传输（雷达点云等：一帧切多包，接收端重组）
-add_executable(yymw_chunk_pub chunked_pub.cpp)
-target_link_libraries(yymw_chunk_pub PRIVATE yymw::yymw)
-
-add_executable(yymw_chunk_sub chunked_sub.cpp)
-target_link_libraries(yymw_chunk_sub PRIVATE yymw::yymw)
-
-# 大文件完整性传输测试（整文件一帧，接收端落盘 + FNV-1a 64 校验）
-add_executable(yymw_file_pub file_pub.cpp)
-target_link_libraries(yymw_file_pub PRIVATE yymw::yymw)
-
-add_executable(yymw_file_sub file_sub.cpp)
-target_link_libraries(yymw_file_sub PRIVATE yymw::yymw)
-
-# zenoh 组播发现验证（peer 模式，无 connect/listen，只靠 topic + 组播 scouting）
-add_executable(yymw_mcast_discovery mcast_discovery.cpp)
-target_link_libraries(yymw_mcast_discovery PRIVATE yymw::yymw)
-
-# 端到端传输演示（后端无感：nng=编译期单选 core；zenoh 构建时同样可跑）。
-# 验证上层 API 不改即可跑大帧 + RPC + 发现/掉线，后端由 YYMW_TRANSPORT 决定。
-if(YYMW_TRANSPORT STREQUAL "nng" OR YYMW_WITH_NNG)
-    add_executable(yymw_nng_demo nng_demo.cpp)
-    target_link_libraries(yymw_nng_demo PRIVATE yymw::yymw)
-endif()
+foreach(demo ${YYMW_DEMO_LIST})
+    add_executable(${demo} ${demo}.cpp)
+    target_link_libraries(${demo} PRIVATE yymw::yymw)
+    target_include_directories(${demo} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/backend/core)
+endforeach()

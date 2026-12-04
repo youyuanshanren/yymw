@@ -52,8 +52,24 @@ public:
     /// 底层段；拷贝模式返回空
     [[nodiscard]] yyshm::SegmentPtr segment() const;
 
-    /// 消息序号（用于去重与诊断）
+    /// 发布者序号（用于去重与诊断）
     [[nodiscard]] std::uint64_t msg_id() const;
+
+    // ------------------------------------------------------------------
+    // 扩展元数据（DESIGN §4.5；通配符订阅时 topic() 尤为重要）
+    // ------------------------------------------------------------------
+
+    /// 实际主题名
+    [[nodiscard]] const std::string& topic() const;
+
+    /// 源节点 uuid
+    [[nodiscard]] const std::string& source_node() const;
+
+    /// 实际到达通道（诊断用：tcp/udp/mcast/shm/...）
+    [[nodiscard]] const std::string& transport() const;
+
+    /// 发布者单调递增序号
+    [[nodiscard]] std::uint64_t seq() const;
 
     /// 是否有效
     [[nodiscard]] bool valid() const;
@@ -63,10 +79,14 @@ public:
     // ------------------------------------------------------------------
 
     static Message make_copy(const void* data, std::size_t size, std::string sender,
-                             std::uint64_t msg_id = 0);
+                             std::uint64_t msg_id = 0, std::string topic = {},
+                             std::string source_node = {}, std::string transport = {},
+                             std::uint64_t seq = 0);
 
     static Message make_shm(yyshm::SegmentPtr segment, std::size_t offset, std::size_t length,
-                            std::string sender, std::uint64_t msg_id = 0, bool native = false);
+                            std::string sender, std::uint64_t msg_id = 0, bool native = false,
+                            std::string topic = {}, std::string source_node = {},
+                            std::string transport = {}, std::uint64_t seq = 0);
 
     static Message make_invalid();
 

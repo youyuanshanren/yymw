@@ -6,6 +6,7 @@
 #include <string>
 
 #include "yymw/export.h"
+#include "yymw/rpc_result.h"
 
 namespace yymw {
 
@@ -25,7 +26,14 @@ public:
 
     std::string call(const std::string& request, std::uint64_t timeout_ms = 10000);
 
+    /// 携带错误码的同步调用（DESIGN §8）。返回是否为成功应答；详细状态写入 out。
+    bool call(const std::string& request, RpcResult& out, std::uint64_t timeout_ms = 10000);
+
     void call_async(const std::string& request, std::function<void(const std::string&)> reply,
+                    std::uint64_t timeout_ms = 10000);
+
+    /// 携带错误码的异步调用（DESIGN §8）。
+    void call_async(const std::string& request, std::function<void(const RpcResult&)> reply,
                     std::uint64_t timeout_ms = 10000);
 
     void shutdown();

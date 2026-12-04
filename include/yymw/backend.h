@@ -7,8 +7,11 @@
 
 #include "yymw/config.h"
 #include "yymw/export.h"
+#include "yymw/global_registry.h"
 #include "yymw/message.h"
+#include "yymw/rpc_result.h"
 #include "yymw/shm_buffer.h"
+#include "yymw/stats.h"
 #include "yymw/subscriber.h"
 #include "yyshm/protocol.h"
 
@@ -117,6 +120,21 @@ public:
     }
 
     virtual void disable_discovery() {}
+
+    // ------------------------------------------------------------------
+    // 扩展能力（DESIGN §4.1；默认不支持，自研后端实现）
+    // ------------------------------------------------------------------
+
+    /// 排空可靠发送队列；默认 no-op 返回 true。
+    virtual bool flush(int timeout_ms)
+    {
+        (void)timeout_ms;
+        return true;
+    }
+
+    virtual NodeStats stats() const { return NodeStats{}; }
+
+    virtual std::vector<LocalNodeInfo> local_nodes() const { return {}; }
 };
 
 /************************************************************************
@@ -178,6 +196,26 @@ public:
                             std::function<void(const std::string&)> reply,
                             std::uint64_t timeout_ms = 10000) = 0;
     virtual void shutdown() = 0;
+
+    // ---- 携带错误码的调用（DESIGN §8；默认由旧字符串签名兜底，自研后端覆写）----
+    virtual RpcResult call_result(const std::string& request, std::uint64_t timeout_ms = 10000)
+    {
+        std::string v = call(request, timeout_ms);
+        return RpcResult{RpcStatus::Ok, std::move(v), std::string()};
+    }
+    virtual void call_async_result(const std::string& request,
+                                   std::function<void(const RpcResult&)> reply,
+                                   std::uint64_t timeout_ms = 10000)
+    {
+        call_async(
+            request,
+            [reply](const std::string& s) {
+                if (reply) {
+                    reply(RpcResult{RpcStatus::Ok, s, std::string()});
+                }
+            },
+            timeout_ms);
+    }
 };
 
 }  // namespace yymw

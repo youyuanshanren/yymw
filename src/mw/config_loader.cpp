@@ -396,6 +396,80 @@ bool read_u16(const Json& obj, const char* key, std::uint16_t& out)
     return true;
 }
 
+bool read_u8(const Json& obj, const char* key, std::uint8_t& out)
+{
+    std::size_t tmp = out;
+    if (!read_size(obj, key, tmp) || tmp > 255) {
+        return false;
+    }
+    out = static_cast<std::uint8_t>(tmp);
+    return true;
+}
+
+// 读取字符串数组；键缺失或非数组时返回 false（保留原值）。
+bool read_string_array(const Json& obj, const char* key, std::vector<std::string>& out)
+{
+    const Json* v = obj.get(key);
+    if (v == nullptr || v->kind != Json::Kind::Array) {
+        return false;
+    }
+    out.clear();
+    for (const auto& item : v->array) {
+        if (item.kind == Json::Kind::String) {
+            out.push_back(item.str);
+        }
+    }
+    return true;
+}
+
+bool parse_reliability(const std::string& s, Reliability& out)
+{
+    if (s == "reliable") {
+        out = Reliability::Reliable;
+        return true;
+    }
+    if (s == "best_effort" || s == "besteffort") {
+        out = Reliability::BestEffort;
+        return true;
+    }
+    return false;
+}
+
+bool parse_history(const std::string& s, HistoryKind& out)
+{
+    if (s == "keep_last" || s == "keeplast") {
+        out = HistoryKind::KeepLast;
+        return true;
+    }
+    if (s == "keep_all" || s == "keepall") {
+        out = HistoryKind::KeepAll;
+        return true;
+    }
+    return false;
+}
+
+bool parse_transport(const std::string& s, TransportKind& out)
+{
+    if (s == "tcp") {
+        out = TransportKind::Tcp;
+    } else if (s == "udp") {
+        out = TransportKind::Udp;
+    } else if (s == "mcast" || s == "multicast") {
+        out = TransportKind::Multicast;
+    } else if (s == "bcast" || s == "broadcast") {
+        out = TransportKind::Broadcast;
+    } else if (s == "ipc") {
+        out = TransportKind::Ipc;
+    } else if (s == "ws" || s == "websocket") {
+        out = TransportKind::WebSocket;
+    } else if (s == "shm") {
+        out = TransportKind::Shm;
+    } else {
+        return false;
+    }
+    return true;
+}
+
 void apply_shm(const Json& root, ShmConfig& shm)
 {
     const Json* obj = root.get("shm");
@@ -466,6 +540,12 @@ void apply_discovery(const Json& root, DiscoveryConfig& d)
     read_string(*obj, "metadata", d.metadata);
     read_u32(*obj, "beacon_ms", d.beacon_ms);
     read_u32(*obj, "lease_ms", d.lease_ms);
+    // DESIGN §11.2 discovery 扩展
+    read_bool(*obj, "enabled", d.enabled);
+    read_string(*obj, "mcast_group", d.mcast_group);
+    read_u16(*obj, "mcast_port", d.mcast_port);
+    read_bool(*obj, "broadcast", d.broadcast);
+    read_string_array(*obj, "unicast_peers", d.unicast_peers);
     if (const Json* peers = obj->get("peers");
         peers != nullptr && peers->kind == Json::Kind::Array) {
         d.peers.clear();
@@ -486,6 +566,104 @@ void apply_chunked(const Json& root, ChunkedConfig& c)
     read_bool(*obj, "enabled", c.enabled);
     read_size(*obj, "threshold", c.threshold);
     read_size(*obj, "chunk_size", c.chunk_size);
+}
+
+// "net": { interfaces:[...], tcp_listen, enable_udp, enable_ws,
+//          connect_retry_ms, keepalive_ms, peer_timeout_ms, rcvbuf_bytes, max_frame_bytes }
+void apply_net(const Json& root, NetConfig& n)
+{
+    const Json* obj = root.get("net");
+    if (obj == nullptr || obj->kind != Json::Kind::Object) {
+        return;
+    }
+    read_string_array(*obj, "interfaces", n.interfaces);
+    read_string(*obj, "tcp_listen", n.tcp_listen);
+    read_bool(*obj, "enable_udp", n.enable_udp);
+    read_bool(*obj, "enable_ws", n.enable_ws);
+    read_u32(*obj, "connect_retry_ms", n.connect_retry_ms);
+    read_u32(*obj, "keepalive_ms", n.keepalive_ms);
+    read_u32(*obj, "peer_timeout_ms", n.peer_timeout_ms);
+    read_u32(*obj, "rcvbuf_bytes", n.rcvbuf_bytes);
+    read_u32(*obj, "max_frame_bytes", n.max_frame_bytes);
+}
+
+// "registry": { enabled, segment_name, max_nodes, heartbeat_ms, dead_ms }
+void apply_registry(const Json& root, RegistryConfig& r)
+{
+    const Json* obj = root.get("registry");
+    if (obj == nullptr || obj->kind != Json::Kind::Object) {
+        return;
+    }
+    read_bool(*obj, "enabled", r.enabled);
+    read_string(*obj, "segment_name", r.segment_name);
+    read_u32(*obj, "max_nodes", r.max_nodes);
+    read_u32(*obj, "heartbeat_ms", r.heartbeat_ms);
+    read_u32(*obj, "dead_ms", r.dead_ms);
+}
+
+// "qos": { default: {...}, topics: [ {...}, ... ] }   DESIGN §5.5 / §11.2
+void apply_qos(const Json& root, QosConfig& def, std::vector<QosTopicRule>& topics)
+{
+    const Json* obj = root.get("qos");
+    if (obj == nullptr || obj->kind != Json::Kind::Object) {
+        return;
+    }
+    std::string text;
+    if (const Json* d = obj->get("default"); d != nullptr && d->kind == Json::Kind::Object) {
+        if (read_string(*d, "reliability", text)) {
+            parse_reliability(text, def.reliability);
+        }
+        if (read_string(*d, "history", text)) {
+            parse_history(text, def.history);
+        }
+        read_u32(*d, "depth", def.depth);
+        read_u32(*d, "deadline_ms", def.deadline_ms);
+        read_u32(*d, "lifespan_ms", def.lifespan_ms);
+        read_u8(*d, "priority", def.priority);
+        read_bool(*d, "block_on_full", def.block_on_full);
+    }
+    if (const Json* arr = obj->get("topics"); arr != nullptr && arr->kind == Json::Kind::Array) {
+        topics.clear();
+        for (const auto& item : arr->array) {
+            if (item.kind != Json::Kind::Object) {
+                continue;
+            }
+            QosTopicRule rule;
+            read_string(item, "pattern", rule.pattern);
+            if (read_string(item, "reliability", text)) {
+                if (parse_reliability(text, rule.reliability)) {
+                    rule.has_reliability = true;
+                }
+            }
+            if (read_string(item, "transport", text)) {
+                if (parse_transport(text, rule.transport)) {
+                    rule.has_transport = true;
+                }
+            }
+            // mcast 组播组地址复用为 transport_endpoint（DESIGN 示例 mcast_group）
+            read_string(item, "mcast_group", rule.transport_endpoint);
+            read_string(item, "transport_endpoint", rule.transport_endpoint);
+            read_u32(item, "depth", rule.depth);
+            read_u32(item, "deadline_ms", rule.deadline_ms);
+            read_u8(item, "priority", rule.priority);
+            topics.push_back(std::move(rule));
+        }
+    }
+}
+
+// "acl": { allow_nodes, deny_nodes, allow_cidrs, deny_cidrs, allow_topics, deny_topics }
+void apply_acl(const Json& root, AclConfig& a)
+{
+    const Json* obj = root.get("acl");
+    if (obj == nullptr || obj->kind != Json::Kind::Object) {
+        return;
+    }
+    read_string_array(*obj, "allow_nodes", a.allow_nodes);
+    read_string_array(*obj, "deny_nodes", a.deny_nodes);
+    read_string_array(*obj, "allow_cidrs", a.allow_cidrs);
+    read_string_array(*obj, "deny_cidrs", a.deny_cidrs);
+    read_string_array(*obj, "allow_topics", a.allow_topics);
+    read_string_array(*obj, "deny_topics", a.deny_topics);
 }
 
 bool apply_root(const Json& root, Config& cfg, std::string* err)
@@ -542,6 +720,9 @@ bool apply_root(const Json& root, Config& cfg, std::string* err)
     // ---- 再读标准分组 node{} / transport{}（存在则覆盖，为新的推荐格式）----
     if (const Json* node = root.get("node"); node != nullptr && node->kind == Json::Kind::Object) {
         read_string(*node, "uuid", cfg.uuid);
+        read_string(*node, "name", cfg.node_name);
+        read_string(*node, "host_id", cfg.discovery.host_id);
+        read_string(*node, "metadata", cfg.discovery.metadata);
         if (read_string(*node, "reliability", text)) {
             if (text == "reliable") {
                 cfg.reliability = Reliability::Reliable;
@@ -573,6 +754,10 @@ bool apply_root(const Json& root, Config& cfg, std::string* err)
     apply_shm(root, cfg.shm);
     apply_chunked(root, cfg.chunked);
     apply_discovery(root, cfg.discovery);
+    apply_net(root, cfg.net);
+    apply_registry(root, cfg.registry);
+    apply_qos(root, cfg.qos_default, cfg.qos_topics);
+    apply_acl(root, cfg.acl);
     return true;
 }
 

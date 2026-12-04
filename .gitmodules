@@ -1,3 +1,0 @@
-[submodule "3rdpart/zenoh-pico-src"]
-	path = 3rdpart/zenoh-pico-src
-	url = https://github.com/eclipse-zenoh/zenoh-pico.git

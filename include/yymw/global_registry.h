@@ -1,0 +1,28 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace yymw {
+
+/************************************************************************
+ * @brief 本机全局注册表节点信息（DESIGN §9.2 只读遍历）
+ *
+ * 通过共享内存全局注册表枚举本机存活节点。Middleware::local_nodes()
+ * 返回该列表。
+ ************************************************************************/
+struct LocalNodeInfo
+{
+    std::string node_id;
+    std::string name;
+    std::uint64_t pid = 0;
+    std::string host_id;
+    std::uint64_t last_heartbeat_ms = 0;  ///< 单调时钟毫秒
+    bool has_shm = false;                 ///< 能力位：共享内存
+    std::vector<std::string> publish_topics;
+    std::vector<std::string> subscribe_topics;
+    std::string metadata;
+};
+
+}  // namespace yymw

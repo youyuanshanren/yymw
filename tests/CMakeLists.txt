@@ -1,25 +1,36 @@
-# 全量构建链 yymw::yymw；YYMW_SHM_ONLY=ON 时只有 yymw::yymw_shm
-set(YYMW_TEST_TARGET yymw::yymw)
-if(NOT TARGET yymw::yymw)
-    set(YYMW_TEST_TARGET yymw::yymw_shm)
-endif()
-
+# M1 单测 + 本机 e2e。链接自研后端静态/动态库 yymw::yymw。
+# 内部头（topic_matcher/frame_codec/dedup_window/core_backend）经 -Isrc/backend/core 暴露。
 set(YYMW_TEST_LIST
-    test_descriptor
-    test_refcount
-    test_allocator
-    test_pool_header)
-
-# fd 通道用例依赖 AF_UNIX + SCM_RIGHTS，Windows 无此机制
-if(NOT WIN32)
-    list(APPEND YYMW_TEST_LIST test_fd_channel test_crash_reap)
-else()
-    # Windows 侧对应的数据面冒烟：命名映射 allocate/attach
-    list(APPEND YYMW_TEST_LIST test_win32_shm)
-endif()
+    test_topic_matcher
+    test_frame_codec
+    test_endpoint
+    test_json_merge
+    test_pubsub_tcp_e2e
+    test_acl
+    test_chunker
+    test_qos
+    test_config_ext
+    test_pubsub_datagram_e2e
+    test_pubsub_be_e2e
+    test_pubsub_shm_e2e
+    test_crash_reap
+    test_discovery_e2e
+    test_discovery_mw_e2e
+    test_registry_crash
+    test_acl_runtime
+    test_topic_stats
+    test_pubsub_fanout
+    test_rpc_e2e)
 
 foreach(test_name ${YYMW_TEST_LIST})
     add_executable(${test_name} ${test_name}.cpp)
-    target_link_libraries(${test_name} PRIVATE ${YYMW_TEST_TARGET})
+    target_include_directories(${test_name} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/backend/core)
+    target_link_libraries(${test_name} PRIVATE yymw::yymw)
     add_test(NAME ${test_name} COMMAND ${test_name})
+    # e2e 涉及建连与线程调度，给足超时
+    set_tests_properties(${test_name} PROPERTIES TIMEOUT 60)
+    # 返回 77 = 平台功能缺失而跳过（如 Android 上 ShmPlane/ShmGlobalRegistry 桩）
+    set_tests_properties(${test_name} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()

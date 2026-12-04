@@ -8,7 +8,9 @@
 
 #include "yyshm/attacher.h"
 #include "yyshm/provider.h"
+#include "yymw/acl.h"
 #include "yymw/export.h"
+#include "yymw/qos.h"
 #include "yymw/types.h"
 
 namespace yymw {
@@ -139,6 +141,63 @@ struct YYMW_API DiscoveryConfig
 
     /// 本节点通告给对端的业务不透明元数据（视频格式等，由应用解释）
     std::string metadata;
+
+    /// 发现总开关（DESIGN §11.2 discovery.enabled）
+    bool enabled = true;
+
+    /// 组播 beacon 组地址（默认 239.255.42.1）
+    std::string mcast_group = "239.255.42.1";
+
+    /// 组播 beacon 端口（默认 7400）
+    std::uint16_t mcast_port = 7400;
+
+    /// 静态 peer 单播 beacon 直发列表（组播不可用链路兜底，如 "192.168.42.129:7400"）
+    std::vector<std::string> unicast_peers;
+
+    /// 是否使用 UDP 广播发现（默认 false，用组播）
+    bool broadcast = false;
+};
+
+/************************************************************************
+ * @brief 网络传输配置（DESIGN §11.2 net）
+ ************************************************************************/
+struct YYMW_API NetConfig
+{
+    /// 参与收发/组播的网卡 IP 列表；空 = 全部（双网卡必须显式指定）
+    std::vector<std::string> interfaces;
+
+    /// TCP 监听端点（如 "0.0.0.0:7447"）；空 = 用 Config.listen_endpoint 或自动
+    std::string tcp_listen;
+
+    bool enable_udp = true;
+    bool enable_ws = false;
+
+    /// 连接重试窗口（毫秒）
+    std::uint32_t connect_retry_ms = 30000;
+
+    /// 应用层心跳周期（毫秒）
+    std::uint32_t keepalive_ms = 1000;
+
+    /// 对端静默判死超时（毫秒）
+    std::uint32_t peer_timeout_ms = 5000;
+
+    /// UDP 接收缓冲字节数（默认 4MB，高速组播关键）
+    std::uint32_t rcvbuf_bytes = 4u << 20;
+
+    /// 单帧最大字节数（畸形长度头防护）
+    std::uint32_t max_frame_bytes = 64u << 20;
+};
+
+/************************************************************************
+ * @brief 本机全局注册表配置（DESIGN §9.2 / §11.2 registry）
+ ************************************************************************/
+struct YYMW_API RegistryConfig
+{
+    bool enabled = true;
+    std::string segment_name = "yymw_registry";
+    std::uint32_t max_nodes = 256;
+    std::uint32_t heartbeat_ms = 1000;
+    std::uint32_t dead_ms = 3000;
 };
 
 /************************************************************************
@@ -185,10 +244,26 @@ struct YYMW_API Config
     std::string rpc_listen_endpoint;
     std::string rpc_connect_endpoint;
 
-    /// 节点发现 / 掉线检测（仅 nng 等自带发现的传输后端使用）
+    /// 节点发现 / 掉线检测
     DiscoveryConfig discovery;
 
     ShmConfig shm;
+
+    /// 网络传输配置（DESIGN §11.2 net）
+    NetConfig net;
+
+    /// 全局 QoS 默认 + topic 级规则（DESIGN §5.5 / §11.2 qos）
+    QosConfig qos_default;
+    std::vector<QosTopicRule> qos_topics;
+
+    /// 访问控制（DESIGN §12）
+    AclConfig acl;
+
+    /// 本机全局注册表（DESIGN §9.2）
+    RegistryConfig registry;
+
+    /// 本节点名称（发现通告 / ACL 节点名维度）；空 = 进程名
+    std::string node_name;
 
     static Config create_default() { return {}; }
 };
