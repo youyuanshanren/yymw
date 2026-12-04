@@ -3,7 +3,7 @@
 # yymw 包配置：第三方工程通过
 #   find_package(yymw CONFIG REQUIRED)
 # 获得导入目标：
-#   yymw::yymw       中间件全量库（默认 zenohc 后端，zenoh 已静态内嵌）
+#   yymw::yymw       中间件全量库（自研 core 后端，零第三方传输依赖）
 #   yymw::yymw_shm   共享内存层（shm-only 安装时提供）
 #
 # 本文件由 src/CMakeLists.txt 的 yymw_install_package_config() 生成，
@@ -15,10 +15,6 @@ include(CMakeFindDependencyMacro)
 if(UNIX AND NOT APPLE)
     find_dependency(Threads)
 endif()
-
-# 注：静态库构建（YYMW_BUILD_STATIC=ON）导出的目标带有 zenoh 链接依赖
-# （$<LINK_ONLY:zenoh-cpp::zenohc>），消费方需先 find_package(zenoh-cpp)
-# 提供 zenoh-cpp::zenohc 导入目标；默认动态库构建无需此步骤。
 
 include("${CMAKE_CURRENT_LIST_DIR}/yymwTargets.cmake")
 
