@@ -276,7 +276,7 @@
 
 ### 6.2 各传输要点
 
-- **TcpTransport**：长度前缀帧；非阻塞 socket + poll/epoll；写侧"先写内存队列、内核可写时再 flush"；`TCP_NODELAY` 默认开；accept 后立即进入帧读状态。
+- **TcpTransport**：长度前缀帧；非阻塞 socket + poll/epoll；写侧"先写内存队列、内核可写时再 flush"；`TCP_NODELAY` 默认开；accept 后立即进入帧读状态。静态连接目标（`connect_endpoint` / 定向订阅）为**持久重连目标**：断线（FIN/RST 经 `drop_peer`）自动带退避重拨（200ms→2s 封顶，不设上限直至 shutdown），重连后握手自动重放订阅与 RPC 服务；ACL 拒绝关闭（`close_node`）不重拨；发现层建连的目标不重拨（由重新发现触发）。
 - **UdpTransport**：单播；每个 datagram 一帧（或一个分块）；`sendto` 失败仅计数不阻塞；接收缓冲 `SO_RCVBUF` 可调（默认 4MB，组播/高速场景关键）。
 - **MulticastTransport**：`IP_ADD_MEMBERSHIP` 加入组；**发送/接收都必须显式绑定网卡**（`IP_MULTICAST_IF` + bind 到接口地址），多网卡机器上否则走默认路由网卡导致"本机通、跨机不通"（§13.4）。
 - **BroadcastTransport**：`SO_BROADCAST` + 定向广播地址（如 `192.168.42.255`），比 `255.255.255.255` 在双网卡下更可控。
@@ -380,16 +380,17 @@
 
 **运行规则**：
 
-1. **创建/打开**：第一个进程 `O_CREAT|O_EXCL` 创建并初始化头部；其余进程打开并校验 magic/版本/代次。代次不匹配（上次异常残留）→ 由持锁者重建。
+1. **创建/打开**：第一个进程 `O_CREAT|O_EXCL` 创建并初始化头部；其余进程打开并校验 magic/版本/代次。版本不符（v1 段残留 / 布局升级）→ 拆除旧段重建（旧进程持旧映射继续运行并退化到网络发现，不混读）；代次不匹配（上次异常残留）→ 由持锁者重建。
 2. **登记**：节点启动 → 占一个槽（CAS state: Free→Init）→ 填信息 → Alive → 起心跳线程（默认 1s 写 `last_heartbeat`）。
 3. **遍历**：任何节点启动后直接扫表即得全部存活节点及其主题，**无需任何网络往返即可完成本机握手**；随后两两建数据面（SHM/IPC）。
-4. **主题变更**：发布/订阅创建与销毁时更新槽内摘要并 bump `topics_version`，其他节点通过版本号变化增量重读。
-5. **正常退出**：置 Leaving → 注销主题 → 清槽（Free）→ 递减头部节点计数；最后一个节点负责 `shm_unlink`。
-6. **异常终止清理（必须）**：
+4. **主题变更**：发布/订阅创建与销毁时更新槽内主题集合并 bump `topics_version`（v2 槽：`pub_blob/sub_blob`，'\0' 分隔的具体 topic / 订阅 pattern；Alive→Init→写→Alive 状态瞬断协议，读者无撕裂读）。
+5. **零配置同机自动建连（DESIGN_OPT §3.0）**：启用 `registry.auto_connect`（默认开）时，各节点周期扫描注册表存活节点的主题集合，与本机 pub/sub 兴趣匹配（订阅 pattern × 对端 pub topic、本机 pub topic × 对端 sub pattern）且未连接 → 自动直连 `127.0.0.1:ctrl_port`（uuid 字典序小者优先发起，防互拨）；未配置任何监听端点时自动监听临时端口。**任何节点重启，新槽出现即自动重建连接，无需拓扑配置**——这是与静态 connect_endpoint 重拨完全不同的恢复路径。
+6. **正常退出**：置 Leaving → 注销主题 → 清槽（Free）→ 递减头部节点计数；最后一个节点负责 `shm_unlink`。
+7. **异常终止清理（必须）**：
    - 每节点周期扫描全表：`now - last_heartbeat > dead_ms`（默认 3×心跳周期）且 `pid` 不存活 → 标记 Dead → 回收槽位、通知本机订阅者该节点掉线；
    - 清理者选举：最小 node_id 的存活节点担任，避免多节点同时清理竞争；
    - pid 复用防护：槽内额外存进程启动时间（Linux `/proc/pid/stat` 的 starttime），心跳超时 + starttime 不符才判定死亡，避免 pid 被新进程复用后误杀。
-7. **容量与溢出**：槽满 → 新节点退化到纯网络发现，注册表只作加速层，**不是正确性依赖**。
+8. **容量与溢出**：槽满 → 新节点退化到纯网络发现，注册表只作加速层，**不是正确性依赖**。
 
 ### 9.3 跨系统节点信息同步
 

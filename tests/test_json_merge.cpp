@@ -51,6 +51,7 @@ int main()
     }
 
     yymw::Config cfg = yymw::Config::create_default();
+    cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     std::string err;
     CHECK(yymw::load_config_file(path, cfg, &err));
 
@@ -67,11 +68,13 @@ int main()
 
     // 未出现在文件中的字段应保留默认值（合并语义，非全量替换）
     yymw::Config def = yymw::Config::create_default();
+    def.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     CHECK(cfg.shm.segment_size == def.shm.segment_size);
     CHECK(cfg.chunked.threshold == def.chunked.threshold);
 
     // 文件不存在应失败
     yymw::Config c2 = yymw::Config::create_default();
+    c2.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     CHECK(!yymw::load_config_file("/tmp/definitely_missing_yymw_cfg.json", c2, &err));
 
     // 空对象不应破坏基线（保留传入值）
@@ -80,6 +83,7 @@ int main()
         g << "{}";
     }
     yymw::Config c3 = yymw::Config::create_default();
+    c3.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     c3.uuid = "keep-me";
     CHECK(yymw::load_config_file(path, c3, &err));
     CHECK(c3.uuid == "keep-me");

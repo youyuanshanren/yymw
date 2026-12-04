@@ -13,7 +13,10 @@ set(YYMW_TEST_LIST
     test_pubsub_datagram_e2e
     test_pubsub_be_e2e
     test_pubsub_ipc_e2e
+    test_pubsub_reconnect_e2e
+    test_pubsub_registry_e2e
     test_pubsub_shm_e2e
+    test_topic_directory_e2e
     test_crash_reap
     test_discovery_e2e
     test_discovery_mw_e2e

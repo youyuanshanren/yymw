@@ -60,6 +60,7 @@ int main()
     }
 
     yymw::Config cfg = yymw::Config::create_default();
+    cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     std::string err;
     CHECK(yymw::load_config_file(path, cfg, &err));
 

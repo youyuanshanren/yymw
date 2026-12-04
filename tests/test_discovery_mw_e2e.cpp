@@ -70,6 +70,7 @@ int main()
 {
     // A：发布者 + beacon 通告（固定 beacon 单播口 47801，TCP 临时监听口由内核分配）
     yymw::Config ca = yymw::Config::create_default();
+    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "disc-A";
     ca.listen_endpoint = "tcp/127.0.0.1:0";
     ca.shm.mode = yymw::ShmMode::Disabled;
@@ -91,6 +92,7 @@ int main()
 
     // B：订阅者 + beacon 接收方（监听 47802），发现 A 后自动 TCP 连接
     yymw::Config cb = yymw::Config::create_default();
+    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "disc-B";
     cb.listen_endpoint = "tcp/127.0.0.1:0";
     cb.shm.mode = yymw::ShmMode::Disabled;

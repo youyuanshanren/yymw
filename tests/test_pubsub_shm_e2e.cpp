@@ -105,6 +105,7 @@ int main()
 
     // A：监听端（发布者）
     yymw::Config ca = yymw::Config::create_default();
+    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "shm-node-A";
     ca.listen_endpoint = "tcp/127.0.0.1:0";
     setup_shm(ca);
@@ -120,6 +121,7 @@ int main()
 
     // B：连接端（订阅者）
     yymw::Config cb = yymw::Config::create_default();
+    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "shm-node-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA);
     setup_shm(cb);

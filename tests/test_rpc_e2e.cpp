@@ -53,6 +53,7 @@ int main()
     // =================================================================
     {
         yymw::Config cfg = yymw::Config::create_default();
+        cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
         cfg.node_name = "rpc-self";
         auto be = std::make_unique<yymw::CoreBackend>(cfg);
         yymw::CoreBackend* raw = be.get();
@@ -95,6 +96,7 @@ int main()
     // =================================================================
     {
         yymw::Config ca = yymw::Config::create_default();
+        ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
         ca.node_name = "rpc-A";
         ca.listen_endpoint = "tcp/127.0.0.1:0";
         auto beA = std::make_unique<yymw::CoreBackend>(ca);
@@ -116,6 +118,7 @@ int main()
         CHECK(server != nullptr);
 
         yymw::Config cb = yymw::Config::create_default();
+        cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
         cb.node_name = "rpc-B";
         cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA);
         auto beB = std::make_unique<yymw::CoreBackend>(cb);
@@ -156,6 +159,7 @@ int main()
     // =================================================================
     {
         yymw::Config cfg = yymw::Config::create_default();
+        cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
         cfg.node_name = "rpc-nosvc";
         auto be = std::make_unique<yymw::CoreBackend>(cfg);
         yymw::Middleware mw(std::move(be));
@@ -174,6 +178,7 @@ int main()
     // =================================================================
     {
         yymw::Config ca = yymw::Config::create_default();
+        ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
         ca.node_name = "rpc-slow-A";
         ca.listen_endpoint = "tcp/127.0.0.1:0";
         auto beA = std::make_unique<yymw::CoreBackend>(ca);
@@ -189,6 +194,7 @@ int main()
         CHECK(server != nullptr);
 
         yymw::Config cb = yymw::Config::create_default();
+        cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
         cb.node_name = "rpc-slow-B";
         cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(ra->listen_port());
         auto beB = std::make_unique<yymw::CoreBackend>(cb);
@@ -219,6 +225,7 @@ int main()
     // =================================================================
     {
         yymw::Config cfg = yymw::Config::create_default();
+        cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
         cfg.node_name = "rpc-conc";
         auto be = std::make_unique<yymw::CoreBackend>(cfg);
         yymw::Middleware mw(std::move(be));
@@ -257,6 +264,7 @@ int main()
     // =================================================================
     {
         yymw::Config ca = yymw::Config::create_default();
+        ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
         ca.node_name = "rpc-big-A";
         ca.listen_endpoint = "tcp/127.0.0.1:0";
         auto beA = std::make_unique<yymw::CoreBackend>(ca);
@@ -272,6 +280,7 @@ int main()
         CHECK(server != nullptr);
 
         yymw::Config cb = yymw::Config::create_default();
+        cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
         cb.node_name = "rpc-big-B";
         cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(ra->listen_port());
         auto beB = std::make_unique<yymw::CoreBackend>(cb);

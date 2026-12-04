@@ -57,6 +57,14 @@ void TcpTransport::set_handlers(FrameSink sink, PeerUp up, PeerDown down)
 void TcpTransport::add_thread(std::thread t)
 {
     std::lock_guard<std::mutex> lk(threads_m_);
+    if (stop_.load()) {
+        // shutdown 已开始（threads_ 可能已被 swap+join）：新线程不再托管，
+        // 就地 join 等其退出（线程体均响应 stop_/fd 关闭），避免漏 join terminate。
+        if (t.joinable()) {
+            t.join();
+        }
+        return;
+    }
     threads_.push_back(std::move(t));
 }
 
@@ -92,6 +100,7 @@ void TcpTransport::accept_loop()
         auto p = std::make_shared<Peer>();
         p->fd = fd;
         p->remote_ip = ip;
+        p->remote_port = port;
         p->alive.store(true);
         {
             std::lock_guard<std::mutex> lk(peers_m_);
@@ -108,9 +117,32 @@ void TcpTransport::accept_loop()
     }
 }
 
-void TcpTransport::connect(const std::string& ip, std::uint16_t port)
+bool TcpTransport::is_persistent_target(const std::string& ip, std::uint16_t port)
 {
-    add_thread(std::thread([this, ip, port] {
+    std::lock_guard<std::mutex> lk(targets_m_);
+    return persistent_targets_.count({ip, port}) != 0;
+}
+
+void TcpTransport::connect(const std::string& ip, std::uint16_t port, bool persistent)
+{
+    if (stop_.load()) {
+        return;
+    }
+    if (persistent) {
+        std::lock_guard<std::mutex> lk(targets_m_);
+        persistent_targets_.emplace(ip, port);
+    }
+    {
+        // 拨号在途去重（DESIGN_OPT §3.5）：同一目标已有拨号线程 → 忽略本次
+        std::lock_guard<std::mutex> lk(targets_m_);
+        auto key = std::make_pair(ip, port);
+        if (connecting_.count(key) != 0) {
+            return;
+        }
+        connecting_.insert(key);
+    }
+    add_thread(std::thread([this, ip, port, persistent] {
+        ConnectingGuard guard{this, {ip, port}};
         const std::uint32_t retry_ms =
             ctx_.config ? ctx_.config->net.connect_retry_ms : 30000;
         auto deadline = pal::now_ms() + retry_ms;
@@ -121,6 +153,8 @@ void TcpTransport::connect(const std::string& ip, std::uint16_t port)
                 auto p = std::make_shared<Peer>();
                 p->fd = fd;
                 p->remote_ip = ip;
+                p->remote_port = port;
+                p->outbound = true;
                 p->alive.store(true);
                 {
                     std::lock_guard<std::mutex> lk(peers_m_);
@@ -135,7 +169,8 @@ void TcpTransport::connect(const std::string& ip, std::uint16_t port)
                 add_thread(std::thread(&TcpTransport::reader_loop, this, p));
                 return;
             }
-            if (retry_ms == 0 || pal::now_ms() >= deadline) {
+            // 持久目标不设重试上限（断线重连直至 shutdown）；普通目标按配置窗口放弃
+            if (!persistent && (retry_ms == 0 || pal::now_ms() >= deadline)) {
                 YYMW_CORE_LOG(1, "connect %s:%u give up", ip.c_str(), port);
                 return;
             }
@@ -284,6 +319,16 @@ void TcpTransport::on_established(std::shared_ptr<Peer> p)
 
 void TcpTransport::close_node(const std::string& node_id)
 {
+    close_node_impl(node_id, true);
+}
+
+void TcpTransport::graceful_close(const std::string& node_id)
+{
+    close_node_impl(node_id, false);
+}
+
+void TcpTransport::close_node_impl(const std::string& node_id, bool deny)
+{
     std::shared_ptr<Peer> p;
     {
         std::lock_guard<std::mutex> lk(peers_m_);
@@ -295,6 +340,7 @@ void TcpTransport::close_node(const std::string& node_id)
     }
     // 置 alive=false 让 reader 线程退出，随后关闭 fd 并摘除登记
     p->alive.store(false);
+    p->deny = deny;  // ACL 拒绝：不参与静态重连，避免拒绝节点重拨循环
     drop_peer(p);
 }
 
@@ -315,6 +361,13 @@ void TcpTransport::drop_peer(const std::shared_ptr<Peer>& p)
     if (was_counted && down_) {
         down_(p->node_id);
     }
+    // 静态持久目标断线重连（DESIGN §6.2）：outbound 持久目标且非 ACL 拒绝 →
+    // 带退避重新发起连接（直至 shutdown），重连后 HELLO 握手自动重放订阅/服务。
+    // 先清理后重拨：on_peer_down 已摘除该节点全部状态，重连视为全新 peer。
+    if (!stop_.load() && p->outbound && !p->deny && p->remote_port != 0 &&
+        is_persistent_target(p->remote_ip, p->remote_port)) {
+        connect(p->remote_ip, p->remote_port, true);
+    }
 }
 
 std::vector<std::string> TcpTransport::connected_nodes() const
@@ -328,6 +381,13 @@ std::vector<std::string> TcpTransport::connected_nodes() const
         }
     }
     return out;
+}
+
+bool TcpTransport::is_node_connected(const std::string& node_id) const
+{
+    std::lock_guard<std::mutex> lk(peers_m_);
+    auto it = by_node_.find(node_id);
+    return it != by_node_.end() && it->second->alive.load();
 }
 
 void TcpTransport::shutdown()

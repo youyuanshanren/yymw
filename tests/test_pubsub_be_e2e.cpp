@@ -77,6 +77,7 @@ int main()
 {
     // A：监听端（发布者），全局默认 QoS 置 BestEffort → DATA 走 UDP
     yymw::Config ca = yymw::Config::create_default();
+    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "be-node-A";
     ca.listen_endpoint = "tcp/127.0.0.1:0";
     ca.qos_default.reliability = yymw::Reliability::BestEffort;
@@ -90,6 +91,7 @@ int main()
 
     // B：连接端（订阅者）
     yymw::Config cb = yymw::Config::create_default();
+    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "be-node-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA);
     auto beB = std::make_unique<yymw::CoreBackend>(cb);

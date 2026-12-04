@@ -51,11 +51,14 @@ int main() {
 | `net.ipc_path` | UDS 绑定路径；空 = 自动生成（目录优先级：`YYMW_IPC_DIR` 环境变量 → Android 抽象命名空间套接字 → 桌面 `/tmp`）。以 `@` 开头 = Linux 抽象套接字（无文件系统权限问题，Android 跨 uid 场景推荐） |
 | `net.ipc_rcvbuf_bytes` | UDS 接收缓冲字节数（`SO_RCVBUF`，默认 4MB，`0` = 系统默认）。大帧高吞吐场景建议调大；内核实际值受 `net.core.rmem_max` 截顶 |
 | `net.ipc_sndbuf_bytes` | UDS 发送缓冲字节数（`SO_SNDBUF`，默认 4MB，`0` = 系统默认）。内核实际值受 `net.core.wmem_max` 截顶 |
+| `registry.auto_connect` | 零配置同机 topic 自动建连（默认开）：节点把 pub/sub 主题写入本机全局注册表，周期扫描匹配（订阅 pattern × 对端 pub、本机 pub × 对端 sub）后自动直连 `127.0.0.1:ctrl_port`；**同机任何节点崩溃重启，经注册表新槽自动重建连接，无需配置对端 IP、无需 discovery**。未配置任何监听端点时节点会自动监听临时端口。设 `false` 关闭 |
 | `discovery.enabled` / `discovery.unicast_peers` | 发现开关 / 组播不可用时直发的静态 peer 列表 |
 | `discovery.host_id` | 共享内存域 ID：同 `host_id` 才走同机 SHM 零拷贝与 UDS 通道 |
 | `shm.mode` / `shm.threshold` | 共享内存模式与自动切换阈值 |
 
 同机传输说明：同机大帧（≥ `shm.threshold`）数据面走共享内存零拷贝，描述符帧与小于阈值的数据帧默认走 UDS（`net.ipc_mode="uds"`）；诊断计数见 `stats().ipc_sent / ipc_recv`，收到的消息 `Message::transport()` 标注为 `"ipc"`。
+
+断线重连：静态连接目标（`connect_endpoint`、定向订阅端点）为持久重连目标——对端崩溃/重启后自动带退避重拨（200ms→2s 封顶，不设上限直至 shutdown），重连后订阅关系与 RPC 服务自动重放恢复，无需应用干预；开启 discovery 时对端重启后还会经重新发现兜底。断连窗口内的消息不缓存补发（丢帧计入 `stats().net_dropped`）。
 
 发布早于订阅端点传播时，第一批消息可能丢失（订阅注册竞态），业务侧需按 DESIGN §13.3 处理。
 

@@ -52,7 +52,12 @@ namespace {
 #if YYMW_POSIX_REG
 
 constexpr std::uint32_t kRegMagic = 0x594D5247;  // "YMRG"（yymw registry，非 "yyn"）
-constexpr std::uint32_t kRegVersion = 1;
+// v2：槽内新增 pub/sub 主题 blob（零配置同机 topic 自动建连，DESIGN_OPT §3.0）。
+// 版本不符 → 拆除旧段重建（旧进程持旧映射继续运行并退化到网络发现，不混读）。
+constexpr std::uint32_t kRegVersion = 2;
+
+// 每槽主题 blob 容量：'\0' 分隔字符串序列（具体 topic / 订阅 pattern）。超容截断。
+constexpr std::size_t kTopicBlobBytes = 2048;
 
 enum SlotState : std::uint32_t
 {
@@ -75,19 +80,26 @@ struct SegHeader
 
 // 定长节点槽。state/last_heartbeat 用无锁原子（x86-64 lock-free），其余字段在
 // state 置 Alive（release）前写入，读者仅在 state==Alive（acquire）时读取。
+// 主题 blob 更新采用 Alive→Init→写→Alive 的状态瞬断协议，保证读者无撕裂读。
 struct alignas(8) RegSlot
 {
     std::atomic<std::uint32_t> state;
     std::uint32_t pad0;
     std::atomic<std::uint64_t> last_heartbeat;
+    std::atomic<std::uint32_t> topics_version;  // 主题集合版本（每次更新 +1）
+    std::uint32_t pad1;
     std::uint64_t pid;
     std::uint64_t start_time;  // /proc/<pid>/stat starttime（防 pid 复用）
     std::uint32_t caps;
     std::uint16_t ctrl_port;
     std::uint16_t udp_port;
+    std::uint16_t pub_count;  // pub_blob 内条目数
+    std::uint16_t sub_count;  // sub_blob 内条目数
     char node_id[33];  // 32 hex + null
     char host_id[64];
     char name[64];
+    char pub_blob[kTopicBlobBytes];  // 具体发布 topic，'\0' 分隔
+    char sub_blob[kTopicBlobBytes];  // 订阅 pattern，'\0' 分隔
 };
 
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free, "registry needs lock-free atomics");
@@ -112,14 +124,53 @@ void copy_str(char* dst, std::size_t cap, const std::string& src)
 void reset_slot(RegSlot& s)
 {
     s.last_heartbeat.store(0, std::memory_order_relaxed);
+    s.topics_version.store(0, std::memory_order_relaxed);
     s.pid = 0;
     s.start_time = 0;
     s.caps = 0;
     s.ctrl_port = 0;
     s.udp_port = 0;
+    s.pub_count = 0;
+    s.sub_count = 0;
     s.node_id[0] = '\0';
     s.host_id[0] = '\0';
     s.name[0] = '\0';
+    s.pub_blob[0] = '\0';
+    s.sub_blob[0] = '\0';
+}
+
+// '\0' 分隔字符串序列 → vector（最多 count 条，防御脏数据）。
+void parse_blob(const char* blob, std::uint16_t count, std::vector<std::string>& out)
+{
+    out.clear();
+    if (blob == nullptr || count == 0) {
+        return;
+    }
+    const char* p = blob;
+    for (std::uint16_t i = 0; i < count && *p != '\0'; ++i) {
+        out.emplace_back(p);
+        p += out.back().size() + 1;
+    }
+}
+
+// vector → '\0' 分隔 blob（容量截断，条目超长/超容丢弃）。返回实际条目数。
+std::uint16_t build_blob(const std::vector<std::string>& items, char* blob, std::size_t cap)
+{
+    std::size_t off = 0;
+    std::uint16_t n = 0;
+    for (auto& s : items) {
+        if (s.empty() || off + s.size() + 1 > cap) {
+            break;  // 剩余条目放不下（含 '\0'）→ 截断
+        }
+        std::memcpy(blob + off, s.data(), s.size());
+        off += s.size();
+        blob[off++] = '\0';
+        ++n;
+    }
+    if (off < cap) {
+        blob[off] = '\0';  // 终结符（防御性，解析按 count 走）
+    }
+    return n;
 }
 
 // 读取 /proc/<pid>/stat 的 starttime（第 22 字段，')' 后 token 索引 19）。
@@ -204,6 +255,11 @@ int claim_slot(void* base, std::uint32_t n, const LocalNodeReg& self, std::uint6
             s.caps = self.caps;
             s.ctrl_port = self.ctrl_port;
             s.udp_port = self.udp_port;
+            s.pub_count = 0;
+            s.sub_count = 0;
+            s.pub_blob[0] = '\0';
+            s.sub_blob[0] = '\0';
+            s.topics_version.store(0, std::memory_order_relaxed);
             s.last_heartbeat.store(now, std::memory_order_release);
             s.state.store(kAlive, std::memory_order_release);
             return static_cast<int>(i);
@@ -248,84 +304,100 @@ bool ShmGlobalRegistry::open(const Options& opt, const LocalNodeReg& self)
 
     const std::size_t want = header_area() + static_cast<std::size_t>(slot_count_) * sizeof(RegSlot);
     bool created = false;
-    int fd;
+    int fd = -1;
+    void* base = nullptr;
+
+    // 两阶段获取：旧版本段残留 → 拆除重建一次（DESIGN_OPT §3.0 generation 重建）。
+    // 旧进程持旧映射继续运行并退化到网络发现，不与新布局段混读。
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        created = false;
 #ifdef __ANDROID__
-    fd = ::open(seg_name_.c_str(), O_CREAT | O_EXCL | O_RDWR, 0666);
+        fd = ::open(seg_name_.c_str(), O_CREAT | O_EXCL | O_RDWR, 0666);
 #else
-    fd = ::shm_open(seg_name_.c_str(), O_CREAT | O_EXCL | O_RDWR, 0666);
+        fd = ::shm_open(seg_name_.c_str(), O_CREAT | O_EXCL | O_RDWR, 0666);
 #endif
-    if (fd >= 0) {
-        created = true;
-        if (::ftruncate(fd, static_cast<off_t>(want)) != 0) {
-            ::close(fd);
+        if (fd >= 0) {
+            created = true;
+            if (::ftruncate(fd, static_cast<off_t>(want)) != 0) {
+                ::close(fd);
 #ifdef __ANDROID__
-            ::unlink(seg_name_.c_str());
+                ::unlink(seg_name_.c_str());
 #else
-            ::shm_unlink(seg_name_.c_str());
+                ::shm_unlink(seg_name_.c_str());
 #endif
-            return false;
+                return false;
+            }
+        } else if (errno == EEXIST) {
+#ifdef __ANDROID__
+            fd = ::open(seg_name_.c_str(), O_RDWR);
+#else
+            fd = ::shm_open(seg_name_.c_str(), O_RDWR, 0666);
+#endif
         }
-    } else if (errno == EEXIST) {
-#ifdef __ANDROID__
-        fd = ::open(seg_name_.c_str(), O_RDWR);
-#else
-        fd = ::shm_open(seg_name_.c_str(), O_RDWR, 0666);
-#endif
         if (fd < 0) {
             return false;
         }
-    } else {
-        return false;
-    }
 
-    struct stat st
-    {
-    };
-    if (::fstat(fd, &st) != 0 || static_cast<std::size_t>(st.st_size) < header_area()) {
-        ::close(fd);
-        if (created) {
+        struct stat st
+        {
+        };
+        if (::fstat(fd, &st) != 0 || static_cast<std::size_t>(st.st_size) < header_area()) {
+            ::close(fd);
+            if (created) {
 #ifdef __ANDROID__
-            ::unlink(seg_name_.c_str());
+                ::unlink(seg_name_.c_str());
 #else
-            ::shm_unlink(seg_name_.c_str());
+                ::shm_unlink(seg_name_.c_str());
 #endif
-        }
-        return false;
-    }
-    map_size_ = static_cast<std::size_t>(st.st_size);
-    void* base =
-        ::mmap(nullptr, map_size_, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (base == MAP_FAILED) {
-        ::close(fd);
-        if (created) {
-#ifdef __ANDROID__
-            ::unlink(seg_name_.c_str());
-#else
-            ::shm_unlink(seg_name_.c_str());
-#endif
-        }
-        return false;
-    }
-    fd_ = fd;
-    mapped_ = base;
-
-    auto* h = static_cast<SegHeader*>(base);
-    if (created) {
-        std::memset(base, 0, map_size_);
-        h->magic = kRegMagic;
-        h->version = kRegVersion;
-        h->slot_count = slot_count_;
-        h->slot_size = sizeof(RegSlot);
-        h->generation = pal::now_ms();
-        h->creator_pid = static_cast<std::uint64_t>(::getpid());
-    } else {
-        if (h->magic != kRegMagic || h->version != kRegVersion) {
-            // 旧段残留 / 版本不符 → 关闭并退化到纯网络发现（不作正确性依赖）。
-            close();
+            }
             return false;
         }
-        slot_count_ = h->slot_count;
+        map_size_ = static_cast<std::size_t>(st.st_size);
+        base = ::mmap(nullptr, map_size_, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (base == MAP_FAILED) {
+            ::close(fd);
+            if (created) {
+#ifdef __ANDROID__
+                ::unlink(seg_name_.c_str());
+#else
+                ::shm_unlink(seg_name_.c_str());
+#endif
+            }
+            return false;
+        }
+
+        auto* h = static_cast<SegHeader*>(base);
+        if (created) {
+            std::memset(base, 0, map_size_);
+            h->magic = kRegMagic;
+            h->version = kRegVersion;
+            h->slot_count = slot_count_;
+            h->slot_size = sizeof(RegSlot);
+            h->generation = pal::now_ms();
+            h->creator_pid = static_cast<std::uint64_t>(::getpid());
+            break;
+        }
+        if (h->magic == kRegMagic && h->version == kRegVersion) {
+            slot_count_ = h->slot_count;
+            break;
+        }
+        // 版本不符 → 第一轮：拆除旧段重建；第二轮仍不符 → 放弃（退化网络发现）。
+        ::munmap(base, map_size_);
+        map_size_ = 0;
+        ::close(fd);
+        fd = -1;
+        if (attempt == 1) {
+            return false;
+        }
+#ifdef __ANDROID__
+        ::unlink(seg_name_.c_str());
+#else
+        ::shm_unlink(seg_name_.c_str());
+#endif
     }
+
+    fd_ = fd;
+    mapped_ = base;
 
     LocalNodeReg me = self;
     if (me.pid == 0) {
@@ -417,10 +489,38 @@ std::vector<LocalNodeInfo> ShmGlobalRegistry::list_alive() const
         n.host_id = std::string(s.host_id);
         n.last_heartbeat_ms = s.last_heartbeat.load(std::memory_order_acquire);
         n.has_shm = (s.caps & kCapShm) != 0;
+        n.ctrl_port = s.ctrl_port;
+        parse_blob(s.pub_blob, s.pub_count, n.publish_topics);
+        parse_blob(s.sub_blob, s.sub_count, n.subscribe_topics);
         out.push_back(std::move(n));
     }
 #endif
     return out;
+}
+
+void ShmGlobalRegistry::update_topics(const std::vector<std::string>& pubs,
+                                      const std::vector<std::string>& subs)
+{
+#if YYMW_POSIX_REG
+    if (!mapped_ || my_slot_ < 0) {
+        return;
+    }
+    void* base = mapped_;
+    RegSlot& s = *slot_at(base, static_cast<std::uint32_t>(my_slot_));
+    // Alive→Init→写→Alive 状态瞬断协议：读者只在 state==Alive 时读，无撕裂读。
+    // 心跳线程只写 last_heartbeat，与本更新无冲突。
+    std::uint32_t expect = kAlive;
+    if (!s.state.compare_exchange_strong(expect, kInit, std::memory_order_acq_rel)) {
+        return;  // 非存活态（正在回收/关闭）→ 放弃本次更新
+    }
+    s.pub_count = build_blob(pubs, s.pub_blob, sizeof(s.pub_blob));
+    s.sub_count = build_blob(subs, s.sub_blob, sizeof(s.sub_blob));
+    s.topics_version.fetch_add(1, std::memory_order_acq_rel);
+    s.state.store(kAlive, std::memory_order_release);
+#else
+    (void)pubs;
+    (void)subs;
+#endif
 }
 
 std::vector<std::string> ShmGlobalRegistry::tick()

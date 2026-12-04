@@ -60,6 +60,11 @@ public:
     bool route_publish(const std::string& topic, const void* data, std::size_t size);
     /// 零拷贝发布：同机远端搬运描述符，异机回退拷贝，本机直接投递。DESIGN §7。
     bool route_publish_shm(const std::string& topic, ShmBuffer& buf);
+    /// 注销本机发布 topic（Publisher 后端关闭时调用；同步注册表槽主题集合）。
+    void unregister_publisher(const std::string& topic);
+    /// 登记/注销 RPC 客户端关心的服务名（通告为 sub pattern，跨机 RPC 按 key 建连）。
+    void register_rpc_client(const std::string& service);
+    void unregister_rpc_client(const std::string& service);
     /// 登记本机订阅并把 SUB 通告给已连接对端；返回订阅 id。
     std::uint64_t register_subscriber(const std::string& pattern, std::uint8_t reliability,
                                       std::uint8_t transports, std::uint8_t priority,

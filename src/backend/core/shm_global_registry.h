@@ -68,6 +68,11 @@ public:
     /// 遍历当前存活本机节点（排除自身）。
     std::vector<LocalNodeInfo> list_alive() const;
 
+    /// 更新本节点槽内的发布/订阅主题集合（零配置同机 topic 自动建连的数据源，
+    /// DESIGN_OPT §3.0 加速视图）。更新期间本槽短暂置 Init，读者无撕裂读。
+    void update_topics(const std::vector<std::string>& pubs,
+                       const std::vector<std::string>& subs);
+
     /// 主动触发一次心跳 + 死节点回收（测试可显式调用，不等后台线程）。
     /// 返回本轮被回收（判死）的 node_id 列表。
     std::vector<std::string> tick();

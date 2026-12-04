@@ -79,6 +79,7 @@ int main()
     // =================================================================
     // A：监听端（发布者）
     yymw::Config ca = yymw::Config::create_default();
+    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "ipc-node-A";
     ca.listen_endpoint = "tcp/127.0.0.1:0";
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
@@ -91,6 +92,7 @@ int main()
 
     // B：连接端（订阅者）
     yymw::Config cb = yymw::Config::create_default();
+    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "ipc-node-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA);
     auto beB = std::make_unique<yymw::CoreBackend>(cb);
@@ -141,6 +143,7 @@ int main()
     // Part 2：显式 ipc_mode="tcp" 关闭 UDS → 数据可靠送达（TCP 回退，不标注 ipc）
     // =================================================================
     yymw::Config ca2 = yymw::Config::create_default();
+    ca2.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca2.node_name = "noipc-node-A";
     ca2.net.ipc_mode = "tcp";
     ca2.listen_endpoint = "tcp/127.0.0.1:0";
@@ -153,6 +156,7 @@ int main()
     CHECK(portA2 != 0);
 
     yymw::Config cb2 = yymw::Config::create_default();
+    cb2.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb2.node_name = "noipc-node-B";
     cb2.net.ipc_mode = "tcp";
     cb2.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA2);

@@ -69,6 +69,7 @@ int main()
 {
     // ---- P：发布者（同机 SHM 数据面开启）----
     yymw::Config cp = yymw::Config::create_default();
+    cp.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cp.node_name = "fan-P";
     cp.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
     cp.shm.mode = yymw::ShmMode::External;
@@ -95,6 +96,7 @@ int main()
 
     // ---- R：异机模拟（host_id 显式不同、SHM 关 → 应走网络拷贝）----
     yymw::Config cr = yymw::Config::create_default();
+    cr.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cr.node_name = "fan-R";
     cr.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
     cr.shm.mode = yymw::ShmMode::Disabled;

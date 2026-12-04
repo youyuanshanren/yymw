@@ -37,6 +37,13 @@ public:
     std::vector<std::shared_ptr<LocalSub>> match_local(const std::string& topic);
     std::vector<std::shared_ptr<LocalSub>> all_local();
 
+    // ---- 本机发布表（零配置同机建连用，DESIGN_OPT §3.5）----
+    /// 登记/注销本机发布的精确 topic（引用计数：同 topic 多 publisher 时取最后注销）。
+    void add_local_pub(const std::string& topic);
+    void remove_local_pub(const std::string& topic);
+    /// 本机全部发布 topic（去重）。
+    std::vector<std::string> all_local_pubs();
+
     // ---- 远端订阅表（node_id → 声明的 pattern 集合）----
     void add_remote(const std::string& node_id, const SubInfo& info);
     void remove_remote(const std::string& node_id, const std::string& pattern);
@@ -56,6 +63,7 @@ private:
     std::mutex m_;
     std::uint64_t next_id_ = 1;
     std::vector<std::shared_ptr<LocalSub>> locals_;
+    std::unordered_map<std::string, std::uint32_t> local_pubs_;  // topic → publisher 引用计数
     std::unordered_map<std::string, std::vector<RemoteEntry>> remotes_;
 };
 

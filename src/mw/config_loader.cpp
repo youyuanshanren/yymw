@@ -592,7 +592,7 @@ void apply_net(const Json& root, NetConfig& n)
     read_u32(*obj, "ipc_sndbuf_bytes", n.ipc_sndbuf_bytes);
 }
 
-// "registry": { enabled, segment_name, max_nodes, heartbeat_ms, dead_ms }
+// "registry": { enabled, segment_name, max_nodes, heartbeat_ms, dead_ms, auto_connect }
 void apply_registry(const Json& root, RegistryConfig& r)
 {
     const Json* obj = root.get("registry");
@@ -604,6 +604,7 @@ void apply_registry(const Json& root, RegistryConfig& r)
     read_u32(*obj, "max_nodes", r.max_nodes);
     read_u32(*obj, "heartbeat_ms", r.heartbeat_ms);
     read_u32(*obj, "dead_ms", r.dead_ms);
+    read_bool(*obj, "auto_connect", r.auto_connect);
 }
 
 // "qos": { default: {...}, topics: [ {...}, ... ] }   DESIGN §5.5 / §11.2

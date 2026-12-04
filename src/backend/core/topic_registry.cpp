@@ -48,6 +48,35 @@ std::vector<std::shared_ptr<LocalSub>> TopicRegistry::all_local()
     return locals_;
 }
 
+void TopicRegistry::add_local_pub(const std::string& topic)
+{
+    std::lock_guard<std::mutex> lk(m_);
+    local_pubs_[topic] += 1;
+}
+
+void TopicRegistry::remove_local_pub(const std::string& topic)
+{
+    std::lock_guard<std::mutex> lk(m_);
+    auto it = local_pubs_.find(topic);
+    if (it == local_pubs_.end()) {
+        return;
+    }
+    if (--it->second == 0) {
+        local_pubs_.erase(it);
+    }
+}
+
+std::vector<std::string> TopicRegistry::all_local_pubs()
+{
+    std::lock_guard<std::mutex> lk(m_);
+    std::vector<std::string> out;
+    out.reserve(local_pubs_.size());
+    for (auto& kv : local_pubs_) {
+        out.push_back(kv.first);
+    }
+    return out;
+}
+
 void TopicRegistry::add_remote(const std::string& node_id, const SubInfo& info)
 {
     std::lock_guard<std::mutex> lk(m_);

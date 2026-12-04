@@ -1,5 +1,6 @@
 #include "discovery_manager.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -11,9 +12,13 @@ namespace yymw {
 namespace core {
 namespace {
 
-// beacon magic "YMD" + version + kind。显式小端序列化（禁止裸结构体上线）。
+// beacon magic "YMD" + version + flags。显式小端序列化（禁止裸结构体上线）。
 constexpr std::uint8_t kBeaconMagic[3] = {'Y', 'M', 'D'};
-constexpr std::uint8_t kBeaconVersion = 1;
+constexpr std::uint8_t kBeaconVersion = 2;
+constexpr std::uint8_t kFlagLeave = 0x01;
+constexpr std::uint8_t kFlagTopicsInline = 0x02;
+// 主题内联字节预算（UDP 单包安全余量）：超限 → topics_inline=0（仅 digest 粗筛）。
+constexpr std::size_t kInlineBudget = 1200;
 
 void put_u8(std::string& s, std::uint8_t v) { s.push_back(static_cast<char>(v)); }
 void put_str(std::string& s, const std::string& v)
@@ -32,6 +37,45 @@ bool is_multicast_group(const std::string& g)
     return a >= 224 && a <= 239;
 }
 
+// FNV-1a 64：排序后主题串的指纹（超限退化为 digest 粗筛用）。
+std::uint64_t fnv1a64(const std::string& s)
+{
+    std::uint64_t h = 14695981039346656037ull;
+    for (char c : s) {
+        h ^= static_cast<std::uint8_t>(c);
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+std::uint64_t topics_digest(const std::vector<std::string>& pubs,
+                            const std::vector<std::string>& subs)
+{
+    std::vector<std::string> all = pubs;
+    all.insert(all.end(), subs.begin(), subs.end());
+    std::sort(all.begin(), all.end());
+    std::string joined;
+    for (auto& t : all) {
+        joined += t;
+        joined += '\n';
+    }
+    return fnv1a64(joined);
+}
+
+// 估算内联主题的字节开销（str = 2B 长度 + 内容）。
+std::size_t topics_inline_bytes(const std::vector<std::string>& pubs,
+                                const std::vector<std::string>& subs)
+{
+    std::size_t n = 4;  // 两个 count
+    for (auto& t : pubs) {
+        n += 2 + t.size();
+    }
+    for (auto& t : subs) {
+        n += 2 + t.size();
+    }
+    return n;
+}
+
 }  // namespace
 
 DiscoveryManager::DiscoveryManager(NodeContext& ctx)
@@ -44,21 +88,68 @@ DiscoveryManager::~DiscoveryManager()
     stop();
 }
 
+void DiscoveryManager::set_self_topics(BeaconTopics topics)
+{
+    {
+        std::lock_guard<std::mutex> lk(topics_m_);
+        std::sort(topics.pubs.begin(), topics.pubs.end());
+        topics.pubs.erase(std::unique(topics.pubs.begin(), topics.pubs.end()), topics.pubs.end());
+        std::sort(topics.subs.begin(), topics.subs.end());
+        topics.subs.erase(std::unique(topics.subs.begin(), topics.subs.end()), topics.subs.end());
+        topics.version = self_topics_.version + 1;
+        self_topics_ = std::move(topics);
+    }
+    poke();  // 主题变更即时补发一拍（§3.0.1 要点 1）
+}
+
+std::string DiscoveryManager::build_self_beacon(bool leave)
+{
+    BeaconTopics topics;
+    {
+        std::lock_guard<std::mutex> lk(topics_m_);
+        topics = self_topics_;
+    }
+    std::string meta;
+    {
+        std::lock_guard<std::mutex> lk(meta_m_);
+        meta = self_meta_;
+    }
+    return encode_beacon(ctx_.uuid_hex, ctx_.name, ctx_.host_id, ctx_.tcp_port, ctx_.udp_port,
+                         ctx_.caps, meta, leave, topics);
+}
+
 std::string DiscoveryManager::encode_beacon(const std::string& uuid_hex, const std::string& name,
                                             const std::string& host_id, std::uint16_t ctrl_port,
                                             std::uint16_t udp_port, std::uint32_t caps,
-                                            const std::string& metadata, bool leave)
+                                            const std::string& metadata, bool leave,
+                                            const BeaconTopics& topics)
 {
+    const std::uint64_t digest = topics_digest(topics.pubs, topics.subs);
+    const bool inline_ok = topics_inline_bytes(topics.pubs, topics.subs) <= kInlineBudget;
+
     std::string s;
     s.append(reinterpret_cast<const char*>(kBeaconMagic), 3);
     put_u8(s, kBeaconVersion);
-    put_u8(s, leave ? 1 : 0);
+    put_u8(s, static_cast<std::uint8_t>((leave ? kFlagLeave : 0) |
+                                        (inline_ok ? kFlagTopicsInline : 0)));
     put_str(s, uuid_hex);
     put_str(s, name);
     put_str(s, host_id);
     put_u16le(s, ctrl_port);
     put_u16le(s, udp_port);
     put_u32le(s, caps);
+    put_u32le(s, topics.version);
+    put_u64le(s, digest);
+    if (inline_ok) {
+        put_u16le(s, static_cast<std::uint16_t>(topics.pubs.size()));
+        for (auto& t : topics.pubs) {
+            put_str(s, t);
+        }
+        put_u16le(s, static_cast<std::uint16_t>(topics.subs.size()));
+        for (auto& t : topics.subs) {
+            put_str(s, t);
+        }
+    }
     put_str(s, metadata);
     return s;
 }
@@ -70,11 +161,13 @@ bool DiscoveryManager::decode_beacon(const char* data, std::size_t len, Beacon& 
     }
     std::size_t o = 3;
     if (static_cast<std::uint8_t>(data[o]) != kBeaconVersion) {
-        return false;  // 版本不符，忽略
+        return false;  // 版本不符（v1 旧节点/未来版本）→ 忽略
     }
     o += 1;
-    out.leave = (static_cast<std::uint8_t>(data[o]) == 1);
+    const std::uint8_t flags = static_cast<std::uint8_t>(data[o]);
     o += 1;
+    out.leave = (flags & kFlagLeave) != 0;
+    out.topics_inline = (flags & kFlagTopicsInline) != 0;
     auto rd_str = [&](std::string& dst) -> bool {
         if (o + 2 > len) {
             return false;
@@ -86,6 +179,23 @@ bool DiscoveryManager::decode_beacon(const char* data, std::size_t len, Beacon& 
         }
         dst.assign(data + o, n);
         o += n;
+        return true;
+    };
+    auto rd_str_list = [&](std::vector<std::string>& dst) -> bool {
+        if (o + 2 > len) {
+            return false;
+        }
+        std::uint16_t n = get_u16le(data + o);
+        o += 2;
+        dst.clear();
+        dst.reserve(n);
+        for (std::uint16_t i = 0; i < n; ++i) {
+            std::string t;
+            if (!rd_str(t)) {
+                return false;
+            }
+            dst.push_back(std::move(t));
+        }
         return true;
     };
     if (!rd_str(out.uuid_hex) || !rd_str(out.name) || !rd_str(out.host_id)) {
@@ -100,6 +210,21 @@ bool DiscoveryManager::decode_beacon(const char* data, std::size_t len, Beacon& 
     o += 2;
     out.caps = get_u32le(data + o);
     o += 4;
+    if (o + 12 > len) {
+        return false;
+    }
+    out.topics_version = get_u32le(data + o);
+    o += 4;
+    out.topic_digest = get_u64le(data + o);
+    o += 8;
+    if (out.topics_inline) {
+        if (!rd_str_list(out.pub_topics) || !rd_str_list(out.sub_patterns)) {
+            return false;
+        }
+    } else {
+        out.pub_topics.clear();
+        out.sub_patterns.clear();
+    }
     if (!rd_str(out.metadata)) {
         return false;
     }
@@ -150,14 +275,7 @@ void DiscoveryManager::stop()
         return;
     }
     // 尽力发一条 leave beacon（对端可提前判死）
-    std::string meta;
-    {
-        std::lock_guard<std::mutex> lk(meta_m_);
-        meta = self_meta_;
-    }
-    std::string bytes =
-        encode_beacon(ctx_.uuid_hex, ctx_.name, ctx_.host_id, ctx_.tcp_port, ctx_.udp_port,
-                      ctx_.caps, meta, true);
+    std::string bytes = build_self_beacon(true);
     if (is_multicast_group(opt_.mcast_group)) {
         pal::udp_sendto(fd_, opt_.mcast_group, opt_.mcast_port, bytes.data(), bytes.size());
     }
@@ -180,18 +298,24 @@ void DiscoveryManager::stop()
     }
 }
 
+void DiscoveryManager::poke_unicast(const std::string& ip, std::uint16_t port)
+{
+    if (fd_ < 0 || ip.empty() || port == 0) {
+        return;
+    }
+    std::string bytes = build_self_beacon(false);
+    pal::udp_sendto(fd_, ip, port, bytes.data(), bytes.size());
+}
+
 void DiscoveryManager::send_loop()
 {
     const auto tick = opt_.beacon_ms == 0 ? 500u : opt_.beacon_ms;
     // 首拍立即发一次，加速迟加入者互相发现
-    for (std::uint32_t i = 0; run_.load(); ++i) {
-        std::string meta;
-        {
-            std::lock_guard<std::mutex> lk(meta_m_);
-            meta = self_meta_;
+    for (;;) {
+        if (!run_.load()) {
+            break;
         }
-        std::string bytes = encode_beacon(ctx_.uuid_hex, ctx_.name, ctx_.host_id, ctx_.tcp_port,
-                                          ctx_.udp_port, ctx_.caps, meta, false);
+        std::string bytes = build_self_beacon(false);
         if (is_multicast_group(opt_.mcast_group)) {
             // 双向确认：持续发 beacon，不因已发现对端而停（§13.4）
             pal::udp_sendto(fd_, opt_.mcast_group, opt_.mcast_port, bytes.data(), bytes.size());
@@ -226,11 +350,13 @@ void DiscoveryManager::send_loop()
             }
         }
 
-        // 分片睡眠，快速响应 stop
+        // 分片睡眠，快速响应 stop 与 poke（主题变更/显式 poke → 立即补发一拍）
         for (std::uint32_t s = 0; s < tick && run_.load(); s += 20) {
+            if (poke_.exchange(false, std::memory_order_acq_rel)) {
+                break;
+            }
             pal::sleep_ms(20);
         }
-        (void)i;
     }
 }
 
@@ -248,11 +374,12 @@ void DiscoveryManager::recv_loop()
         if (!decode_beacon(buf.data(), static_cast<std::size_t>(n), b)) {
             continue;
         }
-        handle_beacon(b, ip);
+        handle_beacon(b, ip, port);
     }
 }
 
-void DiscoveryManager::handle_beacon(const Beacon& b, const std::string& from_ip)
+void DiscoveryManager::handle_beacon(const Beacon& b, const std::string& from_ip,
+                                     std::uint16_t from_port)
 {
     if (b.uuid_hex.empty() || b.uuid_hex == ctx_.uuid_hex) {
         return;  // 忽略自身 beacon
@@ -282,12 +409,17 @@ void DiscoveryManager::handle_beacon(const Beacon& b, const std::string& from_ip
             node.ctrl_port = b.ctrl_port;
             node.udp_port = b.udp_port;
             node.caps = b.caps;
+            node.topics_version = b.topics_version;
+            node.topic_digest = b.topic_digest;
+            node.pub_topics = b.pub_topics;
+            node.sub_patterns = b.sub_patterns;
             node.metadata = b.metadata;
             node.last_seen_ms = pal::now_ms();
             // 优先记录可达来源 IP（组播包来源即对端网卡地址）
             if (node.ctrl_ip.empty() || node.ctrl_ip != from_ip) {
                 node.ctrl_ip = from_ip;
             }
+            node.src_port = from_port;
             table_[b.uuid_hex] = node;
         }
     }
@@ -295,7 +427,13 @@ void DiscoveryManager::handle_beacon(const Beacon& b, const std::string& from_ip
         if (on_lost_) {
             on_lost_(b.uuid_hex, "leave");
         }
-    } else if (is_new && on_disc_) {
+        return;
+    }
+    // 无状态匹配入口：每拍通告都回调（主题可能新增，新节点判断不足以覆盖）
+    if (on_announce_) {
+        on_announce_(node);
+    }
+    if (is_new && on_disc_) {
         on_disc_(node);
     }
 }

@@ -3,7 +3,15 @@
 > 生成日期：2026-12-04  
 > 依据文档：`docs/OPTIMIZATION_BACKLOG.md`  
 > 适用分支：`backend-selfbuilt`（自研 core 后端）  
-> 文档性质：详细设计，供实现与评审使用；本文描述的能力尚未完成编码。  
+> 文档性质：详细设计，供实现与评审使用。  
+> **实现状态（2026-12-04）**：同机零配置 topic 自动建连已落地——实现为注册表槽 v2
+>（pub/sub 主题内联）+ CoreBackend 周期扫描建连（原 §3.7 同机加速视图已实现并从本文
+> 删除，见 `docs/DESIGN.md` §9.2 与 `tests/test_pubsub_registry_e2e.cpp`）；静态连接
+> 持久重连（drop_peer 退避重拨）已落地。**跨机 M1 已落地（2026-12-04）**：beacon v2
+>（主题内联 + 周期重发）、无状态 MatchPlanner（按 key 建连 + uuid 小者发起 + 匹配回发）、
+> MSG_BYE 优雅退出、RPC 服务名纳入通告——见 `tests/test_topic_directory_e2e.cpp`（三节点
+> 零 IP：A pub / B sub 自动建连、C 无关不建连、A 退出后 B 感知掉线、A2 重启自动重建）。
+> 剩余未编码：relay 聚合 / 选举 / router（M3~M5）。  
 > 关联文档：`docs/DESIGN.md`（总体设计）、`docs/OPTIMIZATION_BACKLOG.md`（项目清单）
 
 ---
@@ -30,7 +38,7 @@
         ▼
 CoreBackend (src/backend/core/core_backend.cpp)
   ├─ NodeContext                    节点身份：uuid / host_id(system_id) / caps
-  ├─ DirectoryService               新增：LAN 节点/主题目录、匹配建连、gossip 复制
+  ├─ DirectoryService               新增（精简版）：beacon 主题通告 + 按 key 匹配建连，无网络目录副本
   ├─ RelayService                   新增：跨系统聚合订阅、系统内 SHM 扇出
   ├─ ElectionService                新增：每系统 relay 选举/租约/epoch
   ├─ TopicRegistry                  扩展：本机发布表 + 每对端出站订阅视图
@@ -51,6 +59,10 @@ CoreBackend (src/backend/core/core_backend.cpp)
 ---
 
 ## 2. 统一数据模型
+
+> **方案简化（2026-12-04 第二轮评估，§3.0）**：不维护持久网络目录副本。NodeRecord/
+> 主题集合仅内存态，数据源即 beacon 本身（自包含 + 周期重发）；本节的 LWW/digest/
+> 容量裁决仅 RelayClaim 选举（OPT-04）沿用。
 
 ### 2.1 节点身份与系统身份
 
@@ -123,7 +135,7 @@ struct RelayClaim {
 
 - `directory.max_nodes` 默认 256；`directory.max_topics_per_node` 默认 256。
 - 超过容量按 `last_seen_ms` LRU 淘汰普通节点记录；`RelayClaim` 单独小表，不参与 LRU。
-- 发布/订阅集合过大时 beacon 只带 digest，连接后走 `DIR_SYNC` 拉全量。
+- 发布/订阅集合过大时 beacon 只带 digest 粗筛，连接后靠既有 SUB 重放自组织（无表同步，§3.0.1）。
 
 ### 2.3 版本与冲突裁决
 
@@ -148,6 +160,84 @@ winner = max by (epoch 降序, priority 降序, start_ts 升序, node_id 升序)
 
 ## 3. OPT-01：零配置局域网自动建连
 
+### 3.0 全局节点表同步思路评估（2026-12-04 第一轮评审；副本同步部分已被 §3.0.1 第二轮评估简化，机制性结论仍有效）
+
+**思路**：维护一份全局节点数据——除了本地设备的节点，也在握手之后把网络节点的数据
+同步过来；两个设备上各自保有一份"与当前设备有关联的节点和主题信息"副本；任何节点
+启动时先读取全局节点信息、更新自己的信息，再利用组播 + 已维护的全局节点表快速恢复
+连接。
+
+**结论：可行**，与本章 DirectoryService 设计同构，四个要点映射如下：
+
+| 思路要点 | 对应设计 | 评估 |
+|---|---|---|
+| 一份全局节点数据（本地 + 网络节点） | DirectoryTable 每设备副本（§2.2；逻辑全局表、物理多副本，§0.4） | 可行。跨设备没有共享内存载体，副本只能经网络同步获得，最终一致即可 |
+| 握手后同步网络节点数据 | ~~DIR_SYNC 副本同步~~ → 第二轮简化：beacon 自包含 + 周期重发替代副本同步 | 可行。无状态匹配，无需合并裁决 |
+| 节点启动先读全局表、更新自己 | 同机路径已实现（注册表槽 v2 扫描）；跨机 = 无状态匹配 beacon 通告 | 可行。注意关键点 c（旧记录防呆） |
+| 组播 + 全局表快速恢复连接 | beacon v2 内联主题（§3.3）→ MatchPlanner replan（§3.5）→ 定向单播建连 | 可行。比"发现即建连"精准（无关节点不建连），比纯等租约快 |
+
+**必须补充进设计的四个关键点**：
+
+a. **副本一致性边界**：跨设备无共享内存，"全局表"的权威形态就是各设备本地副本的
+   收敛结果；不追求强一致，分区合并后按 LWW 收敛，网络分区期间各自可用（最终一致）。
+b. **重启后旧端点失效问题（快速恢复的核心矛盾）**：默认临时端口下，对端副本里"我"
+   的旧记录端口已失效，**对端拿旧地址回连不可行**。快速恢复依赖两条互补路径：
+   - 端口漂移（默认）：重启节点组播 beacon（内联主题）→ 各对端副本 replan → 即刻
+     定向建连。时延 ≈ 1 个 beacon 周期 + 握手（约 1~2s），与重启间隔长短无关；
+   - 端口稳定（配置固定 `tcp_listen`）：副本旧记录端点持续有效 → 对端收到上线
+     beacon 后可直接按记录端点回连，省一次主题同步往返，恢复更快。
+   实现上两者共用 replan：副本记录命中即 connect，`TcpTransport` 拨号在途 CAS 兜底。
+c. **incarnation 防呆**：节点启动读取副本时，若存在"自己"的旧记录（旧 incarnation /
+   旧 uuid / 旧端口）必须丢弃并以本进程身份重新登记；对端合并记录同样 incarnation
+   高者为新，防止拿崩溃前的陈旧端口反复拨号。
+d. **容量与安全**：副本受 `max_nodes` / `max_topics_per_node` 约束（LRU 淘汰）；
+   量产环境目录消息配 `directory.hmac_key` 防伪造记录诱发错误建连。
+
+**与已实现同机方案的关系**：兴趣匹配（TopicMatcher）、ACL 过滤、防互拨裁决（uuid
+字典序小者发起）、拨号在途 CAS 已在同机路径（注册表槽 v2 + CoreBackend 周期扫描）中
+落地并验证；跨机实现仅替换数据源（注册表槽 → beacon 通告），匹配与建连骨架直接复用。
+
+### 3.0.1 第二轮评估（2026-12-04，采纳）：去掉网络路由表维护的简化方案
+
+**提案**：节点启动时除对全局共享路由表（同机注册表）读写外，还向全网组播发布自己的
+握手信息（身份 + 主题），并持续订阅该握手频道；已存活节点收到发布信息即做主题关联、
+按 key 建连——**不再维护跨设备网络路由表**（目录副本 / gossip 同步 / DIR_* 消息 /
+LWW 裁决全部砍掉）。
+
+**结论：采纳**，作为 OPT-01 跨机部分的实现方案。评估要点：
+
+1. **可行性核心：beacon 本身就是数据源，接收侧无状态化**。只要握手通告自包含
+   （身份 + 当前完整主题集合）且周期重发，接收方不需要记住任何历史——每收一拍就
+   "匹配 → 未连则连"。重复通告/重复建连由既有机制兜底（拨号在途 CAS + HELLO 身份
+   去重）。目录副本承载的信息在连接建立后本来就是冗余的：SUB 重放会让对端知道我要
+   什么，发布匹配关系在连接内自维护。
+2. **对提案的一处必要修正：握手发布不能只在启动时发一次**。组播是 UDP（丢包），
+   且对端可能晚于我启动——一次性通告会被永久错过。必须周期重发（复用现有 beacon
+   通道与周期，首拍立即发 + 主题变更即时补发）；订阅侧持续在线 ✓。
+3. **保留的最小"表"**：DiscoveryManager 既有租约表仅用于判死（掉电/半开连接场景
+   TCP 无 FIN，需要 beacon 租约兜底）与去重，**不承载目录语义**。"没有网络路由表
+   维护"砍的是目录副本/gossip/DIR_*/LWW，而不是判死租约。
+4. **主题超限退化**：beacon 内联字节超限（inline_topic_limit）时只带 digest 粗筛；
+   连上后靠既有 SUB 重放自组织订阅关系，**不实现 DIR_SYNC 拉全量**（表同步已砍）。
+5. **对端匹配后回发自身通告（可选快路径，2026-12-04 第三轮提案）**：节点收到一条
+   *新* 的对端通告且主题匹配时，立即回发一条自己的通告（单播即可），让对端跳过
+   "等下一拍 beacon"的延迟。约束：只对"新节点 / 主题版本变化"的通告回发，且每个
+   对端每次变更只回发一次（版本号去重），防止 A→B→A 通告风暴；周期 beacon 仍是
+   正确性兜底，回发只是加速。
+6. **正常退出报文纳入 M1（第三轮提案）**：复用已定义但未实现的 `MSG_BYE`——进程
+   主动退出时向已连接对端发一条优雅关闭帧，对端据此清理节点状态且**不计异常掉线**
+   指标；崩溃/掉电无 BYE，仍靠 FIN/RST 或租约判死。与同机路径天然一致：注册表槽
+   在正常 `close()` 时本就立即注销，BYE 是网络侧的对等语义。
+7. **本地 / 网络节点的统一边界**：**匹配与连接语义统一**（同一 TopicMatcher 逻辑、
+   同一 ACL 前置过滤、同一 "uuid 小者发起" 防互拨裁决、同一 HELLO/SUB/UNSUB/BYE
+   控制帧）；**承载通道不同**（同机 = 共享内存注册表槽扫描 + loopback/UDS，跨机 =
+   UDP beacon 通告 + TCP）。共享内存跨不了设备，因此无法也不必在物理层统一；
+   应用侧只感知"按 key 建连/断连"这套相同语义。
+8. **剪枝推迟**：无目录记录则无法判断"这条连接当初为何建立"，InterestRefCount
+   自动剪枝推迟到 relay 聚合订阅（M3+）需要时再做。
+9. **代价**：跨机拓扑不可见（`local_nodes` 仅同机）；beacon 伪造只能靠 ACL/HMAC 挡。
+   相对收益（删掉副本同步整套机制，实现面缩小一半以上）完全值得。
+
 ### 3.1 目标
 
 应用侧最小代码：
@@ -170,12 +260,12 @@ mw.create_publisher("camera/front");
 
 | 子组件 | 职责 |
 |---|---|
-| `LocalTopicSet` | 本节点 pub/sub 集合、版本号、digest、prefix_digest |
-| `DirectoryTable` | `node_id -> NodeRecord` + `system_id -> RelayClaim` |
-| `GossipEngine` | beacon 摘要、周期 digest、anti-entropy sync |
-| `MatchPlanner` | 本地订阅/发布 ↔ 远端记录匹配，生成 ConnectPlan |
-| `ConnectPlanner` | 连接去重、兴趣计数、自动剪枝 |
+| `LocalTopicSet` | 本节点 pub/sub 集合、版本号、digest、prefix_digest（写入 beacon 与同机注册表槽） |
+| `BeaconAnnouncer` | beacon v2 编排：周期发 + 首拍立即发 + 主题变更即时补发（复用 DiscoveryManager 通道） |
+| `MatchPlanner` | 收到 beacon → 本地 sub/pub × 通告主题匹配 → 建连决策（**无状态**，不建目录副本） |
+| `ConnectPlanner` | 防互拨（uuid 小者发起）、拨号在途去重（TcpTransport CAS 已实现） |
 | `AclGuard` | `allow_peer/allow_topic` 前置过滤 |
+| 判死/去重 | 复用 DiscoveryManager 既有租约表（不承载目录语义，§3.0.1 要点 3） |
 
 线程模型：
 
@@ -222,91 +312,49 @@ prefix_digest = FNV1A64( join("\n", sort(unique(first_two_segments(pub_topics)))
 
 `prefix_digest` 用于 `camera/#` 这类通配先粗筛，减少误连。
 
-### 3.4 目录消息
+### 3.4 目录消息（已删除）
 
-新增 `MsgType`（不复用当前仅占枚举位的 `MSG_PUB_ADVERTISE`，避免语义混淆）：
-
-```cpp
-MSG_DIR_UPDATE     = 20,  // UDP 组播/单播：NodeRecord 摘要或内联全量
-MSG_DIR_DIGEST     = 21,  // UDP：{node_id, incarnation, topics_version, topic_digest, relay_epoch}
-MSG_DIR_SYNC_REQ   = 22,  // UDP 单播回应给来源：请求全量同步
-MSG_DIR_SYNC_RESP  = 23,  // TCP/UDP：全量 NodeRecord + RelayClaim（大，优先 TCP）
-MSG_DIR_LEAVE      = 24,  // UDP：墓碑，lease 后删除
-```
-
-`DIR_SYNC_RESP` 默认走 TCP：节点先按 digest 建立临时兴趣连接，同步完成后 `ConnectPlanner` 根据真实匹配结果决定保留或关闭。
+> 2026-12-04 第二轮评估（§3.0.1）采纳无网络路由表方案：**不引入 DIR_* 消息与目录
+> 副本同步**。主题集合随 beacon v2 周期通告（自包含 + 重发），接收侧无状态匹配；
+> 主题超限退化为 digest 粗筛 + 连接后 SUB 重放自组织，不实现 DIR_SYNC 拉全量。
 
 ### 3.5 匹配建连算法
 
-新增 `TopicRegistry` 本机发布表：
+> 本机发布表已随同机路径实现（`TopicRegistry::add_local_pub / remove_local_pub /
+> all_local_pubs`，publisher 引用计数）；跨机 replan 直接复用。
+
+`DirectoryService::on_beacon()` 伪代码（beacon 驱动、无状态，替代原 replan 全表扫描）：
 
 ```cpp
-void add_local_pub(const std::string& topic);
-void remove_local_pub(const std::string& topic);
-std::vector<std::string> all_local_pub();
-```
+void DirectoryService::on_beacon(const BeaconV2& b) {   // 每收一拍通告即评估
+    if (b.uuid_hex == self_id_ || !acl_.allow_peer(b.name, b.ctrl_ip)) return;
 
-`DirectoryService::replan()` 伪代码：
+    // 1) 本地订阅 S × 通告 pub_topics；本地发布 P × 通告 sub_patterns
+    //    （与同机路径同一套 TopicMatcher 匹配 + ACL 前置过滤）
+    if (!matched_any_interest(b)) return;
 
-```cpp
-void DirectoryService::replan() {
-    plans_.clear();
+    // 2) 建连决策（uuid 小者优先发起，防互拨；对端无监听端口时由有端口方兜底）
+    //    重复通告/重复建连：拨号在途 CAS + HELLO 身份去重兜底，无需记录历史
+    plan_connect(b.ctrl_ip, b.ctrl_port);
 
-    // 1) 本地订阅 S：找远端发布 P
-    for (auto& sub : registry_.all_local()) {
-        for (auto& [node_id, rec] : table_) {
-            if (node_id == self_id_) continue;
-            for (auto& p : rec.pub_topics) {
-                if (!acl_.allow_topic(p) || !acl_.allow_peer(rec.name, rec.ctrl_ip)) continue;
-                if (!TopicMatcher(sub.pattern).match(p)) continue;
-                add_plan(rec, Interest::kLocalSubMatchesRemotePub);
-                break;
-            }
-        }
-    }
+    // 3) relay 特例（M3+）：本节点是某系统 relay 时，对远端 publisher 发聚合订阅
+    relay_service_->plan_aggregated_subscriptions(b);
 
-    // 2) 本地发布 P：找远端订阅 S（为兼容“订阅者驱动”与后续 relay 聚合）
-    for (auto& p : registry_.all_local_pub()) {
-        for (auto& [node_id, rec] : table_) {
-            if (node_id == self_id_) continue;
-            for (auto& s : rec.sub_patterns) {
-                if (!acl_.allow_topic(p) || !acl_.allow_peer(rec.name, rec.ctrl_ip)) continue;
-                if (!TopicMatcher(s).match(p)) continue;
-                add_plan(rec, Interest::kLocalPubMatchesRemoteSub);
-                break;
-            }
-        }
-    }
+    // 4) 匹配回发快路径（§3.0.1 要点 5）：对"新节点/主题版本变化"的通告，
+    //    单播回发自身通告一次（版本号去重，防通告风暴；周期 beacon 仍是兜底）
+    announce_self_to(b.ctrl_ip, b.ctrl_port);
 
-    // 3) relay 特例：若本节点是某系统 relay，主动连接远端 publisher 发送聚合订阅
-    relay_service_->plan_aggregated_subscriptions(plans_);
-
-    // 4) 静态配置节点直接加入 plans（OPT-02）
-    static_topology_->add_static_plans(plans_);
-
-    apply_plans(plans_);
+    // 5) 静态配置节点不走 beacon（OPT-02：static_nodes / connect_endpoint 直连）
 }
 ```
 
-`apply_plans()` 规则：
+建连规则：
 
-- 同一 `node_id` 只做一次 TCP connect；`TcpTransport::connect()` 增加 `connecting_` per-node CAS，避免并发重复。
-- 每个 peer 维护 `InterestRefCount`：
-
-```cpp
-enum InterestBits : std::uint32_t {
-    kInterestStaticConfig   = 1u << 0,
-    kInterestLegacyV1       = 1u << 1,
-    kInterestLocalSubPub    = 1u << 2,   // 本节点 sub 匹配对端 pub
-    kInterestLocalPubSub    = 1u << 3,   // 本节点 pub 匹配对端 sub
-    kInterestRelayAggregate = 1u << 4,   // relay 聚合订阅链路
-    kInterestAppExplicit    = 1u << 5,   // create_subscriber(connect_endpoint) 等
-    kInterestRpcService     = 1u << 6,
-};
-```
-
-- 连接建立后 `on_peer_up()` 继续复用现有 `replay_subs_to()` / `replay_svcs_to()`。
-- 当 `InterestBits` 清零且连接由目录创建时，发送 `MSG_BYE` 优雅关闭；实现 `MSG_BYE` 控制帧处理，避免把正常剪枝当异常断开。
+- 同一目标只做一次 TCP connect；`TcpTransport::connect()` 的拨号在途 CAS 已实现（同机路径落地），避免并发重复。
+- 连接建立后 `on_peer_up()` 继续复用现有 `replay_subs_to()` / `replay_svcs_to()`；
+  订阅关系此后由 SUB/UNSUB 帧自维护，不依赖任何目录记录。
+- 兴趣剪枝（InterestRefCount + MSG_BYE）推迟到 relay 聚合订阅（M3+）需要时再做
+  （§3.0.1 要点 5）。
 
 ### 3.6 关键流程
 
@@ -314,36 +362,26 @@ enum InterestBits : std::uint32_t {
 Sub端 B                              Pub端 A
   | create_subscriber("camera/#")       |
   | local sub_patterns += pattern       |
-  | topics_version++                  |
-  | DIR_UPDATE / v2 beacon            |
-  |                                   | topics_version++ (pub "camera/front")
-  | DirectoryTable 合并 A/B 记录      |
-  | MatchPlanner: B.sub ↔ A.pub 命中  |
-  | tcp->connect(A.ctrl_ip,A.ctrl_port)|
-  |              TCP HELLO            |
-  |              replay SUB           |
-  |                                   | reg.add_remote(B, SUB)
-  |                                   | route_publish("camera/front") -> B
+  | topics_version++                    |
+  | v2 beacon（内联 sub_patterns）      | topics_version++ (pub "camera/front")
+  |                                     | v2 beacon（内联 pub_topics）
+  | 收到 A 通告：B.sub ↔ A.pub 命中     |
+  | tcp->connect(A.ctrl_ip,A.ctrl_port) |
+  |              TCP HELLO              |
+  |              replay SUB             |
+  |                                     | reg.add_remote(B, SUB)
+  |                                     | route_publish("camera/front") -> B
+  （反向同理：A 收到 B 通告命中 → A 主动连 B；uuid 小者发起防互拨）
+  （重启恢复：A2 全新 incarnation 首拍 beacon → B 无状态匹配 → 重建连接，无表可查）
+  （正常退出：A 发 MSG_BYE → B 优雅清理、不计异常掉线；崩溃则 FIN/租约兜底）
 ```
 
-### 3.7 同机加速视图
-
-`ShmGlobalRegistry` 槽位增加：
-
-```text
-u32 topics_version
-u16 pub_count / sub_count
-char pub_digest[8] / sub_digest[8]   // 先存 digest，避免放大槽位
-```
-
-注意：当前 `RegSlot` 是定长布局，直接加字段会 bump registry version，旧进程会拒绝共享段并退化；实现时通过 `kRegVersion=2` + generation 重建策略迁移。该视图只用于同机快速发现，不是 LAN 目录的权威来源。
-
-### 3.8 OPT-01 验收
+### 3.7 OPT-01 验收
 
 - 三节点 A pub / B sub wildcard / C 无关：仅 A↔B 建连。
 - 不配任何对端 IP；多网卡只配置 `net.interfaces` 本机网卡。
-- 迟加入、topic 增删、节点退出发 leave、租约超时、ACL deny 全部通过。
-- digest 误连场景：digest 命中但全量不匹配时，临时连接能被自动剪枝。
+- 迟加入、topic 增删、节点退出发 `MSG_BYE`（对端优雅清理）、崩溃租约超时、ACL deny 全部通过。
+- digest 粗筛场景：digest 命中但全量不匹配 → 不建连；粗筛漏配 → 下一拍通告命中后建连（digest 只影响时延，不影响正确性）。
 - Android/RNDIS 实机：组播可达时零配置；组播不可达时 `unicast_peers` 静态兜底。
 
 ---
@@ -362,8 +400,6 @@ struct DirectoryConfig {
     std::uint32_t max_topics_per_node = 256;
     std::uint32_t inline_topic_limit = 1400; // beacon 内联 topic 总字节上限
     bool beacon_v1_compat = true;
-    std::uint32_t gossip_ms = 1000;
-    std::uint32_t sync_ms = 5000;
     std::uint32_t lease_ms = 3000;
     std::string hmac_key;            // 空 = 信任 LAN，不验签
 };
@@ -442,7 +478,7 @@ JSON 示例：
 
 | 模式 | 发现/建连 | 适用 |
 |---|---|---|
-| `auto` | 只走 v2 beacon/gossip/directory | 研发、动态座舱、局域网 demo |
+| `auto` | 只走 v2 beacon + 按 key 匹配建连（无目录副本） | 研发、动态座舱、局域网 demo |
 | `static` | 只走 `static_nodes` 与显式 `connect_endpoint` | 量产固定拓扑、CI 单测 |
 | `hybrid` | static 提供稳定锚点，directory 负责 topic 自动扩展 | 车机主节点固定 + 外设动态接入 |
 
@@ -616,7 +652,7 @@ candidate start -> claim{epoch=last_observed_epoch+1, priority, start_ts}
 其它节点 merge claim -> winner == self ? activate RelayService : standby
         |
         v
-lease heartbeat via beacon/DIR_UPDATE
+lease heartbeat via beacon
         |
         +-- 正常退出：DIR_LEAVE tombstone
         +-- 崩溃：lease timeout，其他候选观察到旧 epoch 过期
@@ -729,20 +765,20 @@ yymw-router --once --config /etc/yymw/router.json   // 前台单实例调试
 
 ### 8.1 frame_codec 扩展
 
-- 新消息类型：`20..24`（目录）、`25` 预留 relay 控制（当前数据面不需要，若未来 relay 需要显式重定向/背压令牌再启用）。
+- 无新增 `MsgType`（DIR_* 目录消息已随无路由表方案砍除，§3.0.1）；`MSG_BYE` 已定义，M1 实现优雅关闭语义（§3.0.1 要点 6）。
 - HELLO 扩展为可选尾字段：`incarnation u64 | topics_version u32`；解码保持“缺省保持空/0”的兼容模式。
 - 所有新增 encode/decode 与现有风格一致：显式 `put_u16le/put_u32le/put_u64le/get_*`，禁止裸结构体。
 
 ### 8.2 CoreBackend 集成点
 
 - `initialize()`：在 `Router` 创建后、registry 打开前创建 `DirectoryService/ElectionService/RelayService`；static/hybrid 模式先应用静态 plans。
-- `enable_discovery()`：目录服务随 discovery 启动；v2 beacon 由 `DirectoryService` 提供摘要。
-- `register_subscriber()/create_publisher()`：更新 local topic set → `DirectoryService::on_local_topics_changed()`；若本节点是 relay，`RelayService::on_local_sub_added/removed()`。
-- `on_peer_up()`：复用现有 `replay_subs_to/replay_svcs_to`；HELLO 校验 `incarnation/topics_version`，过旧对端触发 `DIR_SYNC`。
-- `on_frame()`：实现 `MSG_DIR_* / MSG_BYE`；`MSG_DATA` 在 Router hook 中进入 relay fanout。
-- `on_peer_down()`：清理 `OutboundSubView`、InterestRefCount，触发 replan。
+- `enable_discovery()`：匹配建连随 discovery 启动；v2 beacon 由 `LocalTopicSet` 提供内联主题/digest。
+- `register_subscriber()/create_publisher()`：更新 local topic set → bump 版本并触发 beacon 即时补发。
+- `on_peer_up()`：复用现有 `replay_subs_to/replay_svcs_to`；HELLO 校验 incarnation（过旧对端忽略，防旧进程幽灵记录）。
+- `on_frame()`：实现 `MSG_BYE` 优雅关闭（正常退出不记异常掉线指标）；`MSG_DATA` 在 Router hook 中进入 relay fanout（M3+）。
+- `on_peer_down()`：既有清理路径不变（§4.1 严格有序）；replan 由下一拍 beacon 驱动，无状态。
 - `stats()`：汇总新增指标。
-- `shutdown()`：停 Relay → 发 DIR_LEAVE → 停 Directory → 停 Discovery → 释放资源，保持现有顺序约束。
+- `shutdown()`：停 Relay → 停 Directory/Discovery → 释放资源，保持现有顺序约束。
 
 ### 8.3 TcpTransport 修改
 
@@ -779,8 +815,9 @@ std::uint32_t relay_direct_fallback;
 
 新增：
 
-- `tests/test_directory_merge.cpp`：LWW、digest、tombstone、容量淘汰。
-- `tests/test_topic_directory_e2e.cpp`：三节点零 IP 自动建连/剪枝。
+- `tests/test_beacon_v2.cpp`：v2 beacon 编解码、inline 超限退化 digest、v1 兼容解析。
+- `tests/test_topic_directory_e2e.cpp`：三节点零 IP 自动建连（无关节点 C 不建连）+ 发布端崩溃重启自动重建。
+- `examples/reconnect_demo.cpp`：**跨机配对验证**（PC ↔ Android，零 `connect_endpoint`、仅 beacon 主题匹配）；已实机跑通自动建连 + `kill -9` 崩溃重启自动重连，见 §8.7。
 - `tests/test_relay_aggregation.cpp`：聚合 SUB/UNSUB 差集。
 - `tests/test_relay_fanout.cpp`：1 TCP + N SHM 扇出、fd 通道。
 - `tests/test_relay_failover.cpp`：首启 relay、kill、接管、防脑裂。
@@ -789,6 +826,30 @@ std::uint32_t relay_direct_fallback;
 - `examples/router_demo.cpp`
 
 扩展现有 `discovery_demo`、`fanout_demo`、`config_demo`。
+
+#### 8.6.1 跨机自动建连 / 崩溃重启重连实测（2026-12-04，PC ↔ Android RNDIS）
+
+环境：PC `192.168.42.1`（enxfa14a1f65ee8）↔ Android `192.168.42.129`（rndis0，adb `27a0dc4f01234567`）；两端各跑 `examples/reconnect_demo.cpp`（同一程序，角色参数不同），**不配置 `connect_endpoint`**，只配本机 beacon 单播口 + 对端 beacon IP:port（规避组播依赖）。
+
+```bash
+# PC
+reconnect_demo pc dev 47001 192.168.42.129:47002 45
+# Android
+adb shell /data/local/tmp/reconnect_demo dev pc 47002 192.168.42.1:47001 45
+```
+
+时序与结果：
+
+| 时刻 | 操作 | PC 侧观测 |
+|---|---|---|
+| t=10s | 双端启动、beacon 主题匹配自动建连 | `recv_peer=9, up=1, down=0, peers=1` |
+| t=10s | `adb shell pkill -9 -f reconnect_demo`（模拟对端崩溃） | — |
+| t=15s | 崩溃后 | `recv_peer=10, up=1, down=1, peers=0`（TCP FIN 立即判死） |
+| t=15s | 重启 Android 进程（全新 uuid + 新端口） | — |
+| t=23s | 重启后 | `recv_peer=17, up=2, down=1, peers=1`（首拍 beacon 自动重建 + 数据恢复） |
+| t=45s | 结束 | PC `SUMMARY recv_peer=34 PASS`；Android `SUMMARY recv_peer=25 PASS` |
+
+结论：**跨系统局域网内，零配置按 key 自动建连、崩溃 kill -9 后自动重连，真机闭环验证通过**。
 
 ### 8.7 文档同步
 
@@ -806,12 +867,11 @@ std::uint32_t relay_direct_fallback;
 |---|---|---|
 | 组播在 RNDIS/某些车载网络不可靠 | 零配置失败 | `unicast_peers`/静态锚点兜底；`net.interfaces` 强制绑卡；实机清单记录 |
 | beacon v1/v2 混部 | 老节点不参与 topic 自动建连 | v1 compat beacon；灰度升级；文档明确能力矩阵 |
-| topic 集合过大导致 beacon/表膨胀 | 发现延迟、内存压力 | inline limit + digest + sync；max topics；LRU |
-| 通配 digest 误连 | 临时多余连接 | prefix_digest 粗筛；ConnectPlanner 自动剪枝 |
+| topic 集合过大导致 beacon 膨胀 | beacon 超 MTU、发现延迟 | inline limit + digest 粗筛 + 连接后 SUB 重放自组织（无表同步） |
+| 通配 digest 误连/漏配 | 多余连接 / 建连延迟 | digest 只影响时延不影响正确性；漏配下一拍命中；多余连接由 SUB 语义自然空转 |
 | relay 单点瓶颈 | 视频高码率掉帧 | 队列水位/背压；多 relay 分片留作后续；SHM 减少拷贝 |
 | relay 切换窗口重复/丢帧 | 语义复杂 | `(src,seq)` 去重；failover_grace；指标可查，不承诺断连缓存 |
-| 目录伪造/恶意 claim | 错误建连/错误 relay | ACL + `directory.hmac_key`；router 控制面 allowlist |
-| ShmGlobalRegistry 版本升级 | 旧进程退化 | `kRegVersion=2` + generation 重建；仅作加速层 |
+| beacon 伪造/恶意节点 | 错误建连/错误 relay | ACL + `directory.hmac_key`（beacon 验签）；router 控制面 allowlist |
 | Windows PAL 未实现 socket | router/directory 不可移植 | 首版不承诺 Windows；代码用 PAL 隔离 |
 
 ---
@@ -820,8 +880,8 @@ std::uint32_t relay_direct_fallback;
 
 | 阶段 | 内容 | 出口标准 |
 |---|---|---|
-| M1 | OPT-02 配置框架 + OPT-01 DirectoryService/beacon v2/ConnectPlanner | 三节点零 IP topic 自动建连 e2e 通过 |
-| M2 | `MSG_BYE`、InterestRefCount、静态/混合模式 | 无关连接自动剪枝；static 模式可跑通 |
+| M1 | OPT-02 配置框架 + OPT-01 精简 DirectoryService/beacon v2/MatchPlanner（无网络路由表，§3.0.1）+ MSG_BYE 优雅退出 + 匹配回发通告快路径 | 三节点零 IP topic 自动建连、正常退出优雅断连 e2e 通过 |
+| M2 | OPT-02 静态/混合模式收尾 | static 模式可跑通 |
 | M3 | OPT-03 RelayService 聚合订阅 + SHM fanout | 1 TCP→N SHM 扇出 e2e 通过 |
 | M4 | OPT-04 ElectionService/failover | kill relay 自动接管，Android/PC 双平台通过 |
 | M5 | OPT-05 `yymw-router` daemon + 控制 RPC | router 可观测、可控制、可降级 |

@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -37,8 +38,12 @@ public:
     void set_handlers(FrameSink sink, PeerUp up, PeerDown down);
 
     bool start_listen(const std::string& bind_ip, std::uint16_t port, std::uint16_t* actual);
-    /// 异步连接目标（带后台重试），非阻塞返回。
-    void connect(const std::string& ip, std::uint16_t port);
+    /// 异步连接目标（带后台退避重试），非阻塞返回。
+    /// persistent=true：标记为持久重连目标——重试不设上限（200ms→2s 封顶退避，
+    /// 直至 shutdown），且连接断开后由 drop_peer 自动按原目标重新发起（DESIGN §6.2）。
+    /// 用于静态配置目标（connect_endpoint / 定向订阅）；发现层建连的目标传 false，
+    /// 由重新发现触发重拨。
+    void connect(const std::string& ip, std::uint16_t port, bool persistent = false);
     [[nodiscard]] std::vector<std::string> connected_nodes() const;
 
     bool send_to_node(const std::string& node_id, const std::string& bytes) override;
@@ -46,8 +51,13 @@ public:
     bool is_reliable() const override { return true; }
     void shutdown() override;
 
-    /// 主动断开与指定节点的连接（ACL 连接层拒绝，DESIGN §12）。
+    /// 主动断开与指定节点的连接（ACL 连接层拒绝，DESIGN §12；不参与静态重连）。
     void close_node(const std::string& node_id);
+    /// 优雅关闭（对端发来 MSG_BYE，正常退出）：清理连接并触发 down 回调，
+    /// 不置 deny——静态持久目标在对端重启后仍会重拨（§3.0.1 要点 6）。
+    void graceful_close(const std::string& node_id);
+    /// 节点是否仍有存活连接（leave/掉线去重判断用）。
+    [[nodiscard]] bool is_node_connected(const std::string& node_id) const;
 
     [[nodiscard]] std::uint64_t sent_frames() const { return tcp_sent_.load(); }
     [[nodiscard]] std::uint64_t recv_frames() const { return tcp_recv_.load(); }
@@ -62,6 +72,9 @@ private:
         std::string name;       // 对端节点名（HELLO 通告）
         std::string host_id;
         std::string remote_ip;  // 该连接的对端 IP（用于 UDP 通告端点兜底解析）
+        std::uint16_t remote_port = 0;  // 对端端口（outbound 时为连接目标端口）
+        bool outbound = false;          // 是否本侧主动发起的连接（静态重连依据）
+        bool deny = false;              // ACL 拒绝关闭（不参与静态重连）
         std::string udp_endpoint;  // 对端 HELLO 通告的 UDP 端点（"udp/ip:port"）
         std::string ipc_endpoint;  // 对端 HELLO 通告的 UDS 端点（"ipc/<路径>"）
         std::uint32_t caps = 0;
@@ -76,6 +89,26 @@ private:
     void on_established(std::shared_ptr<Peer> p);
     void drop_peer(const std::shared_ptr<Peer>& p);
     void add_thread(std::thread t);
+    void close_node_impl(const std::string& node_id, bool deny);
+    [[nodiscard]] bool is_persistent_target(const std::string& ip, std::uint16_t port);
+
+    /// 拨号在途守卫：目标拨号线程退出（成功/放弃/停止）时清除在途标记。
+    struct ConnectingGuard
+    {
+        TcpTransport* t;
+        std::pair<std::string, std::uint16_t> key;
+        ~ConnectingGuard()
+        {
+            std::lock_guard<std::mutex> lk(t->targets_m_);
+            t->connecting_.erase(key);
+        }
+    };
+
+    // 静态持久重连目标集合（"ip,port"）：connect(..., persistent=true) 登记，
+    // drop_peer 据此对断开的 outbound 连接自动重拨
+    mutable std::mutex targets_m_;
+    std::set<std::pair<std::string, std::uint16_t>> persistent_targets_;
+    std::set<std::pair<std::string, std::uint16_t>> connecting_;  // 拨号在途（DESIGN_OPT §3.5 CAS）
 
     NodeContext& ctx_;
     std::atomic<bool> stop_{false};

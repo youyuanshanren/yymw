@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -24,6 +25,7 @@
 #include "rpc_dispatcher.h"
 #include "shm_global_registry.h"
 #include "shm_plane.h"
+#include "topic_matcher.h"
 #include "topic_registry.h"
 #include "transport/datagram_transport.h"
 #include "transport/ipc_transport.h"
@@ -90,6 +92,18 @@ struct CoreBackend::Impl
     std::unique_ptr<core::Router> router;
     std::unique_ptr<core::DiscoveryManager> discovery;    // beacon/租约发现（M4）
     std::unique_ptr<core::ShmGlobalRegistry> registry;    // 本机全局注册表（M4）
+    // 零配置同机 topic 自动建连（DESIGN_OPT §3.0）：周期扫描注册表存活节点，
+    // pub/sub 主题匹配且未连接 → 直连 127.0.0.1:ctrl_port；节点重启后经新槽自动重建。
+    std::thread autoconn_th_;
+    std::atomic<bool> autoconn_stop_{false};
+    // MSG_BYE 优雅退出跟踪（on_peer_down 的 reason 标注，§3.0.1 要点 6）
+    std::mutex bye_m;
+    std::unordered_set<std::string> bye_nodes_;
+    // 匹配回发去重：uuid_hex → 已回发的 topics_version（§3.0.1 要点 5）
+    std::mutex ann_m;
+    std::unordered_map<std::string, std::uint32_t> ann_seen_;
+    // RPC 客户端关心的服务名（通告为 sub pattern，支撑跨机 RPC 按 key 建连）
+    std::unordered_set<std::string> rpc_client_svcs_;
     std::unique_ptr<core::RpcDispatcher> rpc_disp;        // RPC 客户端在途派发（M5）
     std::shared_ptr<core::Lane> rpc_lane;                 // 服务端 handler 串行 lane（M5）
     std::atomic<bool> initialized{false};
@@ -154,8 +168,19 @@ struct CoreBackend::Impl
             case core::MSG_SVC_ADVERTISE:
                 handle_svc_advertise(node_id, f.topic);
                 break;
+            case core::MSG_BYE:
+                // 对端正常退出（§3.0.1 要点 6）：标记后优雅关闭，on_peer_down
+                // 以 reason="bye" 上报、不计异常掉线。
+                {
+                    std::lock_guard<std::mutex> lk(bye_m);
+                    bye_nodes_.insert(node_id);
+                }
+                if (tcp) {
+                    tcp->graceful_close(node_id);
+                }
+                break;
             default:
-                break;  // PING/PONG/BYE 等于后续里程碑接入
+                break;  // PING/PONG 等于后续里程碑接入
         }
     }
 
@@ -203,6 +228,199 @@ struct CoreBackend::Impl
         auto it = peers.find(node_id);
         return it != peers.end() && it->second.host_id == ctx.host_id &&
                (it->second.caps & core::kCapIpc) != 0;
+    }
+
+    // ---- 零配置同机 topic 自动建连（DESIGN_OPT §3.0 / §9.2 加速视图）----
+
+    // 汇总本机通告主题：消息 pub/sub + RPC 服务（server→pub、client→sub），
+    // 同步到注册表槽（同机匹配数据源）与 beacon 通告（跨机匹配数据源），
+    // 并触发 beacon 即时补发。pub/sub 创建销毁、RPC 服务登记注销时调用。
+    void sync_registry_topics()
+    {
+        std::vector<std::string> pubs = reg.all_local_pubs();
+        std::vector<std::string> subs;
+        {
+            auto local = reg.all_local();
+            std::unordered_set<std::string> uniq;
+            for (auto& s : local) {
+                if (s && uniq.insert(s->pattern).second) {
+                    subs.push_back(s->pattern);
+                }
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lk(rpc_m);
+            for (auto& kv : rpc_services) {
+                pubs.push_back(kv.first);  // RPC server 提供的服务名
+            }
+            for (auto& s : rpc_client_svcs_) {
+                subs.push_back(s);         // RPC client 关心的服务名
+            }
+        }
+        if (registry && registry->active()) {
+            registry->update_topics(pubs, subs);
+        }
+        if (discovery) {
+            core::BeaconTopics t;
+            t.pubs = std::move(pubs);
+            t.subs = std::move(subs);
+            discovery->set_self_topics(std::move(t));
+        }
+    }
+
+    // 单轮扫描：注册表存活节点 × 本地 pub/sub 兴趣匹配 → 自动直连。
+    // 发起方裁决：uuid 字典序小者优先，防双方同时互拨（重复连接由 HELLO 去重兜底）。
+    void autoconnect_scan()
+    {
+        auto nodes = registry->list_alive();
+        auto subs = reg.all_local();
+        auto pubs = reg.all_local_pubs();
+        if (nodes.empty() || (subs.empty() && pubs.empty())) {
+            return;
+        }
+        for (auto& n : nodes) {
+            if (n.host_id != ctx.host_id || n.node_id == ctx.uuid_hex) {
+                continue;
+            }
+            // 连接层 ACL：deny 节点不自动建连
+            if (!acl.allow_peer(n.name, "127.0.0.1")) {
+                continue;
+            }
+            // 兴趣匹配：我的 sub pattern × 对端 pub topic；我的 pub topic × 对端 sub pattern
+            bool interest = false;
+            for (auto& s : subs) {
+                for (auto& t : n.publish_topics) {
+                    if (s->matcher.match(t)) {
+                        interest = true;
+                        break;
+                    }
+                }
+                if (interest) {
+                    break;
+                }
+            }
+            if (!interest) {
+                for (auto& p : pubs) {
+                    for (auto& sp : n.subscribe_topics) {
+                        if (core::TopicMatcher::matches(sp, p)) {
+                            interest = true;
+                            break;
+                        }
+                    }
+                    if (interest) {
+                        break;
+                    }
+                }
+            }
+            if (!interest) {
+                continue;
+            }
+            {
+                std::lock_guard<std::mutex> lk(peers_m);
+                if (peers.count(n.node_id) != 0) {
+                    continue;  // 已连接
+                }
+            }
+            // 发起方裁决（恰一方拨号，DESIGN_OPT §3.0.1）：uuid 小者优先拨对端；
+            // 对端无监听端口时由大 uuid 一方兜底拨（否则双方互相等待永无法建连）。
+            bool i_should_dial = false;
+            if (ctx.uuid_hex < n.node_id) {
+                i_should_dial = (n.ctrl_port != 0);
+            } else {
+                i_should_dial = (ctx.tcp_port == 0 && n.ctrl_port != 0);
+            }
+            if (i_should_dial && tcp) {
+                tcp->connect("127.0.0.1", n.ctrl_port);
+            }
+        }
+    }
+
+    // beacon v2 通告匹配（跨机，DESIGN_OPT §3.0.1）：本地 sub × 对端 pub、
+    // 本地 pub × 对端 sub（含 RPC 服务名）。命中且未连接 → 按发起方裁决建连；
+    // 对首见 (uuid, topics_version) 的匹配通告单播回发自身通告（快路径）。
+    void on_discovery_announce(const core::DiscoveredNode& n)
+    {
+        if (!acl.allow_peer(n.name, n.ctrl_ip)) {
+            return;
+        }
+        if (n.pub_topics.empty() && n.sub_patterns.empty()) {
+            return;  // 对端主题超限仅带 digest（M1 不做 digest 粗筛建连）
+        }
+        bool interest = false;
+        for (auto& s : reg.all_local()) {
+            for (auto& t : n.pub_topics) {
+                if (s->matcher.match(t)) {
+                    interest = true;
+                    break;
+                }
+            }
+            if (interest) {
+                break;
+            }
+        }
+        if (!interest) {
+            std::vector<std::string> pubs = reg.all_local_pubs();
+            {
+                std::lock_guard<std::mutex> lk(rpc_m);
+                for (auto& kv : rpc_services) {
+                    pubs.push_back(kv.first);
+                }
+            }
+            for (auto& p : pubs) {
+                for (auto& sp : n.sub_patterns) {
+                    if (core::TopicMatcher::matches(sp, p)) {
+                        interest = true;
+                        break;
+                    }
+                }
+                if (interest) {
+                    break;
+                }
+            }
+        }
+        if (!interest) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lk(peers_m);
+            if (peers.count(n.uuid_hex) != 0) {
+                return;  // 已连接
+            }
+        }
+        bool i_should_dial = false;
+        if (ctx.uuid_hex < n.uuid_hex) {
+            i_should_dial = (n.ctrl_port != 0);
+        } else {
+            i_should_dial = (ctx.tcp_port == 0 && n.ctrl_port != 0);
+        }
+        if (i_should_dial && tcp) {
+            tcp->connect(n.ctrl_ip, n.ctrl_port);
+        }
+        // 匹配回发快路径：对首见 (uuid, topics_version) 单播回发自身通告
+        {
+            std::lock_guard<std::mutex> lk(ann_m);
+            auto it = ann_seen_.find(n.uuid_hex);
+            if (it == ann_seen_.end() || it->second != n.topics_version) {
+                ann_seen_[n.uuid_hex] = n.topics_version;
+                if (discovery) {
+                    discovery->poke_unicast(n.ctrl_ip, n.src_port);
+                }
+            }
+        }
+    }
+
+    void autoconn_loop()
+    {
+        const std::uint32_t period =
+            config.registry.heartbeat_ms > 200 ? config.registry.heartbeat_ms : 200;
+        while (!autoconn_stop_.load()) {
+            for (std::uint32_t s = 0; s < period && !autoconn_stop_.load(); s += 20) {
+                pal::sleep_ms(20);
+            }
+            if (!autoconn_stop_.load() && registry && registry->active()) {
+                autoconnect_scan();
+            }
+        }
     }
 
     // 零拷贝发布：同机远端发送描述符帧，异机远端（fallback_copy）发送字节拷贝，
@@ -411,6 +629,11 @@ struct CoreBackend::Impl
             }
         }
         if (known && discovery_enabled.load()) {
+            bool bye = false;
+            {
+                std::lock_guard<std::mutex> lk(bye_m);
+                bye = bye_nodes_.erase(node_id) != 0;
+            }
             PeerDeadHandler cb;
             {
                 std::lock_guard<std::mutex> lk(disc_m);
@@ -423,7 +646,7 @@ struct CoreBackend::Impl
                 pi.scope = (pr.host_id == ctx.host_id) ? "local" : "remote";
                 pi.plane = (pi.scope == "local") ? "shm" : "net";
                 pi.transport = "tcp";
-                pi.reason = "disconnect";
+                pi.reason = bye ? "bye" : "disconnect";
                 cb(pi);
             }
         }
@@ -602,6 +825,29 @@ struct CoreBackend::Impl
         rpc_services.erase(service);
     }
 
+    // RPC 客户端服务名登记（通告为 sub pattern，跨机 RPC 按 key 建连）
+    void register_rpc_client(const std::string& service)
+    {
+        {
+            std::lock_guard<std::mutex> lk(rpc_m);
+            if (!rpc_client_svcs_.insert(service).second) {
+                return;
+            }
+        }
+        sync_registry_topics();
+    }
+
+    void unregister_rpc_client(const std::string& service)
+    {
+        {
+            std::lock_guard<std::mutex> lk(rpc_m);
+            if (rpc_client_svcs_.erase(service) == 0) {
+                return;
+            }
+        }
+        sync_registry_topics();
+    }
+
     // 新连接建立后向其通告本节点全部服务（与订阅重放同理，DESIGN §13.3）。
     void replay_svcs_to(const std::string& node)
     {
@@ -769,7 +1015,13 @@ public:
         return ok;
     }
 
-    void shutdown() override { be_ = nullptr; }
+    void shutdown() override
+    {
+        if (be_) {
+            be_->unregister_publisher(topic_);  // 同步注册表槽主题集合（同机自动建连）
+            be_ = nullptr;
+        }
+    }
 
     bool allocate_shm(std::size_t size, ShmBuffer& out, std::string* err) override
     {
@@ -893,6 +1145,14 @@ public:
     }
     ~CoreRpcClientBackend() override { shutdown(); }
 
+    void shutdown() override
+    {
+        if (be_) {
+            be_->unregister_rpc_client(service_);  // 同步通告主题（跨机 RPC 按 key 建连）
+            be_ = nullptr;
+        }
+    }
+
     std::string call(const std::string& request, std::uint64_t timeout_ms) override
     {
         return be_ ? be_->rpc_call(service_, request, timeout_ms).value : std::string();
@@ -936,8 +1196,6 @@ public:
         }
         be_->rpc_call_async(service_, request, std::move(reply), timeout_ms);
     }
-
-    void shutdown() override { be_ = nullptr; }
 
 private:
     CoreBackend* be_;
@@ -1048,6 +1306,15 @@ bool CoreBackend::initialize()
             }
         }
     }
+    // 零配置同机建连前提（DESIGN_OPT §3.0）：未配置任何监听端点且启用
+    // registry.auto_connect → 自动监听临时端口，让同机对端可经注册表登记的
+    // ctrl_port 直连本节点（数据面仍按 HELLO 协商 UDS/SHM）。
+    if (I.ctx.tcp_port == 0 && I.config.registry.enabled && I.config.registry.auto_connect) {
+        std::uint16_t actual = 0;
+        if (!I.tcp->start_listen("0.0.0.0", 0, &actual)) {
+            YYMW_CORE_LOG(1, "core backend: auto listen failed, same-host auto connect limited");
+        }
+    }
 
     I.router = std::make_unique<core::Router>(I.ctx, I.reg, I.dedup, I.exec, *I.tcp);
     // 启用 BestEffort 数据报次级通道（若 udp 可用）
@@ -1059,13 +1326,14 @@ bool CoreBackend::initialize()
         });
     }
 
-    // 静态连接目标：connect_endpoint（对端 publish/listen 端点）
+    // 静态连接目标：connect_endpoint（对端 publish/listen 端点）。
+    // persistent=true：持久重连目标——对端崩溃重启后自动重拨恢复（DESIGN §6.2）。
     std::string conn = strip_scheme(I.config.connect_endpoint);
     if (!conn.empty()) {
         std::string host;
         std::uint16_t port = 0;
         if (parse_host_port(conn, &host, &port) && port > 0) {
-            I.tcp->connect(host, port);
+            I.tcp->connect(host, port, true);
         }
     }
 
@@ -1094,6 +1362,13 @@ bool CoreBackend::initialize()
         }
     }
 
+    // 零配置同机自动建连（DESIGN_OPT §3.0）：注册表可用时启动周期扫描线程。
+    if (I.registry && I.registry->active() && I.config.registry.auto_connect) {
+        I.sync_registry_topics();  // 登记启动期已创建的 pub/sub
+        I.autoconn_stop_.store(false);
+        I.autoconn_th_ = std::thread(&Impl::autoconn_loop, &I);
+    }
+
     I.initialized.store(true);
     return true;
 }
@@ -1104,9 +1379,23 @@ void CoreBackend::shutdown()
         return;
     }
     auto& I = *pimpl_;
+    // 优雅退出（§3.0.1 要点 6）：向已连接对端发 MSG_BYE，对端据此优雅清理
+    if (I.tcp) {
+        core::Frame bye;
+        bye.type = core::MSG_BYE;
+        const std::string bytes = core::encode_frame(bye);
+        for (auto& node : I.tcp->connected_nodes()) {
+            I.tcp->send_to_node(node, bytes);
+        }
+    }
     // 严格有序（§4.1）：停发现→注销注册表项→关传输。先停发 beacon/心跳线程，
     // 避免其回调在传输拆除后访问已释放组件。
     I.discovery.reset();   // ~DiscoveryManager 发 leave beacon 并 join 线程
+    I.autoconn_stop_.store(true);  // 先停同机自动建连扫描（避免访问已注销的注册表）
+    if (I.autoconn_th_.joinable()) {
+        I.autoconn_th_.join();
+        I.autoconn_th_ = {};
+    }
     I.registry.reset();    // 注销本节点槽位，停心跳/回收线程
     if (I.tcp) {
         I.tcp->shutdown();  // 停数据面：join reader 线程，停止回调触发（DESIGN §4.1）
@@ -1180,7 +1469,19 @@ yyshm::Provider* CoreBackend::shm_provider()
 
 std::unique_ptr<IPublisherBackend> CoreBackend::create_publisher(const std::string& topic)
 {
+    // 登记本机发布表并同步注册表槽（同机零配置 topic 自动建连数据源，DESIGN_OPT §3.0）
+    pimpl_->reg.add_local_pub(topic);
+    pimpl_->sync_registry_topics();
     return std::make_unique<CorePublisherBackend>(this, topic);
+}
+
+void CoreBackend::unregister_publisher(const std::string& topic)
+{
+    if (!pimpl_->initialized.load()) {
+        return;  // backend shutdown 后 no-op
+    }
+    pimpl_->reg.remove_local_pub(topic);
+    pimpl_->sync_registry_topics();
 }
 
 std::unique_ptr<ISubscriberBackend> CoreBackend::create_subscriber(
@@ -1199,12 +1500,12 @@ std::unique_ptr<ISubscriberBackend> CoreBackend::create_subscriber(
         YYMW_CORE_LOG(1, "acl: local subscribe '%s' denied", topic.c_str());
         return nullptr;
     }
-    // 定向订阅：若给出对端端点，确保已建立到该端点的 TCP 连接
+    // 定向订阅：若给出对端端点，确保已建立到该端点的 TCP 连接（持久重连目标）
     if (!connect_endpoint.empty() && pimpl_->tcp) {
         std::string host;
         std::uint16_t port = 0;
         if (parse_host_port(strip_scheme(connect_endpoint), &host, &port) && port > 0) {
-            pimpl_->tcp->connect(host, port);
+            pimpl_->tcp->connect(host, port, true);
         }
     }
 
@@ -1233,7 +1534,33 @@ std::unique_ptr<IRpcServerBackend> CoreBackend::create_rpc_server(
 
 std::unique_ptr<IRpcClientBackend> CoreBackend::create_rpc_client(const std::string& service)
 {
+    pimpl_->register_rpc_client(service);  // 通告为 sub pattern（跨机 RPC 按 key 建连）
     return std::make_unique<CoreRpcClientBackend>(this, service);
+}
+
+void CoreBackend::register_rpc_client(const std::string& service)
+{
+    {
+        std::lock_guard<std::mutex> lk(pimpl_->rpc_m);
+        if (!pimpl_->rpc_client_svcs_.insert(service).second) {
+            return;
+        }
+    }
+    pimpl_->sync_registry_topics();
+}
+
+void CoreBackend::unregister_rpc_client(const std::string& service)
+{
+    {
+        std::lock_guard<std::mutex> lk(pimpl_->rpc_m);
+        if (pimpl_->rpc_client_svcs_.erase(service) == 0) {
+            return;
+        }
+    }
+    if (!pimpl_->initialized.load()) {
+        return;  // backend shutdown 后 no-op
+    }
+    pimpl_->sync_registry_topics();
 }
 
 // ---- RPC 内部接口委派（backend 类经此访问 Impl，DESIGN §8）----
@@ -1302,26 +1629,33 @@ bool CoreBackend::enable_discovery(const std::string& metadata, PeerAliveHandler
         pimpl_->discovery->set_callbacks(
             [this](const core::DiscoveredNode& n) {
                 // 发现层 ACL（DESIGN §12 生效点 1）：被 deny 的节点收到 beacon
-                // 直接忽略（不登记、不建连）。
+                // 直接忽略（不登记、不建连）。建连由 on_announce 按 key 匹配驱动。
                 if (!pimpl_->acl.allow_peer(n.name, n.ctrl_ip)) {
                     YYMW_CORE_LOG(1, "acl: discovery beacon from %s(%s) denied", n.name.c_str(),
                                   n.ctrl_ip.c_str());
                     return;
                 }
-                // 新发现：缓存 metadata，发起 TCP 控面连接（握手后 on_peer_up 上报）。
                 {
                     std::lock_guard<std::mutex> lk(pimpl_->disc_m);
                     pimpl_->disc_meta[n.uuid_hex] = n.metadata;
                 }
-                if (pimpl_->tcp && n.ctrl_port > 0 && !n.ctrl_ip.empty()) {
-                    pimpl_->tcp->connect(n.ctrl_ip, n.ctrl_port);
-                }
             },
-            [this](const std::string& uuid, const std::string&) {
-                // 租约超时：走统一掉线路径（与 TCP 断开经 peers 映射去重）。
+            [this](const std::string& uuid, const std::string& reason) {
+                // leave beacon 与 TCP BYE/FIN 语义重复：TCP 仍连接时以 BYE/FIN 为准
+                // （保证 reason="bye" 可确定性上报）；beacon-only 对端仍由 leave 清理。
+                if (reason == "leave" && pimpl_->tcp &&
+                    pimpl_->tcp->is_node_connected(uuid)) {
+                    return;
+                }
                 pimpl_->on_peer_down(uuid);
+            },
+            [this](const core::DiscoveredNode& n) {
+                // 无状态匹配建连（DESIGN_OPT §3.0.1）：每拍通告即评估
+                pimpl_->on_discovery_announce(n);
             });
         pimpl_->discovery->start(opt);
+        // discovery 已启动 → 把本机主题喂给 beacon（含即时补发一拍）
+        pimpl_->sync_registry_topics();
     }
     return true;
 }
@@ -1494,6 +1828,7 @@ std::uint64_t CoreBackend::register_subscriber(const std::string& pattern, std::
     auto lane = pimpl_->exec.make_lane();
     std::uint64_t id = pimpl_->reg.add_local(pattern, q, std::move(handler), lane);
     pimpl_->broadcast_sub(pattern, q);
+    pimpl_->sync_registry_topics();  // 同机零配置自动建连数据源（DESIGN_OPT §3.0）
     return id;
 }
 
@@ -1505,6 +1840,7 @@ void CoreBackend::unregister_subscriber(std::uint64_t id, const std::string& pat
     }
     pimpl_->reg.remove_local(id);
     pimpl_->broadcast_unsub(pattern);
+    pimpl_->sync_registry_topics();
 }
 
 std::uint16_t CoreBackend::listen_port() const

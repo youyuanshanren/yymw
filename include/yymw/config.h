@@ -215,6 +215,12 @@ struct YYMW_API RegistryConfig
     std::uint32_t max_nodes = 256;
     std::uint32_t heartbeat_ms = 1000;
     std::uint32_t dead_ms = 3000;
+
+    /// 零配置同机 topic 自动建连（DESIGN_OPT §3.0 加速视图）：扫描注册表存活
+    /// 节点的发布/订阅主题，与本地 pub/sub 匹配成功且未连接时自动直连
+    /// 127.0.0.1:ctrl_port；节点重启后经注册表新槽自动重建连接，无需配置对端 IP。
+    /// 未配置任何监听端点时，本节点会自动监听临时端口（否则无法被同机对端直连）。
+    bool auto_connect = true;
 };
 
 /************************************************************************

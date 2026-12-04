@@ -20,6 +20,7 @@ struct LocalNodeInfo
     std::string host_id;
     std::uint64_t last_heartbeat_ms = 0;  ///< 单调时钟毫秒
     bool has_shm = false;                 ///< 能力位：共享内存
+    std::uint16_t ctrl_port = 0;          ///< TCP 控制面监听端口（0=未监听，无法被直连）
     std::vector<std::string> publish_topics;
     std::vector<std::string> subscribe_topics;
     std::string metadata;

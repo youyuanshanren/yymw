@@ -43,6 +43,7 @@ static const TopicStats* find_topic(const std::vector<TopicStats>& v, const std:
 int main()
 {
     yymw::Config ca = yymw::Config::create_default();
+    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "ts-A";
     ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
     ca.shm.mode = yymw::ShmMode::Disabled;
@@ -50,6 +51,7 @@ int main()
     CHECK(A->initialize(ca));
 
     yymw::Config cb = yymw::Config::create_default();
+    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "ts-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
     cb.shm.mode = yymw::ShmMode::Disabled;

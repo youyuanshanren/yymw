@@ -40,6 +40,7 @@ int main()
     // Part 1：发布层 + 订阅层（本地创建、远端 SUB 拒绝登记）
     // =================================================================
     yymw::Config ca = yymw::Config::create_default();
+    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "acl-A";
     ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortA);
     ca.shm.mode = yymw::ShmMode::Disabled;
@@ -50,6 +51,7 @@ int main()
     CHECK(A->initialize(ca));
 
     yymw::Config cb = yymw::Config::create_default();
+    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "acl-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPortA);
     cb.shm.mode = yymw::ShmMode::Disabled;
@@ -99,6 +101,7 @@ int main()
     // Part 2：连接层（deny 节点名 → 拒绝即关闭）
     // =================================================================
     yymw::Config cc = yymw::Config::create_default();
+    cc.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cc.node_name = "evil-1";  // 命中 A 的 deny_nodes
     cc.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortC);
     cc.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPortA);
@@ -119,6 +122,7 @@ int main()
     B->shutdown();
 
     yymw::Config cd = yymw::Config::create_default();
+    cd.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cd.node_name = "acl-D";
     cd.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortA);
     cd.shm.mode = yymw::ShmMode::Disabled;
@@ -141,6 +145,7 @@ int main()
     D->shutdown();
 
     yymw::Config ce = yymw::Config::create_default();
+    ce.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ce.node_name = "acl-E";
     ce.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortA);
     ce.shm.mode = yymw::ShmMode::Disabled;
@@ -153,6 +158,7 @@ int main()
     CHECK(srvE != nullptr);
 
     yymw::Config cf = yymw::Config::create_default();
+    cf.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cf.node_name = "acl-F";
     cf.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPortA);
     cf.shm.mode = yymw::ShmMode::Disabled;
