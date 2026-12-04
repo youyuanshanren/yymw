@@ -45,6 +45,18 @@ bool IpcTransport::open(const std::string& path, std::string* bound_path)
         return false;
     }
     fd_ = fd;
+    // 收发缓冲独立配置（net.ipc_rcvbuf_bytes / ipc_sndbuf_bytes，默认 4MB，0 = 系统
+    // 默认）：大帧分块突发（≥8KB/块）时避免缓冲溢出导致 sendto 失败。
+    const std::uint32_t rcv =
+        ctx_.config ? ctx_.config->net.ipc_rcvbuf_bytes : (4u << 20);
+    const std::uint32_t snd =
+        ctx_.config ? ctx_.config->net.ipc_sndbuf_bytes : (4u << 20);
+    if (rcv > 0) {
+        pal::set_recv_buffer(fd_, rcv);
+    }
+    if (snd > 0) {
+        pal::set_send_buffer(fd_, snd);
+    }
     {
         std::lock_guard<std::mutex> lk(path_m_);
         bound_path_ = actual;

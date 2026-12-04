@@ -28,7 +28,7 @@ public:
         std::function<void(const std::string& node_id, const std::string& name,
                            const std::string& host_id, std::uint32_t caps,
                            const std::string& endpoint, const std::string& remote_ip,
-                           const std::string& udp_endpoint)>;
+                           const std::string& udp_endpoint, const std::string& ipc_endpoint)>;
     using PeerDown = std::function<void(const std::string& node_id)>;
 
     explicit TcpTransport(NodeContext& ctx);
@@ -63,6 +63,7 @@ private:
         std::string host_id;
         std::string remote_ip;  // 该连接的对端 IP（用于 UDP 通告端点兜底解析）
         std::string udp_endpoint;  // 对端 HELLO 通告的 UDP 端点（"udp/ip:port"）
+        std::string ipc_endpoint;  // 对端 HELLO 通告的 UDS 端点（"ipc/<路径>"）
         std::uint32_t caps = 0;
         bool hello_sent = false;
         std::atomic<bool> alive{false};

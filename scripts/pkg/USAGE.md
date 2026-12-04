@@ -47,9 +47,15 @@ int main() {
 |------|------|
 | `listen_endpoint` / `connect_endpoint` | TCP 监听 / 主动连接端点，如 `tcp/0.0.0.0:7447` |
 | `net.interfaces` | 参与收发、组播的网卡 IP 列表；多网卡时显式指定 |
+| `net.ipc_mode` | 同机数据通道模式：`"uds"`（默认，同机进程间数据帧走 Unix domain socket，控制面仍走 TCP）/ `"tcp"` 或 `"off"`（关闭 UDS，同机走 TCP 回环）。仅自研 backend 生效，zenoh 后端忽略 |
+| `net.ipc_path` | UDS 绑定路径；空 = 自动生成（目录优先级：`YYMW_IPC_DIR` 环境变量 → Android 抽象命名空间套接字 → 桌面 `/tmp`）。以 `@` 开头 = Linux 抽象套接字（无文件系统权限问题，Android 跨 uid 场景推荐） |
+| `net.ipc_rcvbuf_bytes` | UDS 接收缓冲字节数（`SO_RCVBUF`，默认 4MB，`0` = 系统默认）。大帧高吞吐场景建议调大；内核实际值受 `net.core.rmem_max` 截顶 |
+| `net.ipc_sndbuf_bytes` | UDS 发送缓冲字节数（`SO_SNDBUF`，默认 4MB，`0` = 系统默认）。内核实际值受 `net.core.wmem_max` 截顶 |
 | `discovery.enabled` / `discovery.unicast_peers` | 发现开关 / 组播不可用时直发的静态 peer 列表 |
-| `discovery.host_id` | 共享内存域 ID：同 `host_id` 才走同机 SHM 零拷贝 |
+| `discovery.host_id` | 共享内存域 ID：同 `host_id` 才走同机 SHM 零拷贝与 UDS 通道 |
 | `shm.mode` / `shm.threshold` | 共享内存模式与自动切换阈值 |
+
+同机传输说明：同机大帧（≥ `shm.threshold`）数据面走共享内存零拷贝，描述符帧与小于阈值的数据帧默认走 UDS（`net.ipc_mode="uds"`）；诊断计数见 `stats().ipc_sent / ipc_recv`，收到的消息 `Message::transport()` 标注为 `"ipc"`。
 
 发布早于订阅端点传播时，第一批消息可能丢失（订阅注册竞态），业务侧需按 DESIGN §13.3 处理。
 

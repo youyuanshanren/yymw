@@ -1,5 +1,6 @@
 #include "pal_socket.h"
 
+#include <cstddef>
 #include <cerrno>
 #include <cstring>
 
@@ -314,14 +315,27 @@ bool udp_enable_broadcast(int fd)
 }
 
 namespace {
-bool fill_un(sockaddr_un& sa, const std::string& path)
+// 构造 AF_UNIX 地址。'@' 开头 = Linux 抽象命名空间套接字（无文件系统权限问题，
+// 适合 Android 跨 uid 场景）；此时地址长度按名字精确计算（抽象名长度敏感）。
+// 返回 false 表示路径非法；out_len 回填 bind/sendto 应使用的地址长度。
+bool fill_un(sockaddr_un& sa, const std::string& path, socklen_t* out_len = nullptr)
 {
     if (path.empty() || path.size() >= sizeof(sa.sun_path)) {
         return false;
     }
     std::memset(&sa, 0, sizeof(sa));
     sa.sun_family = AF_UNIX;
+    if (path[0] == '@') {
+        std::memcpy(sa.sun_path, path.c_str() + 1, path.size() - 1);
+        if (out_len) {
+            *out_len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + path.size());
+        }
+        return true;
+    }
     std::memcpy(sa.sun_path, path.c_str(), path.size());
+    if (out_len) {
+        *out_len = static_cast<socklen_t>(sizeof(sa));
+    }
     return true;
 }
 }  // namespace
@@ -333,12 +347,15 @@ int ipc_bind(const std::string& path)
         return -1;
     }
     sockaddr_un sa;
-    if (!fill_un(sa, path)) {
+    socklen_t sl = 0;
+    if (!fill_un(sa, path, &sl)) {
         close_fd(fd);
         return -1;
     }
-    ::unlink(path.c_str());  // 清理残留套接字文件
-    if (::bind(fd, (sockaddr*)&sa, sizeof(sa)) < 0) {
+    if (path[0] != '@') {
+        ::unlink(path.c_str());  // 清理残留套接字文件（抽象套接字无需）
+    }
+    if (::bind(fd, (sockaddr*)&sa, sl) < 0) {
         close_fd(fd);
         return -1;
     }
@@ -347,11 +364,28 @@ int ipc_bind(const std::string& path)
 
 int ipc_bind_auto(std::string& actual_path)
 {
-    char tmpl[64];
-    std::snprintf(tmpl, sizeof(tmpl), "/tmp/yymw_ipc_%d", static_cast<int>(::getpid()));
-    // 追加随机后缀避免同进程多次绑定冲突
+    // 目录优先级：YYMW_IPC_DIR 环境变量 → Android 默认抽象套接字（无 /tmp 可写，
+    // 且规避跨 uid 目录权限）→ 桌面 /tmp。
     static std::uint32_t seq = 0;
-    std::string path = std::string(tmpl) + "_" + std::to_string(seq++);
+    std::string path;
+    const char* env = ::getenv("YYMW_IPC_DIR");
+#if defined(__ANDROID__)
+    const bool use_abstract = !env || !*env;
+#else
+    const bool use_abstract = false;
+#endif
+    if (use_abstract) {
+        path = "@yymw_ipc_" + std::to_string(static_cast<int>(::getpid())) + "_" +
+               std::to_string(seq++);
+    } else if (env && *env) {
+        path = std::string(env) + "/yymw_ipc_" + std::to_string(static_cast<int>(::getpid())) +
+               "_" + std::to_string(seq++);
+    } else {
+        char tmpl[64];
+        std::snprintf(tmpl, sizeof(tmpl), "/tmp/yymw_ipc_%d_%u", static_cast<int>(::getpid()),
+                      seq++);
+        path = tmpl;
+    }
     int fd = ipc_bind(path);
     if (fd >= 0) {
         actual_path = path;
@@ -362,10 +396,11 @@ int ipc_bind_auto(std::string& actual_path)
 bool ipc_sendto(int fd, const std::string& path, const void* buf, std::size_t len)
 {
     sockaddr_un sa;
-    if (!fill_un(sa, path)) {
+    socklen_t sl = 0;
+    if (!fill_un(sa, path, &sl)) {
         return false;
     }
-    ssize_t n = ::sendto(fd, buf, len, MSG_NOSIGNAL, (sockaddr*)&sa, sizeof(sa));
+    ssize_t n = ::sendto(fd, buf, len, MSG_NOSIGNAL, (sockaddr*)&sa, sl);
     return n == static_cast<ssize_t>(len);
 }
 
@@ -382,7 +417,18 @@ int ipc_recvfrom(int fd, void* buf, std::size_t buflen, std::string& from_path, 
     if (n < 0) {
         return (errno == EAGAIN || errno == EINTR) ? 0 : -1;
     }
-    from_path = (sa.sun_family == AF_UNIX) ? std::string(sa.sun_path) : std::string();
+    if (sa.sun_family == AF_UNIX) {
+        const socklen_t base = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path));
+        if (sl > base && sa.sun_path[0] == '\0') {
+            // 抽象命名空间：首字节 NUL，名字自 sun_path[1] 起（还原为 '@' 前缀形式）
+            from_path.assign("@");
+            from_path.append(sa.sun_path + 1, sl - base - 1);
+        } else {
+            from_path = std::string(sa.sun_path);
+        }
+    } else {
+        from_path.clear();
+    }
     return static_cast<int>(n);
 }
 

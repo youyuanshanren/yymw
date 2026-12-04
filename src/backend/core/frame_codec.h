@@ -39,6 +39,7 @@ enum MsgType : std::uint8_t {
 constexpr std::uint32_t kCapShm = 1u;
 constexpr std::uint32_t kCapWs = 2u;
 constexpr std::uint32_t kCapMcast = 4u;
+constexpr std::uint32_t kCapIpc = 8u;  ///< 同机 UDS 数据通道（DESIGN §6.2）
 
 // 传输位（订阅者声明期望通道）
 constexpr std::uint8_t kTransTcp = 1u;
@@ -69,9 +70,11 @@ DecodeStatus decode_frame(const char* data, std::size_t len, std::size_t max_fra
 // ---- 载荷构造/解析 ----
 // HELLO/WELCOME: name_len u8 | name | uuid16 | host_id(u16+bytes) | caps u32 | endpoint(u16+bytes)
 //                 | udp_endpoint(u16+bytes, 可选尾字段, 缺省=空)
+//                 | ipc_endpoint(u16+bytes, 可选尾字段, 缺省=空)  // "ipc/<socket 路径>"
 std::string encode_hello(const std::string& name, const std::string& uuid_hex,
                          const std::string& host_id, std::uint32_t caps,
-                         const std::string& endpoint, const std::string& udp_endpoint = {});
+                         const std::string& endpoint, const std::string& udp_endpoint = {},
+                         const std::string& ipc_endpoint = {});
 struct HelloInfo
 {
     std::string name;
@@ -80,6 +83,7 @@ struct HelloInfo
     std::uint32_t caps = 0;
     std::string endpoint;
     std::string udp_endpoint;  // 对端 UDP 单播通告端点（"udp/ip:port"；空=未启用）
+    std::string ipc_endpoint;  // 对端 UDS 通告端点（"ipc/<路径>"；空=未启用）
 };
 bool decode_hello(const std::string& p, HelloInfo& out);
 

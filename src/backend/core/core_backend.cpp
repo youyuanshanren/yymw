@@ -26,6 +26,7 @@
 #include "shm_plane.h"
 #include "topic_registry.h"
 #include "transport/datagram_transport.h"
+#include "transport/ipc_transport.h"
 #include "transport/tcp_transport.h"
 #include "yyshm/pool.h"
 #include "yymw/rpc_result.h"
@@ -83,6 +84,7 @@ struct CoreBackend::Impl
     core::AclEngine acl;  // 白/黑名单运行时判定（DESIGN §12；initialize 时 configure）
     std::unique_ptr<core::TcpTransport> tcp;
     std::unique_ptr<core::DatagramTransport> udp;  // BestEffort 数据报通道（M2；enable_udp 时创建）
+    std::unique_ptr<core::IpcTransport> ipc;       // 同机 UDS 数据通道（net.ipc_mode=uds 时创建）
     std::unique_ptr<core::QosScheduler> qos;       // 生效 QoS 解析（通道选择依据）
     std::unique_ptr<core::ShmPlane> shm;           // 同机零拷贝数据面（M3）
     std::unique_ptr<core::Router> router;
@@ -191,6 +193,18 @@ struct CoreBackend::Impl
         return it != peers.end() && it->second.host_id == ctx.host_id;
     }
 
+    // 同机对端且双方均通告 UDS 能力 → 该对端的数据帧优先走 UDS 通道（DESIGN §6.2）。
+    [[nodiscard]] bool ipc_ready_for(const std::string& node_id)
+    {
+        if (!ipc) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lk(peers_m);
+        auto it = peers.find(node_id);
+        return it != peers.end() && it->second.host_id == ctx.host_id &&
+               (it->second.caps & core::kCapIpc) != 0;
+    }
+
     // 零拷贝发布：同机远端发送描述符帧，异机远端（fallback_copy）发送字节拷贝，
     // 本进程内订阅直接 attach 投递。返回是否至少送达一路。DESIGN §7。
     bool route_publish_shm(const std::string& topic, ShmBuffer& buf)
@@ -213,15 +227,13 @@ struct CoreBackend::Impl
         const std::string shm_frame = core::encode_frame(f);
 
         // 2) 异机远端：回退拷贝（对端无法 attach 本机的 POSIX 段）。
-        Frame c;
-        c.type = core::MSG_DATA;
-        c.seq = seq;
-        c.topic = topic;
-        c.payload = core::encode_data_payload(ctx.uuid_hex, p, len);
-        const std::string copy_frame = core::encode_frame(c);
+        // 仅当确实存在非 SHM 对端时才构造 copy_frame（整帧 memcpy + CRC32），
+        // 同机全 SHM 场景直接跳过，避免每帧白算 4MB 无效帧。
         const bool fallback = config.shm.fallback_copy;
 
         auto peers_list = reg.peers_matching(topic);
+        std::string copy_frame;
+        bool copy_frame_ready = false;
         for (auto& peer : peers_list) {
             // 同机且对端通告 kCapShm → 仅搬运描述符；否则（异机或同机不支持
             // SHM）在 fallback_copy 开启时回退拷贝。
@@ -234,11 +246,27 @@ struct CoreBackend::Impl
                     use_shm = true;
                 }
             }
+            // 同机对端描述符/拷贝帧优先走 UDS（DESIGN §6.2），失败回退 TCP。
             if (use_shm) {
+                if (ipc_ready_for(peer) && ipc->send_to_node(peer, shm_frame)) {
+                    continue;
+                }
                 if (tcp) {
                     tcp->send_to_node(peer, shm_frame);
                 }
             } else if (fallback) {
+                if (!copy_frame_ready) {
+                    Frame c;
+                    c.type = core::MSG_DATA;
+                    c.seq = seq;
+                    c.topic = topic;
+                    c.payload = core::encode_data_payload(ctx.uuid_hex, p, len);
+                    copy_frame = core::encode_frame(c);
+                    copy_frame_ready = true;
+                }
+                if (ipc_ready_for(peer) && ipc->send_to_node(peer, copy_frame)) {
+                    continue;
+                }
                 if (tcp) {
                     tcp->send_to_node(peer, copy_frame);
                 }
@@ -304,7 +332,7 @@ struct CoreBackend::Impl
 
     void on_peer_up(const std::string& node_id, const std::string& name, const std::string& host_id,
                     std::uint32_t caps, const std::string& endpoint, const std::string& remote_ip,
-                    const std::string& udp_endpoint)
+                    const std::string& udp_endpoint, const std::string& ipc_endpoint)
     {
         // 连接层 ACL（DESIGN §12 生效点 2）：节点名 + 来源 IP 校验，拒绝即关闭。
         if (!acl.allow_peer(name, remote_ip)) {
@@ -326,6 +354,11 @@ struct CoreBackend::Impl
         }
         // 依据 HELLO 通告的 UDP 端点登记数据报对端地址（通告 IP 为通配时用 TCP 远端 IP 兜底）。
         register_udp_peer(node_id, udp_endpoint, remote_ip);
+        // 同机且对端通告 UDS 端点 → 登记 IPC 对端（后续数据帧走 UDS，DESIGN §6.2）。
+        if (ipc && host_id == ctx.host_id && (caps & core::kCapIpc) != 0 &&
+            !ipc_endpoint.empty()) {
+            ipc->add_peer(node_id, strip_scheme(ipc_endpoint));
+        }
         // 建连后重放本机订阅，保证"订阅先于/晚于建连"竞态均可组网（DESIGN §13.3）
         replay_subs_to(node_id);
         // 建连后向新对端通告本机全部 RPC 服务（DESIGN §8/§13.3）
@@ -362,6 +395,9 @@ struct CoreBackend::Impl
         }
         if (udp) {
             udp->remove_peer(node_id);  // 不再向已断开的对端发数据报
+        }
+        if (ipc) {
+            ipc->remove_peer(node_id);  // 同步摘除 UDS 对端登记
         }
         bool known = false;
         PeerRuntime pr;
@@ -968,13 +1004,32 @@ bool CoreBackend::initialize()
         }
     }
 
+    // 同机 UDS 数据通道（DESIGN §6.2 IPC）：net.ipc_mode=="uds"（默认）时启用。
+    // 必须先于 TCP 建连：HELLO 握手要通告本机 socket 路径。绑定失败 → 退回 TCP 回环。
+    if (I.config.net.ipc_mode == "uds") {
+#if !defined(_WIN32)
+        I.ipc = std::make_unique<core::IpcTransport>(I.ctx);
+        I.ipc->set_frame_sink([this](const std::string& node, Frame& f) {
+            pimpl_->on_frame(node, f, "ipc");
+        });
+        std::string bound;
+        if (I.ipc->open(I.config.net.ipc_path, &bound)) {
+            I.ctx.ipc_path = bound;
+            I.ctx.caps |= core::kCapIpc;  // HELLO 通告 UDS 能力与端点
+        } else {
+            YYMW_CORE_LOG(1, "core backend: ipc bind failed, local data falls back to tcp");
+            I.ipc.reset();
+        }
+#endif
+    }
+
     I.tcp = std::make_unique<core::TcpTransport>(I.ctx);
     I.tcp->set_handlers(
         [this](const std::string& node, Frame& f) { pimpl_->on_frame(node, f, "tcp"); },
         [this](const std::string& node, const std::string& name, const std::string& host,
                std::uint32_t caps, const std::string& ep, const std::string& remote_ip,
-               const std::string& udp_ep) {
-            pimpl_->on_peer_up(node, name, host, caps, ep, remote_ip, udp_ep);
+               const std::string& udp_ep, const std::string& ipc_ep) {
+            pimpl_->on_peer_up(node, name, host, caps, ep, remote_ip, udp_ep, ipc_ep);
         },
         [this](const std::string& node) { pimpl_->on_peer_down(node); });
 
@@ -997,6 +1052,12 @@ bool CoreBackend::initialize()
     I.router = std::make_unique<core::Router>(I.ctx, I.reg, I.dedup, I.exec, *I.tcp);
     // 启用 BestEffort 数据报次级通道（若 udp 可用）
     I.router->set_besteffort_channel(I.udp.get(), I.qos.get());
+    // 启用同机 UDS 数据通道（若可用）：同机对端 DATA 帧优先走 UDS
+    if (I.ipc) {
+        I.router->set_local_channel(I.ipc.get(), [this](const std::string& node) {
+            return pimpl_->ipc_ready_for(node);
+        });
+    }
 
     // 静态连接目标：connect_endpoint（对端 publish/listen 端点）
     std::string conn = strip_scheme(I.config.connect_endpoint);
@@ -1053,6 +1114,9 @@ void CoreBackend::shutdown()
     if (I.udp) {
         I.udp->shutdown();  // 停数据报接收线程
     }
+    if (I.ipc) {
+        I.ipc->shutdown();  // 停 UDS 接收线程并清理 socket 文件
+    }
     I.exec.stop();  // 再停回调池
     // 停 RPC 客户端派发（数据面已关，不会再有应答；余量按 TransportError 结算）。
     if (I.rpc_disp) {
@@ -1065,6 +1129,9 @@ void CoreBackend::shutdown()
     }
     if (I.udp) {
         I.udp.reset();
+    }
+    if (I.ipc) {
+        I.ipc.reset();
     }
     if (I.qos) {
         I.qos->shutdown();
@@ -1313,6 +1380,10 @@ NodeStats CoreBackend::stats() const
     if (pimpl_->udp) {
         s.udp_sent = pimpl_->udp->sent_frames();
         s.udp_recv = pimpl_->udp->recv_frames();
+    }
+    if (pimpl_->ipc) {
+        s.ipc_sent = pimpl_->ipc->sent_frames();
+        s.ipc_recv = pimpl_->ipc->recv_frames();
     }
     if (pimpl_->shm) {
         s.shm_published = pimpl_->shm->published();

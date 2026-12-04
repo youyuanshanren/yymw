@@ -29,6 +29,15 @@ std::string udp_endpoint_of(const NodeContext& ctx)
     return "udp/" + (ctx.listen_ip.empty() ? std::string("0.0.0.0") : ctx.listen_ip) + ":" +
            std::to_string(ctx.udp_port);
 }
+
+// UDS 通告端点：未启用（ipc_path 空）时为空串（不通告）。'@' 前缀 = 抽象套接字。
+std::string ipc_endpoint_of(const NodeContext& ctx)
+{
+    if (ctx.ipc_path.empty()) {
+        return {};
+    }
+    return "ipc/" + ctx.ipc_path;
+}
 }  // namespace
 
 TcpTransport::TcpTransport(NodeContext& ctx) : ctx_(ctx) {}
@@ -93,7 +102,7 @@ void TcpTransport::accept_loop()
         h.type = MSG_HELLO;
         h.payload = encode_hello(ctx_.name, ctx_.uuid_hex, ctx_.host_id, ctx_.caps,
                                  local_endpoint(ctx_.listen_ip, listen_port_),
-                                 udp_endpoint_of(ctx_));
+                                 udp_endpoint_of(ctx_), ipc_endpoint_of(ctx_));
         p->hello_sent = send_frame(p, h);
         add_thread(std::thread(&TcpTransport::reader_loop, this, p));
     }
@@ -121,7 +130,7 @@ void TcpTransport::connect(const std::string& ip, std::uint16_t port)
                 h.type = MSG_HELLO;
                 h.payload = encode_hello(ctx_.name, ctx_.uuid_hex, ctx_.host_id, ctx_.caps,
                                           local_endpoint(ctx_.listen_ip, listen_port_),
-                                          udp_endpoint_of(ctx_));
+                                          udp_endpoint_of(ctx_), ipc_endpoint_of(ctx_));
                 send_frame(p, h);
                 add_thread(std::thread(&TcpTransport::reader_loop, this, p));
                 return;
@@ -212,6 +221,7 @@ void TcpTransport::reader_loop(std::shared_ptr<Peer> p)
                                 p->host_id = hi.host_id;
                                 p->caps = hi.caps;
                                 p->udp_endpoint = hi.udp_endpoint;
+                                p->ipc_endpoint = hi.ipc_endpoint;
                                 p->counted = true;
                                 by_node_[hi.uuid_hex] = p;
                                 promote = true;
@@ -231,13 +241,14 @@ void TcpTransport::reader_loop(std::shared_ptr<Peer> p)
                                 h.payload = encode_hello(ctx_.name, ctx_.uuid_hex, ctx_.host_id,
                                                          ctx_.caps,
                                                          local_endpoint(ctx_.listen_ip, listen_port_),
-                                                         udp_endpoint_of(ctx_));
+                                                         udp_endpoint_of(ctx_),
+                                                         ipc_endpoint_of(ctx_));
                                 send_frame(p, h);
                                 p->hello_sent = true;
                             }
                             if (up_) {
                                 up_(p->node_id, p->name, p->host_id, p->caps, hi.endpoint,
-                                    p->remote_ip, p->udp_endpoint);
+                                    p->remote_ip, p->udp_endpoint, p->ipc_endpoint);
                             }
                         } else if (!p->alive.load()) {
                             pal::close_fd(p->fd);
@@ -267,7 +278,7 @@ void TcpTransport::on_established(std::shared_ptr<Peer> p)
 {
     if (up_ && p->counted) {
         up_(p->node_id, p->name, p->host_id, p->caps, local_endpoint("0.0.0.0", listen_port_),
-            p->remote_ip, p->udp_endpoint);
+            p->remote_ip, p->udp_endpoint, p->ipc_endpoint);
     }
 }
 

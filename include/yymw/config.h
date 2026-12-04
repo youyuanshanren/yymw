@@ -186,6 +186,23 @@ struct YYMW_API NetConfig
 
     /// 单帧最大字节数（畸形长度头防护）
     std::uint32_t max_frame_bytes = 64u << 20;
+
+    /// 同机进程间数据通道模式（core backend；zenoh 后端忽略）：
+    ///   "uds"（默认）= 同机对端数据帧走 Unix domain socket（控制面/发现仍走 TCP）；
+    ///   其他值（如 "tcp"/"off"）= 关闭 UDS 通道，同机对端数据走 TCP 回环（旧行为）。
+    std::string ipc_mode = "uds";
+
+    /// UDS 绑定路径；空 = 自动生成。自动路径目录优先级：YYMW_IPC_DIR 环境变量 →
+    /// Android 默认抽象命名空间套接字（"@" 前缀，无目录权限问题）→ 桌面 /tmp。
+    /// 显式路径以 '@' 开头 = Linux 抽象命名空间套接字。
+    std::string ipc_path;
+
+    /// UDS 数据通道接收缓冲字节数（SO_RCVBUF，默认 4MB）；0 = 用系统默认。
+    /// 大帧分块突发（≥8KB/块）场景建议加大，避免对端缓冲溢出导致 sendto 失败。
+    std::uint32_t ipc_rcvbuf_bytes = 4u << 20;
+
+    /// UDS 数据通道发送缓冲字节数（SO_SNDBUF，默认 4MB）；0 = 用系统默认。
+    std::uint32_t ipc_sndbuf_bytes = 4u << 20;
 };
 
 /************************************************************************

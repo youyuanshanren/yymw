@@ -107,7 +107,8 @@ DecodeStatus decode_frame(const char* data, std::size_t len, std::size_t max_fra
 
 std::string encode_hello(const std::string& name, const std::string& uuid_hex,
                          const std::string& host_id, std::uint32_t caps,
-                         const std::string& endpoint, const std::string& udp_endpoint)
+                         const std::string& endpoint, const std::string& udp_endpoint,
+                         const std::string& ipc_endpoint)
 {
     std::string s;
     put_str(s, name);
@@ -116,6 +117,7 @@ std::string encode_hello(const std::string& name, const std::string& uuid_hex,
     put_u32le(s, caps);
     put_str(s, endpoint);
     put_str(s, udp_endpoint);
+    put_str(s, ipc_endpoint);
     return s;
 }
 
@@ -141,10 +143,14 @@ bool decode_hello(const std::string& p, HelloInfo& out)
     if (!get_str(p, off, out.endpoint)) {
         return false;
     }
-    // udp_endpoint 为可选尾字段：旧对端可能不携带，缺失时保持空（向后兼容）
+    // udp_endpoint / ipc_endpoint 为可选尾字段：旧对端可能不携带，缺失时保持空（向后兼容）
     out.udp_endpoint.clear();
     if (off < p.size()) {
         (void)get_str(p, off, out.udp_endpoint);
+    }
+    out.ipc_endpoint.clear();
+    if (off < p.size()) {
+        (void)get_str(p, off, out.ipc_endpoint);
     }
     return true;
 }

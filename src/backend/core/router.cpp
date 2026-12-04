@@ -107,6 +107,10 @@ bool Router::route_publish(const std::string& topic, const void* data, std::size
                     sent_dgram_.fetch_add(1, std::memory_order_relaxed);
                 }
             }
+            // 同机对端优先走 UDS 通道（DESIGN §6.2），失败回退可靠通道 TCP。
+            if (!ok && local_ && pick_local_ && pick_local_(peer)) {
+                ok = local_->send_to_node(peer, bytes);
+            }
             if (!ok) {
                 ok = net_.send_to_node(peer, bytes);
             }

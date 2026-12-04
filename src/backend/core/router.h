@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -37,6 +38,14 @@ public:
     {
         dgram_ = dgram;
         qos_ = qos;
+    }
+
+    /// 配置同机数据通道（UDS，DESIGN §6.2）：pick(node_id) 返回 true 的对端，
+    /// DATA 帧优先走 local 通道，发送失败回退可靠通道 net。local/pick 均可空。
+    void set_local_channel(ITransport* local, std::function<bool(const std::string&)> pick)
+    {
+        local_ = local;
+        pick_local_ = std::move(pick);
     }
 
     /// 发布一条精确主题消息：本机匹配订阅直接投递，远端订阅者经传输发送。
@@ -77,6 +86,8 @@ private:
     ITransport& net_;
     ITransport* dgram_ = nullptr;   // BestEffort 次级通道（UDP/组播；空=不启用）
     QosScheduler* qos_ = nullptr;   // 生效 QoS 解析（空=全部按可靠处理）
+    ITransport* local_ = nullptr;   // 同机 UDS 数据通道（空=不启用）
+    std::function<bool(const std::string&)> pick_local_;  // 对端是否走 UDS
 
     std::atomic<std::uint64_t> out_seq_{0};
     std::atomic<std::uint64_t> delivered_{0};

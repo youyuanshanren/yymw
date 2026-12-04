@@ -15,6 +15,7 @@ struct NodeContext
     std::uint32_t caps = 0; // 能力位（kCap* ）
     std::uint16_t tcp_port = 0;  // 实际 TCP 监听端口（0=未启用）
     std::uint16_t udp_port = 0;  // 实际 UDP 绑定端口（0=未启用）
+    std::string ipc_path;        // 本节点 UDS 绑定路径（空=未启用，经 HELLO 通告）
     std::string listen_ip = "0.0.0.0";
     std::uint32_t pid = 0;
 

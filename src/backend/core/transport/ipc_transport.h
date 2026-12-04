@@ -36,7 +36,9 @@ public:
 
     bool send_to_node(const std::string& node_id, const std::string& bytes) override;
     TransportKind kind() const override { return TransportKind::Ipc; }
-    bool is_reliable() const override { return false; }
+    // AF_UNIX 本机数据报不丢包；对端接收缓冲满时 sendto 报错，按发送失败处理
+    //（上层计丢帧/回退 TCP），因此视为可靠通道。
+    bool is_reliable() const override { return true; }
     void shutdown() override;
 
     [[nodiscard]] std::uint64_t sent_frames() const { return sent_frames_.load(); }

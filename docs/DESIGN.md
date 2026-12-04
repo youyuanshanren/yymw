@@ -221,7 +221,7 @@
 |---|---|---|
 | 同进程 | — | 直接入回调队列（仍统一走队列，保证保序与线程约束） |
 | 同机（host_id 相同）且声明 SHM 能力且消息 ≥ threshold | 共享内存域可达 | 写 ShmRing 一次，**所有同机读者共享同一 slot**（引用计数 = 读者数） |
-| 同机但不支持 SHM / 消息小于 threshold | — | IPC（Unix domain socket）或回环 TCP，可靠 |
+| 同机但不支持 SHM / 消息小于 threshold | — | IPC（Unix domain socket，`net.ipc_mode` 默认开启，`"tcp"` 可切回回环 TCP），可靠 |
 | 远端，QoS = Reliable | tcp/ws 可用 | TCP（默认）或 WebSocket，按 priority 入可靠队列 |
 | 远端，QoS = BestEffort | udp 可用 | UDP 单播；若多个远端订阅者同属一个组播组 → **组播只发一次** |
 | 远端，QoS = BestEffort 且 topic 配置 broadcast | — | UDP 广播 |
@@ -281,7 +281,7 @@
 - **MulticastTransport**：`IP_ADD_MEMBERSHIP` 加入组；**发送/接收都必须显式绑定网卡**（`IP_MULTICAST_IF` + bind 到接口地址），多网卡机器上否则走默认路由网卡导致"本机通、跨机不通"（§13.4）。
 - **BroadcastTransport**：`SO_BROADCAST` + 定向广播地址（如 `192.168.42.255`），比 `255.255.255.255` 在双网卡下更可控。
 - **WsTransport**：RFC6455 最小实现（SHA1/base64 握手、二进制帧）；面向本中间件节点互联，不承诺浏览器兼容。**读路径必须先消费本地累积缓冲再 recv**（实测教训，§13.5）。
-- **IpcTransport**：Unix domain socket（Linux/Android/QNX），同机可靠小消息通道；Windows 用命名管道。
+- **IpcTransport**：Unix domain socket（Linux/Android/QNX），同机可靠数据通道；Windows 用命名管道。`net.ipc_mode="uds"`（默认）时启用：HELLO 通告端点 + `kCapIpc` 能力，同机对端数据帧（DATA/SHM 描述符）优先走 UDS，发送失败回退 TCP；收发缓冲由 `net.ipc_rcvbuf_bytes / ipc_sndbuf_bytes` 配置（默认 4MB，0=系统默认）；支持 `'@'` 前缀抽象命名空间套接字（Android 跨 uid 场景）。
 
 ### 6.3 线程模型
 
@@ -447,7 +447,11 @@
     "connect_retry_ms": 30000,
     "keepalive_ms": 1000,
     "peer_timeout_ms": 5000,
-    "rcvbuf_bytes": 4194304
+    "rcvbuf_bytes": 4194304,
+    "ipc_mode": "uds",               // 同机数据通道："uds"（默认）| "tcp"/"off" 关闭 UDS 走 TCP 回环
+    "ipc_path": "",                  // UDS 绑定路径；空=自动（YYMW_IPC_DIR → Android 抽象套接字 → /tmp）；"@" 前缀=抽象套接字
+    "ipc_rcvbuf_bytes": 4194304,     // UDS 接收缓冲 SO_RCVBUF；0=系统默认
+    "ipc_sndbuf_bytes": 4194304      // UDS 发送缓冲 SO_SNDBUF；0=系统默认
   },
   "discovery": {
     "enabled": true,

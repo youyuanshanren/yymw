@@ -12,6 +12,7 @@ set(YYMW_TEST_LIST
     test_config_ext
     test_pubsub_datagram_e2e
     test_pubsub_be_e2e
+    test_pubsub_ipc_e2e
     test_pubsub_shm_e2e
     test_crash_reap
     test_discovery_e2e

@@ -569,7 +569,8 @@ void apply_chunked(const Json& root, ChunkedConfig& c)
 }
 
 // "net": { interfaces:[...], tcp_listen, enable_udp, enable_ws,
-//          connect_retry_ms, keepalive_ms, peer_timeout_ms, rcvbuf_bytes, max_frame_bytes }
+//          connect_retry_ms, keepalive_ms, peer_timeout_ms, rcvbuf_bytes, max_frame_bytes,
+//          ipc_mode, ipc_path }
 void apply_net(const Json& root, NetConfig& n)
 {
     const Json* obj = root.get("net");
@@ -585,6 +586,10 @@ void apply_net(const Json& root, NetConfig& n)
     read_u32(*obj, "peer_timeout_ms", n.peer_timeout_ms);
     read_u32(*obj, "rcvbuf_bytes", n.rcvbuf_bytes);
     read_u32(*obj, "max_frame_bytes", n.max_frame_bytes);
+    read_string(*obj, "ipc_mode", n.ipc_mode);
+    read_string(*obj, "ipc_path", n.ipc_path);
+    read_u32(*obj, "ipc_rcvbuf_bytes", n.ipc_rcvbuf_bytes);
+    read_u32(*obj, "ipc_sndbuf_bytes", n.ipc_sndbuf_bytes);
 }
 
 // "registry": { enabled, segment_name, max_nodes, heartbeat_ms, dead_ms }
