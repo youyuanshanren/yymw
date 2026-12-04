@@ -1,5 +1,9 @@
 # 04 组播自动发现（不填 IP，只按 topic 连接）
 
+> 适用范围：**仅 zenoh 后端**（`YYMW_TRANSPORT=zenoh`）。nng 后端无组播 scouting，
+> 用「周期信标 + 租约（beacon + lease）」在 yymw 内补齐发现与掉线检测，配置见
+> [`09-standard-config.md`](09-standard-config.md) 的 `discovery{}`，设计见 [`08-selfbuilt-registry-design.md`](08-selfbuilt-registry-design.md)。
+
 ## 1. 结论
 
 PC（zenohc / Rust）与 Android（zenoh-pico）**可以不写对端 IP、只靠 zenoh 标准组播 scouting 自动发现并通信**。

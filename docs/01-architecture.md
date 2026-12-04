@@ -10,8 +10,8 @@
 │   Middleware / Publisher / Subscriber / RpcServer / RpcClient          │
 │   Message / ShmBuffer / Config(含 ShmConfig)                           │
 ├──────────────────────────────────────────────────────────────────────┤
-│ zenoh 后端适配层（只用 zenoh-cpp 公共 API）                             │
-│   ZenohBackend / ZenohPublisher / ZenohSubscriber                      │
+│ 后端适配层（可插拔：zenoh / nng，编译期单选 YYMW_TRANSPORT）             │
+│   IBackendManager 接口；ZenohBackend / NngBackend 各一实现               │
 │   ┌────────────────┬──────────────────┬─────────────────────────────┐ │
 │   │ NativeShmStrategy│ ExternalShmStrategy│ CopyStrategy（兜底）      │ │
 │   │  zenoh-c 原生 SHM│ 自研段 + 描述符   │ 普通字节                  │ │
@@ -20,23 +20,27 @@
 │ yyshm 共享内存抽象层                                                     │
 │   Provider / Attacher / Segment / Descriptor / Registry                │
 │   FdChannel / EventNotifier / CacheOps / Allocator / RefCount          │
+│   PooledProvider / PooledAttacher（池化 + holder-PID 崩溃回收）          │
 ├──────────────────────────────────────────────────────────────────────┤
 │ 平台实现                                                                │
 │   POSIX(/dev/shm) │ Android(memfd) │ QNX(/dev/shmem,tymem) │ Win32(命名映射) │ 定制 │
 ├──────────────────────────────────────────────────────────────────────┤
-│ 传输：zenoh-c(Rust) 或 zenoh-pico(C)，统一走 zenoh-cpp 头文件            │
+│ 传输：zenoh-c(Rust) / zenoh-pico(C) / nng(C)，统一走 IBackendManager     │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
 设计原则：
 
-1. **通信层不出现 zenoh 类型**：`include/yymw` 全部 PIMPL，zenoh 头文件只在 `src/backend/zenoh` 内。
-2. **SHM 层不出现 zenoh 类型**：`yyshm` 只描述“段、偏移、长度、协议、fd、事件”。
+1. **通信层不出现后端类型**：`include/yymw` 全部 PIMPL，zenoh 头只在 `src/backend/zenoh`、
+   nng 头只在 `src/backend/nng` 内。
+2. **SHM 层不出现后端类型**：`yyshm` 只描述“段、偏移、长度、协议、fd、事件”。
 3. **后端适配层是唯一知道两者如何拼接的地方**。
-4. **默认 zenoh + 注入式扩展**：仓库只内置 zenoh 后端；第三方传输实现
-   `IBackendManager`（`include/yymw/backend.h`）后注入 `Middleware`，第三方共享内存
-   实现 `Provider`/`Attacher` 后经 `cfg.shm.custom_provider/custom_attacher` 注入。
-   不再使用「工厂 + 后端枚举/字符串」选择机制，适配层完全由外部维护。
+4. **可插拔后端 + 编译期单选**：仓库内置 zenoh 与 nng 两个后端，均实现
+   `IBackendManager`（`include/yymw/backend.h`）。发布版通过 CMake
+   `YYMW_TRANSPORT=zenoh|nng` **编译期选定唯一后端**：`libyymw.so` 里只编进一个，
+   应用与配置文件都不感知、不选择后端（详见 `docs/09-standard-config.md`）。
+   第三方传输仍可实现 `IBackendManager` 注入 `Middleware`；第三方共享内存经
+   `cfg.shm.custom_provider/custom_attacher` 注入。
 
 ## 2. 平台与后端矩阵
 
@@ -143,10 +147,11 @@ Publisher                                        Subscriber
 
 | 能力 | libmw | yymw |
 | --- | --- | --- |
-| 后端 | 仅 Zenoh | 默认 zenoh（zenohc / zenohpico）；自定义传输经 `IBackendManager` 注入 |
+| 后端 | 仅 Zenoh | 内置 zenoh（zenohc / zenohpico）+ nng 两个后端，编译期 `YYMW_TRANSPORT` 单选；第三方仍可 `IBackendManager` 注入 |
 | 零拷贝 | `std::string` 所有权转移，仍是一次堆拷贝 | 真 SHM；`borrow()` 直接写段 |
 | 接收回调 | `(const uint8_t*, size_t, sender)` | `(const Message&)`，可持有段引用 |
-| 配置 | 后端、端点、可靠性 | 增加 `ShmConfig`（含厂商 SHM 注入字段） |
+| 配置 | 后端、端点、可靠性 | 标准配置文件 `docs/09`（`schema_version` + 分组）；增加 `ShmConfig`、`DiscoveryConfig` |
+| 发现/掉线 | 依赖 zenoh | zenoh 走 scouting/liveliness；nng 走 beacon + lease（yymw 内实现） |
 | 平台 | Windows/Linux | Linux / QNX / Android / Windows |
 | RPC | 有 | 保留，SHM 只作用于 pub/sub 数据面 |
 

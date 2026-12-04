@@ -141,6 +141,9 @@ public:
         FdChannelOptions opts;
         opts.address = cfg.fd_channel_address;
         opts.uuid = cfg.name_prefix + "-ashmem-" + std::to_string(static_cast<long>(::getpid()));
+        // 默认只允许同 uid 的进程来取 fd；跨 uid 协作（root 发布 + apk 订阅）
+        // 必须由 provider 显式放开，否则对端 attach 会拿到 Denied
+        opts.verify_peer = !cfg.allow_any_peer_uid;
         std::string actual;
         fd_channel_ = FdChannel::create_server(opts, &actual, err);
         if (!fd_channel_) {

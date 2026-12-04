@@ -174,7 +174,10 @@ ioctl/mmap/门铃）→ `cfg.shm.custom_provider/custom_attacher` 注入 → 默
 
 | 选项 | 默认 | 说明 |
 | --- | --- | --- |
-| `YYMW_BACKEND` | 自动 | `zenohc` / `zenohpico`，按平台自动选择（Android/QNX→pico，其余→zenohc） |
+| `YYMW_TRANSPORT` | `zenoh` | **编译期单选后端**：`zenoh` / `nng`。发布版只编进一个，应用与配置不感知。选 `nng` 时 core 直接编 `backend/nng` 并链 libnng，不再依赖 zenoh-c（见 §2.11） |
+| `YYMW_BACKEND` | 自动 | zenoh 后端 flavor：`zenohc` / `zenohpico`（仅 `YYMW_TRANSPORT=zenoh` 时有意义） |
+| `YYMW_NNG_INCLUDE_DIR` | 自动 | nng 头目录（含 `nng/nng.h`） |
+| `YYMW_NNG_LIBRARY` | 自动 | 要链接的 `libnng`（共享 libyymw.so 需 **PIC** 版静态库） |
 | `YYMW_BUILD_SHARED` | `ON` | 动态库 / 静态库 |
 | `YYMW_SHM_ONLY` | `OFF` | 只构建共享内存层（不依赖 zenoh），QNX / Windows 编译性检查 |
 | `ZENOH_CPP_PREFER_STATIC` | `ON` | zenoh 静态优先链接，OFF 退回动态（见 §2.9） |
@@ -471,6 +474,33 @@ ctest --test-dir build-win --output-on-failure
 | QNX | `libyymw.so` | 默认静态包含 `libzenohpico.a`；`libc.so.5`、`libsocket`（AF_UNIX） |
 | Windows | `yymw_shm.lib`（shm-only）/ `yymw.lib`（全量） | `kernel32`；全量另需自备 `zenoh-c/win-x64` 预编译 |
 
+### 2.11 nng 后端（编译期单选，PC / Android 已验证）
+
+发布 nng 单后端版：`YYMW_TRANSPORT=nng`，core 直接编入 `backend/nng/nng_backend.cpp`
+并链 `libnng`，产物**不依赖 zenoh-c**（`ldd libyymw.so` 无 zenoh）。
+
+```bash
+# 先编一个 PIC 版 nng 静态库（共享 libyymw.so 必需 -fPIC）
+cmake -S nng -B nng/build-pc-pic -G Ninja -DBUILD_SHARED_LIBS=OFF \
+      -DBUILD_STATIC_LIBS=ON -DNNG_TESTS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+cmake --build nng/build-pc-pic
+
+# 再编 yymw（nng 后端）
+cmake -S . -B build-nng -DYYMW_TRANSPORT=nng \
+      -DYYMW_NNG_INCLUDE_DIR=<nng>/include \
+      -DYYMW_NNG_LIBRARY=<nng>/build-pc-pic/libnng.a \
+      -DYYMW_BUILD_TESTS=ON
+cmake --build build-nng
+```
+
+要点：
+- **PIC 必需**：非 PIC 的 `libnng.a` 链进共享库会报
+  `relocation R_X86_64_PC32 ... recompile with -fPIC`。arm64/Android NDK 默认即位置无关。
+- **端点自动转换**：配置里写 zenoh 风格 `tcp/host:port` 即可，nng 后端内部转 `tcp://host:port`。
+- **发现/掉线**：nng 无组播 scouting，靠 `discovery`（beacon + lease）在 yymw 内补齐，见 `docs/09`。
+- **SHM 面**：nng 后端当前 `allocate_shm` 回退堆拷贝（传输面纯 nng）；接 yyshm 零拷贝为后续项，见 `docs/08`。
+- Android 用 `build-android/libnng.a`（NDK r27d，arm64-v8a）。
+
 ---
 
 ## 3. 测试矩阵
@@ -482,7 +512,8 @@ ctest --test-dir build-win --output-on-failure
 | `test_descriptor` | 序列化/反序列化、版本兼容、非法 magic/长度拒绝 |
 | `test_refcount` | 多线程 + 多进程 retain/release、generation ABA、last-release 回收 |
 | `test_allocator` | bump 回绕、free list 各档位、并发分配、碎片化 |
-| `test_pool_header` | 池段布局、slot 元数据、复用与回收 |
+| `test_pool_header` | 池段布局、slot 元数据、复用与回收、holder-PID 记录（v2） |
+| `test_crash_reap` | 订阅者崩溃（SIGKILL）后 reaper 经 `kill(pid,0)` 探活代理释放 slot 引用（POSIX 平台） |
 | `test_fd_channel` | `SCM_RIGHTS` 传 fd、超时、peer uid 校验、fd 上限（POSIX 平台；Windows 跳过） |
 | `test_win32_shm` | Win32 bootstrap → allocate → 按名 attach → 数据一致 → refcount（仅 Windows） |
 

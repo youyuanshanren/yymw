@@ -74,10 +74,12 @@ public:
     [[nodiscard]] std::unique_ptr<Publisher> create_publisher(const std::string& topic);
 
     [[nodiscard]] std::unique_ptr<Subscriber> create_subscriber(const std::string& topic,
-                                                                Subscriber::MessageHandler handler);
+                                                                 Subscriber::MessageHandler handler,
+                                                                 const std::string& connect_endpoint = {});
 
     [[nodiscard]] std::unique_ptr<Subscriber> create_subscriber(const std::string& topic,
-                                                                Subscriber::LegacyHandler handler);
+                                                                 Subscriber::LegacyHandler handler,
+                                                                 const std::string& connect_endpoint = {});
 
     [[nodiscard]] std::unique_ptr<RpcServer> create_rpc_server(
         const std::string& service, std::function<std::string(const std::string&)> handler);
@@ -85,10 +87,22 @@ public:
     [[nodiscard]] std::unique_ptr<RpcClient> create_rpc_client(const std::string& service);
 
     // ------------------------------------------------------------------
-    // 节点发现
+    // 节点发现（能力取决于后端：nng 支持；zenoh 当前返回 false）
     // ------------------------------------------------------------------
+
+    /// 开启发现。metadata 为本节点通告的业务元数据（视频格式等，中间件不解析）。
+    /// on_alive：对端上线 / 重连后重新通告 / metadata 变化；
+    /// on_dead ：对端掉线，PeerInfo::reason 区分连接断开与租约超时（静默掉线）。
+    /// 回调在后端内部线程触发，不要在回调里阻塞或调用 disable_discovery。
+    bool enable_discovery(const std::string& metadata, PeerAliveHandler on_alive,
+                          PeerDeadHandler on_dead);
+
+    /// 兼容签名：只关心对端 node_id 的场合（metadata 通告为空）
     bool enable_discovery(std::function<void(const std::string&)> on_alive,
                           std::function<void(const std::string&)> on_dead);
+
+    /// 更新本节点通告的 metadata（下一个信标生效）
+    bool update_discovery_metadata(const std::string& metadata);
 
     void disable_discovery();
 

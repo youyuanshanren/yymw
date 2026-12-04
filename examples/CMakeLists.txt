@@ -40,3 +40,10 @@ target_link_libraries(yymw_file_sub PRIVATE yymw::yymw)
 # zenoh 组播发现验证（peer 模式，无 connect/listen，只靠 topic + 组播 scouting）
 add_executable(yymw_mcast_discovery mcast_discovery.cpp)
 target_link_libraries(yymw_mcast_discovery PRIVATE yymw::yymw)
+
+# 端到端传输演示（后端无感：nng=编译期单选 core；zenoh 构建时同样可跑）。
+# 验证上层 API 不改即可跑大帧 + RPC + 发现/掉线，后端由 YYMW_TRANSPORT 决定。
+if(YYMW_TRANSPORT STREQUAL "nng" OR YYMW_WITH_NNG)
+    add_executable(yymw_nng_demo nng_demo.cpp)
+    target_link_libraries(yymw_nng_demo PRIVATE yymw::yymw)
+endif()

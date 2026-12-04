@@ -12,7 +12,7 @@ set(YYMW_TEST_LIST
 
 # fd 通道用例依赖 AF_UNIX + SCM_RIGHTS，Windows 无此机制
 if(NOT WIN32)
-    list(APPEND YYMW_TEST_LIST test_fd_channel)
+    list(APPEND YYMW_TEST_LIST test_fd_channel test_crash_reap)
 else()
     # Windows 侧对应的数据面冒烟：命名映射 allocate/attach
     list(APPEND YYMW_TEST_LIST test_win32_shm)

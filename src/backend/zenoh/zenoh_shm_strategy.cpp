@@ -54,6 +54,7 @@ public:
         pc.alignment = cfg.alignment;
         pc.name_prefix = cfg.name_prefix;
         pc.fd_channel_address = cfg.fd_channel;
+        pc.allow_any_peer_uid = cfg.allow_any_peer_uid;
         pc.device = cfg.device;
         pc.retire_grace_ms = cfg.retire_grace_ms;
 

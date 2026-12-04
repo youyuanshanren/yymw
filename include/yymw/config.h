@@ -14,6 +14,28 @@
 namespace yymw {
 
 /************************************************************************
+ * @brief 大消息自动分块配置（拷贝模式可靠传输）
+ *
+ * zenoh-pico 的 Z_BATCH_UNICAST_SIZE=2048：单条拷贝 put 超过 batch 上限
+ * 时静默丢失（pico→pico ≥4KB 全丢）；分片路径在 pico 接收端重组不可靠。
+ * 超过 threshold 的拷贝消息由发布端自动切成 chunk_size 的块（每块一条
+ * 普通 put，远小于 batch 上限），接收端按 frame_id 重组，对业务透明。
+ ************************************************************************/
+struct YYMW_API ChunkedConfig
+{
+    /// 自动分块总开关（发布端分块 + 接收端重组同时生效）
+    bool enabled = true;
+
+    /// 拷贝消息超过该字节数自动分块；默认 2048（pico batch 上限）
+    std::size_t threshold = 2048;
+
+    /// 单个分块的数据字节数（不含 48 字节协议头）。
+    /// 必须满足 48 + chunk_size + zenoh 帧开销 < Z_BATCH_UNICAST_SIZE(2048)，
+    /// 默认 1400 对 pico 与 zenohc 两端都安全。
+    std::size_t chunk_size = 1400;
+};
+
+/************************************************************************
  * @brief 共享内存配置
  ************************************************************************/
 struct YYMW_API ShmConfig
@@ -51,6 +73,10 @@ struct YYMW_API ShmConfig
     /// fd 请求超时
     std::uint32_t fd_timeout_ms = 1000;
 
+    /// fd 通道是否放开 peer uid 校验（默认 false = 仅同 uid 可 attach）。
+    /// 跨 uid 场景（root 服务发布、apk 订阅）需置 true。
+    bool allow_any_peer_uid = false;
+
     /// 段名/通道名前缀
     std::string name_prefix = "yymw";
 
@@ -83,6 +109,39 @@ struct YYMW_API ShmConfig
 };
 
 /************************************************************************
+ * @brief 节点发现 / 掉线检测配置（仅自带发现的传输后端使用，如 nng）
+ *
+ * nng 没有 zenoh 的 scouting / Liveliness，后端用「周期信标 + 租约」补齐：
+ *   - 每个节点在 listen_endpoint 上 PUB 信标 {node_id, host_id, 数据面端点,
+ *     metadata}，并 SUB 静态 peers 列表中各对端的信标端点；
+ *   - 收到信标 → on_alive；超过 lease_ms 未收到 → on_dead(lease_timeout)；
+ *     连接层断开（FIN/RST）→ 立即 on_dead(disconnect)。
+ *   - scope 判定依据 host_id（共享内存域 ID），不是 IP / 传输类型：
+ *     host_id 相同 → local（可走 shm 面），否则 → remote（网络面）。
+ * zenoh 后端忽略本配置。
+ ************************************************************************/
+struct YYMW_API DiscoveryConfig
+{
+    /// 本节点信标监听端点（zenoh 风格，如 "tcp/0.0.0.0:7460"）；空 = 不监听信标
+    std::string listen_endpoint;
+
+    /// 静态对等节点信标端点列表（车机拓扑通常固定）；空 = 不订阅任何对端
+    std::vector<std::string> peers;
+
+    /// 信标周期（毫秒）
+    std::uint32_t beacon_ms = 1000;
+
+    /// 租约：超过该时长未收到对端信标即判掉线（毫秒），建议 >= 3 × beacon_ms
+    std::uint32_t lease_ms = 3000;
+
+    /// 共享内存域 ID；空 = 自动（环境变量 YYMW_HOST_ID → boot_id → machine-id）
+    std::string host_id;
+
+    /// 本节点通告给对端的业务不透明元数据（视频格式等，由应用解释）
+    std::string metadata;
+};
+
+/************************************************************************
  * @brief 通用配置
  ************************************************************************/
 struct YYMW_API Config
@@ -104,13 +163,30 @@ struct YYMW_API Config
     /// pico 下是否强制 peer 模式（默认 client，需要 connect/listen 才能互联）
     bool peer_mode = false;
 
+    /// peer 模式（pico）自动补开的 TCP 监听端口。
+    /// 注意：zenoh-pico 不支持端口 0（随机绑定），必须显式端口；
+    /// 默认 7448 避开 xms_service 等占用的 7447。
+    std::uint16_t peer_listen_port = 7448;
+
+    /// connect 方 session open 失败后的重试窗口（毫秒）；0 = 不重试。
+    /// 默认 30000：覆盖"对端监听晚于本端启动"的任意顺序场景。
+    /// 注意：仅 zenohc 端生效；zenoh-pico 端 z_open 失败后存在进程内状态
+    /// 污染（库行为，不可修改），pico 端快失败，由集成方进程级重启兜底。
+    std::uint32_t connect_retry_ms = 30000;
+
     /// 组播 scouting 使用的网卡（可选）
     std::string multicast_interface;
+
+    /// 大消息自动分块（拷贝模式可靠传输）
+    ChunkedConfig chunked;
 
     /// RPC 端点（仅自定义传输层后端使用，如 zmq REQ/REP；空 = 后端默认端口）
     /// zenoh 后端用 key expression 表示 service，忽略这两个字段。
     std::string rpc_listen_endpoint;
     std::string rpc_connect_endpoint;
+
+    /// 节点发现 / 掉线检测（仅 nng 等自带发现的传输后端使用）
+    DiscoveryConfig discovery;
 
     ShmConfig shm;
 

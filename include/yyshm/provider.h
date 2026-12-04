@@ -26,6 +26,11 @@ struct ProviderConfig
     bool enable_fd_channel = false;
     std::string fd_channel_address;
 
+    /// fd 通道是否放开 SO_PEERCRED 的 uid 校验。
+    /// 默认 false = 只允许与 provider 同 uid 的进程 attach（安全默认）；
+    /// 跨 uid 协作（如 root 发布端 + apk 订阅端）时必须显式打开。
+    bool allow_any_peer_uid = false;
+
     /// 名字前缀（POSIX/QNX）
     std::string name_prefix = "yymw";
 

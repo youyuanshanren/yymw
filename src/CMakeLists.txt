@@ -15,14 +15,23 @@ set(YYMW_SOURCES
     mw/shm_buffer.cpp
     mw/rpc_server.cpp
     mw/rpc_client.cpp
-    backend/zenoh/zenoh_backend.cpp
-    backend/zenoh/zenoh_shm_strategy.cpp
-    backend/zenoh/zenoh_native_shm.cpp
-    backend/zenoh/zenoh_publisher.cpp
-    backend/zenoh/zenoh_subscriber.cpp
-    backend/zenoh/zenoh_rpc_server.cpp
-    backend/zenoh/zenoh_rpc_client.cpp
 )
+
+# ---- 编译期单选后端 ----
+if(YYMW_TRANSPORT STREQUAL "nng")
+    # nng 直接编进 core：发布版只有 nng 后端，应用不感知、配置不含 backend
+    list(APPEND YYMW_SOURCES backend/nng/nng_backend.cpp)
+else()
+    list(APPEND YYMW_SOURCES
+        backend/zenoh/zenoh_backend.cpp
+        backend/zenoh/zenoh_shm_strategy.cpp
+        backend/zenoh/zenoh_native_shm.cpp
+        backend/zenoh/zenoh_publisher.cpp
+        backend/zenoh/zenoh_subscriber.cpp
+        backend/zenoh/zenoh_rpc_server.cpp
+        backend/zenoh/zenoh_rpc_client.cpp
+    )
+endif()
 
 if(ANDROID)
     # bionic/NDK 不暴露 shm_open，Android 只用 ashmem/memfd
@@ -140,22 +149,55 @@ set_target_properties(yymw PROPERTIES
     CXX_VISIBILITY_PRESET default
     VISIBILITY_INLINES_HIDDEN OFF)
 
-# ---- zenoh 后端 ----
-if(YYMW_BACKEND STREQUAL "zenohc")
-    if(NOT TARGET zenoh-cpp::zenohc)
-        message(FATAL_ERROR "[yymw] zenohc backend requested but zenoh-cpp::zenohc not found")
+# ---- 后端依赖 ----
+if(YYMW_TRANSPORT STREQUAL "nng")
+    # nng 编进 core：解析 nng 头/库路径，链进 yymw，不依赖 zenoh-c
+    if(NOT YYMW_NNG_INCLUDE_DIR)
+        set(YYMW_NNG_INCLUDE_DIR "/mnt/hdd_data/05-git/nng/include")
     endif()
-    set(YYMW_ZENOH_TARGET zenoh-cpp::zenohc)
-elseif(YYMW_BACKEND STREQUAL "zenohpico")
-    if(NOT TARGET zenoh-cpp::zenohpico)
-        message(FATAL_ERROR "[yymw] zenohpico backend requested but zenoh-cpp::zenohpico not found")
+    if(NOT YYMW_NNG_LIBRARY)
+        if(ANDROID)
+            set(YYMW_NNG_LIBRARY "/mnt/hdd_data/05-git/nng/build-android/libnng.a")
+        else()
+            # 共享 libyymw.so 需要 PIC 版 libnng（见 nng/build-pc-pic）
+            set(YYMW_NNG_LIBRARY "/mnt/hdd_data/05-git/nng/build-pc-pic/libnng.a")
+        endif()
     endif()
-    set(YYMW_ZENOH_TARGET zenoh-cpp::zenohpico)
+    if(NOT EXISTS "${YYMW_NNG_INCLUDE_DIR}/nng/nng.h")
+        message(FATAL_ERROR "[yymw] YYMW_TRANSPORT=nng but nng headers not found at ${YYMW_NNG_INCLUDE_DIR}")
+    endif()
+    if(NOT EXISTS "${YYMW_NNG_LIBRARY}")
+        message(FATAL_ERROR "[yymw] YYMW_TRANSPORT=nng but libnng not found at ${YYMW_NNG_LIBRARY}")
+    endif()
+    message(STATUS "[yymw] compiled-in transport=nng include=${YYMW_NNG_INCLUDE_DIR} lib=${YYMW_NNG_LIBRARY}")
+    target_include_directories(yymw PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/backend/nng
+        ${YYMW_NNG_INCLUDE_DIR})
+    target_link_libraries(yymw PRIVATE "${YYMW_NNG_LIBRARY}")
 else()
-    message(FATAL_ERROR "[yymw] unsupported YYMW_BACKEND: ${YYMW_BACKEND}")
-endif()
+    # zenoh 后端：按 YYMW_BACKEND 选 zenohc / zenohpico
+    if(YYMW_BACKEND STREQUAL "zenohc")
+        if(NOT TARGET zenoh-cpp::zenohc)
+            message(FATAL_ERROR "[yymw] zenohc backend requested but zenoh-cpp::zenohc not found")
+        endif()
+        set(YYMW_ZENOH_TARGET zenoh-cpp::zenohc)
+    elseif(YYMW_BACKEND STREQUAL "zenohpico")
+        if(NOT TARGET zenoh-cpp::zenohpico)
+            message(FATAL_ERROR "[yymw] zenohpico backend requested but zenoh-cpp::zenohpico not found")
+        endif()
+        set(YYMW_ZENOH_TARGET zenoh-cpp::zenohpico)
+    else()
+        message(FATAL_ERROR "[yymw] unsupported YYMW_BACKEND: ${YYMW_BACKEND}")
+    endif()
 
-target_link_libraries(yymw PRIVATE ${YYMW_ZENOH_TARGET})
+    target_link_libraries(yymw PRIVATE ${YYMW_ZENOH_TARGET})
+
+    if(QNX)
+        # QNX 用共享版 pico 时，ld 在链接可执行文件阶段仍需要 pico 的符号；
+        # PRIVATE 依赖不会传给消费者，这里补一条仅 QNX 的接口依赖（不影响其它平台）。
+        target_link_libraries(yymw INTERFACE ${YYMW_ZENOH_TARGET})
+    endif()
+endif()
 
 if(UNIX AND NOT APPLE)
     find_package(Threads REQUIRED)
@@ -163,16 +205,50 @@ if(UNIX AND NOT APPLE)
 endif()
 
 if(QNX)
-    # QNX 的 AF_UNIX socket 位于 libsocket
+    # QNX 的 AF_UNIX socket 位于 libsocket（与后端无关，nng/zenoh 都需要）
     target_link_libraries(yymw PRIVATE socket)
-    # QNX 用共享版 pico 时，ld 在链接可执行文件阶段仍需要 pico 的符号；
-    # PRIVATE 依赖不会传给消费者，这里补一条仅 QNX 的接口依赖（不影响其它平台）。
-    target_link_libraries(yymw INTERFACE ${YYMW_ZENOH_TARGET})
 endif()
 
 # Android：不链接 libandroid/liblog。
 # SHM 层使用 memfd_create 直调（无 ASharedMemory），日志用 stdout/stderr，
 # 保证 vendor 分区可用（libandroid.so 属 framework 库，vendor 不可访问）。
+
+# ---- nng 后端（附加目标 yymw_nng；不改动 zenoh / yymw 核心）----
+# 应用侧：yymw::Middleware(yymw::create_nng_backend(cfg)) 注入即可，
+# 上层 Publisher/Subscriber/Rpc* 完全复用。SHM 面为后续适配，此处先纯传输。
+if(YYMW_WITH_NNG)
+    if(NOT YYMW_NNG_INCLUDE_DIR)
+        set(YYMW_NNG_INCLUDE_DIR "/mnt/hdd_data/05-git/nng/include")
+    endif()
+    if(NOT YYMW_NNG_LIBRARY)
+        if(ANDROID)
+            set(YYMW_NNG_LIBRARY "/mnt/hdd_data/05-git/nng/build-android/libnng.a")
+        else()
+            set(YYMW_NNG_LIBRARY "/mnt/hdd_data/05-git/nng/build-pc-static/libnng.a")
+        endif()
+    endif()
+    message(STATUS "[yymw] nng backend: include=${YYMW_NNG_INCLUDE_DIR} lib=${YYMW_NNG_LIBRARY}")
+
+    add_library(yymw_nng STATIC backend/nng/nng_backend.cpp)
+    add_library(yymw::nng ALIAS yymw_nng)
+    target_include_directories(yymw_nng
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../include>
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/backend/nng
+            ${YYMW_NNG_INCLUDE_DIR})
+    target_compile_definitions(yymw_nng PRIVATE YYMW_BUILDING_LIBRARY)
+    target_link_libraries(yymw_nng PUBLIC yymw::yymw "${YYMW_NNG_LIBRARY}")
+    if(UNIX AND NOT APPLE)
+        find_package(Threads REQUIRED)
+        target_link_libraries(yymw_nng PRIVATE Threads::Threads m)
+    endif()
+
+    install(TARGETS yymw_nng EXPORT yymwTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(FILES backend/nng/nng_backend.h
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/yymw/backend/nng)
+endif()
 
 # ---- 安装 ----
 include(GNUInstallDirs)

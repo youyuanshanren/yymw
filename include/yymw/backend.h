@@ -24,6 +24,28 @@ class IRpcServerBackend;
 class IRpcClientBackend;
 
 /************************************************************************
+ * @brief 对端节点信息（发现 / 掉线事件载荷）
+ *
+ * 传输字段由后端填写并据此做投递决策；metadata 为业务不透明元数据
+ * （视频格式、能力等），中间件原样搬运、由应用解析。
+ ************************************************************************/
+struct PeerInfo
+{
+    std::string node_id;    ///< 对端节点唯一标识
+    std::string host_id;    ///< 对端所在的共享内存域 ID
+    std::string scope;      ///< "local"（同共享内存域）/ "remote"（跨系统）
+    std::string plane;      ///< 投递面决策："shm" / "net"
+    std::string transport;  ///< 与对端之间实际使用的传输（tcp / ipc / inproc…）
+    std::string endpoint;   ///< 对端通告的数据面端点（发布端 PUB 地址），可为空
+    std::string metadata;   ///< 业务不透明元数据
+    std::string reason;     ///< 仅 on_dead 有效："disconnect"（连接断开）/
+                            ///< "lease_timeout"（租约超时，静默掉线）/ "shutdown"
+};
+
+using PeerAliveHandler = std::function<void(const PeerInfo&)>;
+using PeerDeadHandler = std::function<void(const PeerInfo&)>;
+
+/************************************************************************
  * @brief 后端管理器接口 — 生命周期与组件工厂
  *
  * 默认实现为 zenoh（Middleware 默认构造即使用）；第三方传输层
@@ -58,10 +80,43 @@ public:
     virtual std::unique_ptr<ISubscriberBackend> create_subscriber(
         const std::string& topic, Subscriber::MessageHandler handler) = 0;
 
+    /// 订阅到指定对端端点（发现得到的 PeerInfo::endpoint）。
+    /// connect_endpoint 为空等价于两参版本。默认实现忽略端点、退化为两参版本。
+    virtual std::unique_ptr<ISubscriberBackend> create_subscriber(
+        const std::string& topic, Subscriber::MessageHandler handler,
+        const std::string& connect_endpoint)
+    {
+        (void)connect_endpoint;
+        return create_subscriber(topic, std::move(handler));
+    }
+
     virtual std::unique_ptr<IRpcServerBackend> create_rpc_server(
         const std::string& service, std::function<std::string(const std::string&)> handler) = 0;
 
     virtual std::unique_ptr<IRpcClientBackend> create_rpc_client(const std::string& service) = 0;
+
+    // ------------------------------------------------------------------
+    // 节点发现 / 掉线检测（可选能力；默认不支持 → 返回 false，后端无需改动）
+    // ------------------------------------------------------------------
+
+    /// 开启发现：metadata 为本节点通告的业务元数据；之后对端上线回调
+    /// on_alive（含 scope/plane 决策），掉线回调 on_dead（reason 区分
+    /// 连接断开与租约超时）。回调在后端内部线程触发，不要在回调里做阻塞操作。
+    virtual bool enable_discovery(const std::string& metadata, PeerAliveHandler on_alive,
+                                  PeerDeadHandler on_dead)
+    {
+        (void)metadata; (void)on_alive; (void)on_dead;
+        return false;
+    }
+
+    /// 更新通告的 metadata（如协商出的视频格式变化）；下一个信标生效
+    virtual bool update_discovery_metadata(const std::string& metadata)
+    {
+        (void)metadata;
+        return false;
+    }
+
+    virtual void disable_discovery() {}
 };
 
 /************************************************************************

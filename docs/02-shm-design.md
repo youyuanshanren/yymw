@@ -124,9 +124,10 @@ static_assert(sizeof(ShmHeader) <= 256);
 ```
 inner ShmHeader (256B)
 PoolHeader {
-    magic/version/header_size
+    magic/version(=2)/header_size
     slot_size / slot_count
-    SlotMeta slots[kMaxPoolSlots = 64]
+    SlotMeta    slots[kMaxPoolSlots = 64]
+    SlotHolders holders[kMaxPoolSlots]   // v2：每 slot 最多 16 个持有者 PID
 }
 slot 0
 slot 1
@@ -142,9 +143,13 @@ slot 1
 | `generation` | slot 复用代数，防 ABA |
 | `length` | 当前帧长度 |
 
+`SlotHolders`（v2 新增，与 `slots` 平行）：`pids[16]`（atomic i32，-1 空）。
+`attach` 成功后写入本进程 PID，`release` 时清除；供发布者 reaper 探活回收。
+
 流程：
 
-1. 生产端首次 `allocate` 时 lazy 创建池段（`inner->allocate(pool_size)`），初始化 `PoolHeader`。
+1. 生产端首次 `allocate` 时 lazy 创建池段（`inner->allocate(pool_size)`），初始化 `PoolHeader`
+   （`holders` 全置 -1）；`acquire_slot` 拿到 slot 时一并 `holders[slot].reset()`，清上代残留。
 2. `allocate`：扫描 `refcount == 0` 的 slot，CAS `0→1`；`generation++`；写 `length`；
    描述符带 `chunk_index / offset / length / chunk_generation`。
 3. `deallocate`：把 slot 放入 retired 列表，`pool_retire_grace_ms`（默认 200 ms）后
@@ -152,8 +157,28 @@ slot 1
 4. 消费端首次收到该池描述符时，通过 fd/name 映射整段并缓存
    （key = `segment_lo/hi/generation`）。
 5. 后续帧：校验 `slot.generation == desc.chunk_generation`、
-   `slot.length == desc.length`，CAS `refcount+1`，返回 `SlotSegment`。
-6. `SlotSegment` 析构 `release`；refcount 归零时 `length/state` 清零，slot 可复用。
+   `slot.length == desc.length`，CAS `refcount+1`，并把本进程 PID 写入 `holders[slot]`，
+   返回 `SlotSegment`（持有 `holder_pid`）。
+6. `SlotSegment` 析构 `release`：先从 `holders[slot]` 摘掉自己的 PID，再 CAS `refcount-1`；
+   refcount 归零时 `length/state` 清零，slot 可复用。
+
+#### 3.3.1 订阅者崩溃回收（holder-PID 探活）
+
+问题：消费端 `SegmentPtr` 的 `release` 依赖进程正常析构；若订阅者被 SIGKILL，
+`refcount` 不会回退 → slot 永久泄漏。
+
+解决（`PooledProvider::reap_dead_holders()`，与 retire 收集同在 50 ms reaper 循环）：
+
+- 遍历每个活跃 slot 的 `holders.pids[]`；
+- 对每个非空 PID 执行 `kill(pid, 0)`：
+  - `0` / `EPERM` → 进程存活，跳过；
+  - `ESRCH` → 进程已死，`force_remove_pid(pid)` 摘除并**代理 `refcount-1`**，归零则释放 slot。
+- 全 lock-free（holders 是段内 atomic 数组，除 `kill()` 外无锁无 syscall）。
+- 降级：holders 满（>16 持有者）时仍允许 attach，只是不记录 PID，退化为依赖 `retire_grace_ms` 兜底。
+- PID 复用风险极低（slot 生命周期短）；量产可换 `pidfd`（Linux 5.3+）。
+
+验证：`test_crash_reap`（1 个订阅者崩溃）、多子进程同时崩溃场景均通过。
+
 
 与 3.1/3.2 的 Bump/FreeList 的区别：
 

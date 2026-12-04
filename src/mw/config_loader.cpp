@@ -11,6 +11,10 @@
 namespace yymw {
 namespace {
 
+// 本库支持的 yymw 标准配置 schema 版本。配置文件里的 schema_version 超过它即报错
+// （提示升级 libyymw）；缺失按 1 处理，保证向后兼容。
+constexpr std::uint32_t kConfigSchemaVersion = 1;
+
 /************************************************************************
  * @brief 极简 JSON 值（只服务于配置加载，不追求通用性）
  ************************************************************************/
@@ -382,6 +386,16 @@ bool read_u32(const Json& obj, const char* key, std::uint32_t& out)
     return true;
 }
 
+bool read_u16(const Json& obj, const char* key, std::uint16_t& out)
+{
+    std::size_t tmp = out;
+    if (!read_size(obj, key, tmp)) {
+        return false;
+    }
+    out = static_cast<std::uint16_t>(tmp);
+    return true;
+}
+
 void apply_shm(const Json& root, ShmConfig& shm)
 {
     const Json* obj = root.get("shm");
@@ -412,6 +426,7 @@ void apply_shm(const Json& root, ShmConfig& shm)
     read_string(*obj, "device", shm.device);
     read_string(*obj, "fd_channel", shm.fd_channel);
     read_u32(*obj, "fd_timeout_ms", shm.fd_timeout_ms);
+    read_bool(*obj, "allow_any_peer_uid", shm.allow_any_peer_uid);
     read_string(*obj, "name_prefix", shm.name_prefix);
     read_size(*obj, "dedup_window", shm.dedup_window);
     read_u32(*obj, "retire_grace_ms", shm.retire_grace_ms);
@@ -439,6 +454,40 @@ void apply_shm(const Json& root, ShmConfig& shm)
     }
 }
 
+// "discovery": { listen_endpoint, peers:[...], beacon_ms, lease_ms, host_id, metadata }
+void apply_discovery(const Json& root, DiscoveryConfig& d)
+{
+    const Json* obj = root.get("discovery");
+    if (obj == nullptr || obj->kind != Json::Kind::Object) {
+        return;
+    }
+    read_string(*obj, "listen_endpoint", d.listen_endpoint);
+    read_string(*obj, "host_id", d.host_id);
+    read_string(*obj, "metadata", d.metadata);
+    read_u32(*obj, "beacon_ms", d.beacon_ms);
+    read_u32(*obj, "lease_ms", d.lease_ms);
+    if (const Json* peers = obj->get("peers");
+        peers != nullptr && peers->kind == Json::Kind::Array) {
+        d.peers.clear();
+        for (const auto& item : peers->array) {
+            if (item.kind == Json::Kind::String) {
+                d.peers.push_back(item.str);
+            }
+        }
+    }
+}
+
+void apply_chunked(const Json& root, ChunkedConfig& c)
+{
+    const Json* obj = root.get("chunked");
+    if (obj == nullptr || obj->kind != Json::Kind::Object) {
+        return;
+    }
+    read_bool(*obj, "enabled", c.enabled);
+    read_size(*obj, "threshold", c.threshold);
+    read_size(*obj, "chunk_size", c.chunk_size);
+}
+
 bool apply_root(const Json& root, Config& cfg, std::string* err)
 {
     if (root.kind != Json::Kind::Object) {
@@ -448,28 +497,40 @@ bool apply_root(const Json& root, Config& cfg, std::string* err)
         return false;
     }
 
-    std::string text;
-    if (read_string(root, "backend", text)) {
-        // 兼容校验：传输层后端固定为 zenoh（或外部注入），配置仅接受
-        // zenoh 系取值（忽略）；其他取值报错，避免旧配置静默走错后端。
-        if (text != "zenoh" && text != "zenohc" && text != "zenohpico") {
-            if (err != nullptr) {
-                *err = "config: unsupported backend '" + text
-                       + "' (only zenoh; custom backends are injected via API)";
-            }
-            return false;
+    // ---- schema 版本 ----
+    // 缺失视为 1（兼容既有配置）；超过本库支持上限直接报错，提示升级 libyymw，
+    // 避免新配置在旧库上被静默按旧语义解析而走错路径。
+    std::uint32_t version = 1;
+    if (root.get("schema_version") != nullptr && !read_u32(root, "schema_version", version)) {
+        if (err != nullptr) {
+            *err = "config: schema_version must be an integer";
         }
+        return false;
+    }
+    if (version > kConfigSchemaVersion) {
+        if (err != nullptr) {
+            *err = "config: schema_version " + std::to_string(version) + " > supported " +
+                   std::to_string(kConfigSchemaVersion) + " (please upgrade libyymw)";
+        }
+        return false;
     }
 
+    // 传输后端由编译期决定（CMake: YYMW_TRANSPORT=zenoh|nng），配置文件不含
+    // backend。旧配置若残留 "backend" 键，忽略即可——不报错、不影响行为。
+
+    std::string text;
     read_string(root, "config_file", cfg.config_file);
+
+    // ---- 先读旧扁平键（最低优先级，保证向后兼容）----
+    read_string(root, "uuid", cfg.uuid);
     read_string(root, "connect_endpoint", cfg.connect_endpoint);
     read_string(root, "listen_endpoint", cfg.listen_endpoint);
-    read_string(root, "uuid", cfg.uuid);
     read_string(root, "multicast_interface", cfg.multicast_interface);
     read_string(root, "rpc_listen_endpoint", cfg.rpc_listen_endpoint);
     read_string(root, "rpc_connect_endpoint", cfg.rpc_connect_endpoint);
     read_bool(root, "peer_mode", cfg.peer_mode);
-
+    read_u16(root, "peer_listen_port", cfg.peer_listen_port);
+    read_u32(root, "connect_retry_ms", cfg.connect_retry_ms);
     if (read_string(root, "reliability", text)) {
         if (text == "reliable") {
             cfg.reliability = Reliability::Reliable;
@@ -478,7 +539,40 @@ bool apply_root(const Json& root, Config& cfg, std::string* err)
         }
     }
 
+    // ---- 再读标准分组 node{} / transport{}（存在则覆盖，为新的推荐格式）----
+    if (const Json* node = root.get("node"); node != nullptr && node->kind == Json::Kind::Object) {
+        read_string(*node, "uuid", cfg.uuid);
+        if (read_string(*node, "reliability", text)) {
+            if (text == "reliable") {
+                cfg.reliability = Reliability::Reliable;
+            } else if (text == "best_effort" || text == "besteffort") {
+                cfg.reliability = Reliability::BestEffort;
+            }
+        }
+    }
+
+    if (const Json* tr = root.get("transport");
+        tr != nullptr && tr->kind == Json::Kind::Object) {
+        read_string(*tr, "connect_endpoint", cfg.connect_endpoint);
+        read_string(*tr, "listen_endpoint", cfg.listen_endpoint);
+        read_string(*tr, "multicast_interface", cfg.multicast_interface);
+        read_bool(*tr, "peer_mode", cfg.peer_mode);
+        read_u16(*tr, "peer_listen_port", cfg.peer_listen_port);
+        read_u32(*tr, "connect_retry_ms", cfg.connect_retry_ms);
+
+        // rpc：标准放 transport.rpc{}；同时兼容 transport 下的扁平 rpc_*_endpoint
+        if (const Json* rpc = tr->get("rpc"); rpc != nullptr && rpc->kind == Json::Kind::Object) {
+            read_string(*rpc, "listen_endpoint", cfg.rpc_listen_endpoint);
+            read_string(*rpc, "connect_endpoint", cfg.rpc_connect_endpoint);
+        } else {
+            read_string(*tr, "rpc_listen_endpoint", cfg.rpc_listen_endpoint);
+            read_string(*tr, "rpc_connect_endpoint", cfg.rpc_connect_endpoint);
+        }
+    }
+
     apply_shm(root, cfg.shm);
+    apply_chunked(root, cfg.chunked);
+    apply_discovery(root, cfg.discovery);
     return true;
 }
 

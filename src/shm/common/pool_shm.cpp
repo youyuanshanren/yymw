@@ -1,6 +1,9 @@
 #include <algorithm>
+#include <cerrno>
+#include <csignal>
 #include <cstring>
 #include <new>
+#include <unistd.h>
 
 #include "yyshm/pool.h"
 
@@ -13,12 +16,15 @@ namespace {
 class SlotSegment final : public Segment
 {
 public:
-    SlotSegment(SegmentPtr mapping, PoolHeader* header, std::uint8_t* pool_data, Descriptor desc)
+    SlotSegment(SegmentPtr mapping, PoolHeader* header, std::uint8_t* pool_data, Descriptor desc,
+                std::int32_t holder_pid)
         : mapping_(std::move(mapping))
         , header_(header)
         , pool_data_(pool_data)
         , desc_(desc)
         , slot_(&header->slots[desc.chunk_index])
+        , holders_(&header->holders[desc.chunk_index])
+        , holder_pid_(holder_pid)
     {
     }
 
@@ -57,6 +63,10 @@ public:
         if (released_.exchange(true)) {
             return;
         }
+        // Deregister our PID from holders (best-effort; reaper handles missed ones)
+        if (holder_pid_ > 0) {
+            holders_->deregister_pid(holder_pid_);
+        }
         release_slot();
     }
 
@@ -72,6 +82,10 @@ private:
         while (cur > 0) {
             if (slot_->refcount.compare_exchange_weak(cur, cur + 1, std::memory_order_acq_rel,
                                                       std::memory_order_acquire)) {
+                // Register another holder entry for this PID (retain = extra reference)
+                if (holder_pid_ > 0) {
+                    holders_->register_pid(holder_pid_);
+                }
                 return;
             }
         }
@@ -97,6 +111,8 @@ private:
     std::uint8_t* pool_data_ = nullptr;
     Descriptor desc_;
     SlotMeta* slot_ = nullptr;
+    SlotHolders* holders_ = nullptr;
+    std::int32_t holder_pid_ = 0;
     std::atomic<bool> released_{false};
 };
 
@@ -128,6 +144,7 @@ bool init_pool_header(PoolHeader* header, std::size_t slot_size, std::uint32_t s
         header->slots[i].state.store(0, std::memory_order_relaxed);
         header->slots[i].generation.store(0, std::memory_order_relaxed);
         header->slots[i].length.store(0, std::memory_order_relaxed);
+        header->holders[i].reset();
     }
     return true;
 }
@@ -140,7 +157,8 @@ bool validate_pool_header(const PoolHeader* header, std::string* err)
         }
         return false;
     }
-    if (header->magic != PoolHeader::kMagic || header->version != PoolHeader::kVersion ||
+    if (header->magic != PoolHeader::kMagic ||
+        header->version != PoolHeader::kVersion ||
         header->header_size != sizeof(PoolHeader) || header->slot_size == 0 ||
         header->slot_count == 0 || header->slot_count > kMaxPoolSlots) {
         if (err) {
@@ -203,6 +221,7 @@ void PooledProvider::start_reaper()
         while (!reaper_stop_.load(std::memory_order_acquire)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             collect();
+            reap_dead_holders();
         }
     });
 }
@@ -279,6 +298,8 @@ int PooledProvider::acquire_slot()
             if (header_->slots[i].refcount.compare_exchange_strong(
                     expected, 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
                 header_->slots[i].state.store(1, std::memory_order_release);
+                // Reset holders for new generation (clear stale PIDs from previous use)
+                header_->holders[i].reset();
                 return static_cast<int>(i);
             }
         }
@@ -351,6 +372,85 @@ void PooledProvider::collect()
             }
         }
         it = retired_.erase(it);
+    }
+}
+
+/************************************************************************
+ * @brief 扫描所有 slot 的 holders，对已死进程代理释放引用
+ *
+ * 每 50ms 由 reaper 线程调用。对每个非空 holder PID：
+ *   kill(pid, 0) == 0      → 进程存在，跳过
+ *   kill(pid, 0) == EPERM  → 进程存在（不同 uid），跳过
+ *   kill(pid, 0) == ESRCH  → 进程已死，代理 release
+ *
+ * 代理 release 操作：
+ *   1. force_remove_pid 清除该 PID 的所有出现
+ *   2. 对每个清除的条目，CAS refcount -1
+ *   3. 若 refcount 归零，slot 标记 free
+ ************************************************************************/
+void PooledProvider::reap_dead_holders()
+{
+    if (header_ == nullptr) {
+        return;
+    }
+
+    for (std::uint32_t s = 0; s < header_->slot_count; ++s) {
+        auto& holders = header_->holders[s];
+        auto& meta = header_->slots[s];
+
+        // Skip free slots entirely
+        if (meta.state.load(std::memory_order_acquire) == 0) {
+            continue;
+        }
+
+        // Collect unique dead PIDs for this slot
+        std::int32_t dead_pids[SlotHolders::kMaxHolders];
+        std::uint32_t dead_count = 0;
+
+        for (std::uint32_t h = 0; h < SlotHolders::kMaxHolders; ++h) {
+            std::int32_t pid = holders.pids[h].load(std::memory_order_acquire);
+            if (pid == SlotHolders::kEmpty || pid == 0) {
+                continue;
+            }
+            // Check if this PID is already marked dead in our list
+            bool already_dead = false;
+            for (std::uint32_t d = 0; d < dead_count; ++d) {
+                if (dead_pids[d] == pid) {
+                    already_dead = true;
+                    break;
+                }
+            }
+            if (already_dead) {
+                continue;
+            }
+            // Probe the process
+            if (kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) {
+                dead_pids[dead_count++] = pid;
+            }
+        }
+
+        if (dead_count == 0) {
+            continue;
+        }
+
+        // For each dead PID, remove all its entries and decrement refcount accordingly
+        for (std::uint32_t d = 0; d < dead_count; ++d) {
+            std::uint32_t removed = holders.force_remove_pid(dead_pids[d]);
+            for (std::uint32_t r = 0; r < removed; ++r) {
+                std::uint32_t cur = meta.refcount.load(std::memory_order_acquire);
+                while (cur > 0) {
+                    if (meta.refcount.compare_exchange_weak(cur, cur - 1,
+                                                            std::memory_order_acq_rel,
+                                                            std::memory_order_acquire)) {
+                        if (cur == 1) {
+                            meta.length.store(0, std::memory_order_release);
+                            meta.state.store(0, std::memory_order_release);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -504,7 +604,10 @@ SegmentPtr PooledAttacher::attach(const Descriptor& desc, const AttachOptions& o
     while (cur > 0) {
         if (meta.refcount.compare_exchange_weak(cur, cur + 1, std::memory_order_acq_rel,
                                                 std::memory_order_acquire)) {
-            return std::make_shared<SlotSegment>(pm.mapping, header, pm.pool_data, desc);
+            // Register our PID in the holder list (for crash recovery by publisher reaper)
+            const std::int32_t my_pid = static_cast<std::int32_t>(::getpid());
+            header->holders[desc.chunk_index].register_pid(my_pid);
+            return std::make_shared<SlotSegment>(pm.mapping, header, pm.pool_data, desc, my_pid);
         }
     }
 

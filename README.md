@@ -57,7 +57,9 @@ yymw/
 │   ├── 04-multicast-discovery.md # PC↔Android 组播自动发现：不填 IP、只按 topic 连接（含五个必踩坑）
 │   ├── 05-zenoh-backend-build.md # zenoh-cpp 两后端各平台编译指南与踩坑（含 Android arm64 静态库补编）
 │   ├── 06-windows-test-report.md # Windows/MSVC 兼容性测试报告：问题发现→修复→复测→遗留问题
-│   └── 07-security-design.md     # 访问控制与安全设计（设计稿）：威胁模型、白/黑名单方案对比、分层防线、实施分期
+│   ├── 07-security-design.md     # 安全设计定稿：黑白名单准入、身份/信任根、认证与密钥分发、端到端防护、分期 S0–S5
+│   ├── 08-selfbuilt-registry-design.md # 本机注册表 + 自研 SHM + 稳定网络后端（nng）：发现/混合投递设计
+│   └── 09-standard-config.md     # yymw 标准配置格式 schema v1：分组、版本化、后端编译期单选
 ├── include/
 │   ├── yymw/                      # 统一通信层（类似 libmw 的对外 API）
 │   │   ├── config.h              #   Config + ShmConfig（含 SHM 注入字段）
@@ -288,7 +290,9 @@ Linux 实测（2026-11-18）：`--shm external --pool`，4 MB 帧 × 50，50/50 
 | [`docs/04-multicast-discovery.md`](docs/04-multicast-discovery.md) | **PC↔Android 组播自动发现**：不填 IP、只按 topic 连接；pico 端点约束、启动顺序、网卡/路由配置、排障命令 |
 | [`docs/05-zenoh-backend-build.md`](docs/05-zenoh-backend-build.md) | zenoh-cpp 两个后端（zenoh-c / zenoh-pico）在 Linux/QNX/Android 的编译指南与踩坑，含 Android arm64 静态库补编 |
 | [`docs/06-windows-test-report.md`](docs/06-windows-test-report.md) | Windows/MSVC 兼容性测试报告：问题发现 → 修复实施 → 复测结果 → 遗留问题 |
-| [`docs/07-security-design.md`](docs/07-security-design.md) | **访问控制与安全设计（设计稿，未实施）**：威胁模型与攻击面盘点、身份凭据方案对比（I 系列）、白/黑名单强制机制对比（M 系列）、L1/L2/L3 分层设计、P1-P3 实施分期、能力边界与开放问题 |
+| [`docs/07-security-design.md`](docs/07-security-design.md) | **安全设计定稿（未实施）**：威胁模型 A–H、身份与信任根、黑白名单策略模型、强制点 L1–L4、认证与密钥分发 v3、envelope v2、本机/RPC 准入、分期 S0–S5（早期 07/08 稿已合并删除） |
+| [`docs/08-selfbuilt-registry-design.md`](docs/08-selfbuilt-registry-design.md) | 本机注册表 + 自研 SHM + 稳定网络后端（nng）：注册表布局、帧协议、beacon/DECL 同步、混合投递决策（nng 后端与发现/掉线已实现，注册表/混合投递为后续） |
+| [`docs/09-standard-config.md`](docs/09-standard-config.md) | **yymw 标准配置 schema v1**：分组 `node/transport/shm/chunked/discovery`、`schema_version` 版本化、后端编译期单选（`YYMW_TRANSPORT`）、后端差异速查、端点格式与迁移 |
 
 ## 7. 与现有工程的关系
 

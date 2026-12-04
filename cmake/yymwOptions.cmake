@@ -10,6 +10,20 @@ option(YYMW_SHM_ONLY "Build only the shm layer (no zenoh backend)" OFF)
 
 set(YYMW_BACKEND "" CACHE STRING "zenoh backend: zenohc | zenohpico")
 
+# ---- 传输后端单选（编译期，发布版只编一个后端，应用与配置均不感知）----
+# zenoh : 默认，core 用 zenoh 后端（YYMW_BACKEND 进一步选 zenohc/zenohpico）
+# nng   : core 直接编入 nng 后端并链 libnng；发布版无 zenoh 路径
+# 注意：这里选的是"发布进二进制的那个后端"，不是运行时开关，也不是配置项。
+set(YYMW_TRANSPORT "zenoh" CACHE STRING "compiled-in transport backend: zenoh | nng")
+set_property(CACHE YYMW_TRANSPORT PROPERTY STRINGS zenoh nng)
+
+# ---- nng 传输后端（附加、可注入；不影响 zenoh 默认后端）----
+# ON 时额外编译 yymw_nng 静态库（src/backend/nng），应用可
+# Middleware(create_nng_backend(config)) 注入使用。zenoh/mw 代码不改。
+option(YYMW_WITH_NNG "Build the injectable nng transport backend (yymw_nng)" OFF)
+set(YYMW_NNG_INCLUDE_DIR "" CACHE PATH "nng headers dir (contains nng/nng.h)")
+set(YYMW_NNG_LIBRARY "" CACHE FILEPATH "path to libnng (static .a or .so) to link")
+
 # zenoh 静态优先（默认 ON）：把 libzenohc.a / libzenohpico.a 链进 libyymw，
 # 部署时无需携带 libzenohc.so / libzenohpico.so。OFF 可退回动态链接。
 option(ZENOH_CPP_PREFER_STATIC "Prefer static zenoh libraries" ON)
@@ -26,6 +40,19 @@ if(NOT YYMW_BACKEND)
     else()
         set(YYMW_BACKEND zenohc)
     endif()
+endif()
+
+# ---- YYMW_TRANSPORT 校验：nng 时置编译定义，让 core 走 nng 后端 ----
+if(NOT YYMW_TRANSPORT)
+    set(YYMW_TRANSPORT zenoh)
+endif()
+if(NOT YYMW_TRANSPORT STREQUAL "zenoh" AND NOT YYMW_TRANSPORT STREQUAL "nng")
+    message(FATAL_ERROR "[yymw] YYMW_TRANSPORT must be 'zenoh' or 'nng', got: ${YYMW_TRANSPORT}")
+endif()
+if(YYMW_TRANSPORT STREQUAL "nng")
+    add_compile_definitions(YYMW_TRANSPORT_NNG=1)
+    # nng 编进 core，无需再单独构建注入用的 yymw_nng 目标
+    set(YYMW_WITH_NNG OFF CACHE BOOL "" FORCE)
 endif()
 
 # ---- SHM 能力开关 ----

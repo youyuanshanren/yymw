@@ -160,6 +160,8 @@ public:
             opts.address = cfg.fd_channel_address;
             // 同一主机可能同时运行 pub/sub，地址必须按进程与协议区分
             opts.uuid = cfg.name_prefix + "-posix-" + std::to_string(static_cast<long>(::getpid()));
+            // 同 uid 才可 attach（默认）；跨 uid 需 provider 显式放开
+            opts.verify_peer = !cfg.allow_any_peer_uid;
             std::string actual;
             fd_channel_ = FdChannel::create_server(opts, &actual, err);
             if (!fd_channel_) {

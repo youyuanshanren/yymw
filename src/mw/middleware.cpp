@@ -10,7 +10,11 @@
 #include "yymw/publisher.h"
 #include "yymw/rpc_client.h"
 #include "yymw/rpc_server.h"
+#if defined(YYMW_TRANSPORT_NNG)
+#include "../backend/nng/nng_backend.h"
+#else
 #include "../backend/zenoh/zenoh_backend.h"
+#endif
 
 namespace yymw {
 
@@ -57,8 +61,12 @@ bool Middleware::initialize(const Config& config)
         // 注入的自定义传输后端：外部构造时已自带配置，这里只负责启停
         pimpl_->backend = std::move(pimpl_->custom_backend);
     } else {
-        // 默认 zenoh 后端
+        // 默认后端由编译期决定（YYMW_TRANSPORT=zenoh|nng），应用与配置均不感知。
+#if defined(YYMW_TRANSPORT_NNG)
+        pimpl_->backend = create_nng_backend(config);
+#else
         pimpl_->backend = create_zenoh_backend(config);
+#endif
     }
     if (!pimpl_->backend || !pimpl_->backend->initialize()) {
         pimpl_->backend.reset();
@@ -125,31 +133,41 @@ std::unique_ptr<Publisher> Middleware::create_publisher(const std::string& topic
     if (!backend) {
         return nullptr;
     }
-    return std::unique_ptr<Publisher>(new Publisher(std::move(backend)));
+    return std::unique_ptr<Publisher>(new Publisher(std::move(backend), pimpl_->config.chunked));
 }
 
 std::unique_ptr<Subscriber> Middleware::create_subscriber(const std::string& topic,
-                                                          Subscriber::MessageHandler handler)
+                                                           Subscriber::MessageHandler handler,
+                                                           const std::string& connect_endpoint)
 {
     if (!is_initialized()) {
         return nullptr;
     }
-    auto backend = pimpl_->backend->create_subscriber(topic, std::move(handler));
+    // 先构造 Subscriber（持有重组机与用户回调），再把后端回调路由到
+    // Subscriber::on_backend_message：自动分块消息在此重组为完整帧后
+    // 回调业务，普通消息直接透传。
+    auto sub = std::unique_ptr<Subscriber>(
+        new Subscriber(pimpl_->config.chunked, std::move(handler)));
+    auto backend = pimpl_->backend->create_subscriber(
+        topic, [raw = sub.get()](const Message& m) { raw->on_backend_message(m); },
+        connect_endpoint);
     if (!backend) {
         return nullptr;
     }
-    return std::unique_ptr<Subscriber>(new Subscriber(std::move(backend)));
+    sub->set_backend(std::move(backend));
+    return sub;
 }
 
 std::unique_ptr<Subscriber> Middleware::create_subscriber(const std::string& topic,
-                                                          Subscriber::LegacyHandler handler)
+                                                           Subscriber::LegacyHandler handler,
+                                                           const std::string& connect_endpoint)
 {
     auto wrapped = [h = std::move(handler)](const Message& msg) {
         if (h) {
             h(static_cast<const std::uint8_t*>(msg.data()), msg.size(), msg.sender());
         }
     };
-    return create_subscriber(topic, std::move(wrapped));
+    return create_subscriber(topic, std::move(wrapped), connect_endpoint);
 }
 
 std::unique_ptr<RpcServer> Middleware::create_rpc_server(
@@ -177,15 +195,34 @@ std::unique_ptr<RpcClient> Middleware::create_rpc_client(const std::string& serv
     return std::unique_ptr<RpcClient>(new RpcClient(std::move(backend)));
 }
 
-bool Middleware::enable_discovery(std::function<void(const std::string&)>,
-                                  std::function<void(const std::string&)>)
+bool Middleware::enable_discovery(const std::string& metadata, PeerAliveHandler on_alive,
+                                  PeerDeadHandler on_dead)
 {
-    // TODO(P2): 接入 Zenoh LivelinessToken + LivelinessSubscriber
-    return false;
+    // 发现/握手/掉线判定属于传输层职责，整体委托给后端；后端不支持则返回 false
+    // （zenoh：TODO(P2) 接入 LivelinessToken + LivelinessSubscriber）。
+    return is_initialized() && pimpl_->backend->enable_discovery(metadata, std::move(on_alive),
+                                                                 std::move(on_dead));
+}
+
+bool Middleware::enable_discovery(std::function<void(const std::string&)> on_alive,
+                                  std::function<void(const std::string&)> on_dead)
+{
+    return enable_discovery(
+        std::string(),
+        [on_alive](const PeerInfo& p) { if (on_alive) on_alive(p.node_id); },
+        [on_dead](const PeerInfo& p) { if (on_dead) on_dead(p.node_id); });
+}
+
+bool Middleware::update_discovery_metadata(const std::string& metadata)
+{
+    return is_initialized() && pimpl_->backend->update_discovery_metadata(metadata);
 }
 
 void Middleware::disable_discovery()
 {
+    if (pimpl_->backend) {
+        pimpl_->backend->disable_discovery();
+    }
 }
 
 // ======================================================================

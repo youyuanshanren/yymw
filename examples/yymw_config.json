@@ -1,25 +1,55 @@
 {
-  // 传输后端默认为 zenoh；自定义传输层通过 API 注入
-  // IBackendManager 实现（见 examples/custom_backend.cpp）。
+  // yymw 标准配置格式 schema v1
+  // 传输后端由编译期决定（CMake: YYMW_TRANSPORT=zenoh|nng），此文件不含 backend。
+  // 应用只需 initialize("yymw_config.json")，换后端 = 换库构建，不改本文件、不改代码。
 
-  "connect_endpoint": "tcp/127.0.0.1:7447",
-  "listen_endpoint": "",
-  "uuid": "yymw-node",
-  "reliability": "reliable",
-  "peer_mode": false,
+  "schema_version": 1,
 
-  // 仅自定义传输层后端使用（zenoh 忽略）
-  "rpc_listen_endpoint": "tcp://*:5556",
-  "rpc_connect_endpoint": "tcp://127.0.0.1:5556",
+  // 节点身份与 QoS（后端无关）
+  "node": {
+    "uuid": "yymw-node",
+    "reliability": "reliable"        // reliable | best_effort
+  },
 
+  // 传输连接参数（各后端按需取用，不相关项自动忽略）
+  "transport": {
+    "connect_endpoint": "tcp/127.0.0.1:7447",
+    "listen_endpoint": "",
+    "peer_mode": false,
+    "peer_listen_port": 7448,
+    "connect_retry_ms": 30000,
+    "multicast_interface": "",
+    // 仅自带 REQ/REP 的传输后端使用（如 nng）；zenoh 用 key expression 表示 service
+    "rpc": {
+      "listen_endpoint": "tcp://*:5556",
+      "connect_endpoint": "tcp://127.0.0.1:5556"
+    }
+  },
+
+  // 共享内存
   "shm": {
-    "mode": "auto",
+    "mode": "auto",                  // auto | native | external | disabled
     "threshold": 4096,
     "segment_size": 67108864,
     "max_chunk": 33554432,
     "alignment": 64,
-    "alloc_mode": "oneshot",
+    "alloc_mode": "oneshot",         // oneshot | pooled
     "fallback_copy": true,
     "retire_grace_ms": 3000
+  },
+
+  // 大消息自动分块（拷贝模式；nng 单条消息原生可达 1GiB，一般无需分块）
+  "chunked": {
+    "enabled": true,
+    "threshold": 2048,
+    "chunk_size": 1400
+  },
+
+  // 节点发现 / 掉线检测（仅自带发现的后端使用，如 nng；zenoh 忽略）
+  "discovery": {
+    "listen_endpoint": "",
+    "peers": [],
+    "beacon_ms": 1000,
+    "lease_ms": 3000
   }
 }
