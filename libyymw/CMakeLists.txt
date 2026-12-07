@@ -1,0 +1,121 @@
+# ======================================================================
+# libyymw 构建：公开层(mw) + 共享内存层(shm) + 平台适配层(pal) + 自研后端(core)
+# 零第三方依赖：不链接 zenoh / nng；仅 Threads +（Linux）rt。
+# 源码位于 libyymw/src/，公开头位于 libyymw/include/{yymw,yyshm}。
+# ======================================================================
+
+set(_YYMW_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+set(YYMW_SHM_SOURCES
+    src/shm/common/descriptor.cpp
+    src/shm/common/registry.cpp
+    src/shm/common/allocator.cpp
+    src/shm/common/pool_shm.cpp
+    src/shm/qnx/qnx_shm.cpp)
+
+set(YYMW_SOURCES
+    src/mw/middleware.cpp
+    src/mw/error_code.cpp
+    src/mw/config_loader.cpp
+    src/mw/endpoint.cpp
+    src/mw/publisher.cpp
+    src/mw/subscriber.cpp
+    src/mw/message.cpp
+    src/mw/shm_buffer.cpp
+    src/mw/rpc_server.cpp
+    src/mw/rpc_client.cpp)
+
+# ---- 平台适配层（Linux 全实现；QNX/Android 源码内编译开关隔离）----
+list(APPEND YYMW_SOURCES
+    src/pal/pal_time.cpp
+    src/pal/pal_socket.cpp)
+
+# ---- 自研后端 core（DESIGN 取代 zenoh/nng）----
+list(APPEND YYMW_SOURCES
+    src/backend/core/common.cpp
+    src/backend/core/frame_codec.cpp
+    src/backend/core/topic_matcher.cpp
+    src/backend/core/callback_executor.cpp
+    src/backend/core/node_context.cpp
+    src/backend/core/topic_registry.cpp
+    src/backend/core/router.cpp
+    src/backend/core/acl_engine.cpp
+    src/backend/core/chunker.cpp
+    src/backend/core/peer_send_queue.cpp
+    src/backend/core/qos_scheduler.cpp
+    src/backend/core/shm_plane.cpp
+    src/backend/core/discovery_manager.cpp
+    src/backend/core/shm_global_registry.cpp
+    src/backend/core/rpc_dispatcher.cpp
+    src/backend/core/transport/tcp_transport.cpp
+    src/backend/core/transport/datagram_transport.cpp
+    src/backend/core/transport/ipc_transport.cpp
+    src/backend/core/core_backend.cpp)
+
+# ---- SHM 平台实现 ----
+if(ANDROID)
+    list(APPEND YYMW_SHM_SOURCES src/shm/android/ashmem_shm.cpp src/shm/posix/fd_channel.cpp)
+elseif(WIN32)
+    list(APPEND YYMW_SHM_SOURCES src/shm/windows/win_shm.cpp)
+elseif(QNX)
+    list(APPEND YYMW_SHM_SOURCES src/shm/posix/fd_channel.cpp)
+else()
+    list(APPEND YYMW_SHM_SOURCES src/shm/linux/posix_shm.cpp src/shm/posix/fd_channel.cpp)
+endif()
+
+if(NOT QNX AND NOT WIN32)
+    list(APPEND YYMW_SHM_SOURCES src/shm/linux/dmabuf_shm.cpp)
+endif()
+
+list(APPEND YYMW_SOURCES ${YYMW_SHM_SOURCES})
+
+if(YYMW_BUILD_SHARED)
+    add_library(yymw SHARED ${YYMW_SOURCES})
+else()
+    add_library(yymw STATIC ${YYMW_SOURCES})
+endif()
+
+add_library(yymw::yymw ALIAS yymw)
+
+target_include_directories(yymw
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    PRIVATE
+        ${_YYMW_SRC_DIR}
+        ${_YYMW_SRC_DIR}/mw
+        ${_YYMW_SRC_DIR}/shm
+        ${_YYMW_SRC_DIR}/backend/core)
+
+target_compile_definitions(yymw PRIVATE YYMW_BUILDING_LIBRARY)
+
+if(NOT YYMW_BUILD_SHARED)
+    target_compile_definitions(yymw PUBLIC YYMW_STATIC_LIB)
+endif()
+
+set_target_properties(yymw PROPERTIES
+    CXX_VISIBILITY_PRESET default
+    VISIBILITY_INLINES_HIDDEN OFF)
+
+# ---- 依赖：仅线程库 +（Linux）rt ----
+if(UNIX AND NOT APPLE)
+    find_package(Threads REQUIRED)
+    target_link_libraries(yymw PRIVATE Threads::Threads)
+    if(NOT ANDROID AND NOT QNX)
+        target_link_libraries(yymw PRIVATE rt)
+    endif()
+endif()
+
+if(QNX)
+    target_link_libraries(yymw PRIVATE socket)
+endif()
+
+# ---- 安装 ----
+include(GNUInstallDirs)
+install(TARGETS yymw EXPORT yymwTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY include/yymw include/yyshm
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    FILES_MATCHING PATTERN "*.h")

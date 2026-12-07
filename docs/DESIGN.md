@@ -74,7 +74,7 @@
 
 ## 3. 公开头文件清单（与 yymw 对齐 + 扩展）
 
-保持 `include/yymw/*.h` 路径与类名不变，使存量代码只需重新链接即可迁移；新增能力通过**新增字段 / 新增重载 / 新增头文件**提供，不破坏旧签名。
+保持 `libyymw/include/yymw/*.h` 路径与类名不变，使存量代码只需重新链接即可迁移；新增能力通过**新增字段 / 新增重载 / 新增头文件**提供，不破坏旧签名。
 
 ### 3.1 保持不变的公开头文件
 
@@ -606,7 +606,7 @@
 
 ## 14. 类清单总表
 
-### 14.1 公开类（`include/yymw`、`include/yyshm`）
+### 14.1 公开类（`libyymw/include/yymw`、`libyymw/include/yyshm`）
 
 | 类 | 头文件 | 职责 |
 |---|---|---|
@@ -622,7 +622,7 @@
 | `PeerInfo` / `LocalNodeInfo` | backend.h / global_registry.h | 节点信息 |
 | `yyshm::Provider` / `Attacher` / `Registry` / `Segment` / `Descriptor` / `Pool` / `RefCount` / `Allocator` / `FdChannel` / `EventNotifier` / `Envelope` | yyshm/*.h | 共享内存子库 |
 
-### 14.2 内部类（`src/`）
+### 14.2 内部类（`libyymw/src/`）
 
 | 类 | 职责 |
 |---|---|

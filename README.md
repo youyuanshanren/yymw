@@ -50,48 +50,49 @@ yymw/
 ├── docs/
 │   ├── DESIGN.md                 # 自研中间件详细设计：目标/架构/API/传输/SHM/RPC/发现/ACL/坑/类清单
 │   └── DESIGN_OPTIMIZATION_DETAIL.md # 零配置建连、relay/选举/中心 router 优化设计与实施状态
-├── include/
-│   ├── yymw/                     # 统一通信层（对外 API，与既有 yymw 头文件兼容）
-│   │   ├── middleware.h          #   Middleware / MiddlewareFactory
-│   │   ├── publisher.h / subscriber.h
-│   │   ├── message.h / shm_buffer.h
-│   │   ├── rpc_client.h / rpc_server.h / rpc_result.h
-│   │   ├── error_code.h          #   全局错误码、文字描述、RpcStatus/FdStatus 桥接
-│   │   ├── config.h / qos.h / acl.h / endpoint.h / stats.h
-│   │   ├── backend.h             #   传输插件接口（扩展点，默认后端即 core）
-│   │   ├── global_registry.h     #   本机全局节点表只读遍历
-│   │   ├── chunked.h / chunk_reassembler.h
-│   │   ├── types.h / platform.h / export.h / config_loader.h
-│   └── yyshm/                    # 共享内存抽象层：protocol / descriptor / envelope /
-│                                 # segment / provider / attacher / registry / pool /
-│                                 # refcount / allocator / fd_channel / event_notifier / cache_ops
-├── src/
-│   ├── mw/                       # 应用层实现：middleware / error_code / config_loader / endpoint /
-│   │                             # publisher / subscriber / message / shm_buffer / rpc_*
-│   ├── backend/core/             # 自研后端（主线）
-│   │   ├── core_backend.cpp/.h   #   后端总装：选路、组网、ACL、RPC、统计
-│   │   ├── node_context.*        #   uuid / host_id / 生命周期
-│   │   ├── topic_matcher.* / topic_registry.* #  zenoh 风格通配符匹配与订阅表
-│   │   ├── router.* / qos_scheduler.* / peer_send_queue.* / dedup_window.h
-│   │   ├── chunker.* / frame_codec.* / callback_executor.*
-│   │   ├── discovery_manager.*   #   beacon v2、租约、静态 peer
-│   │   ├── shm_plane.* / shm_global_registry.* # 本机数据面与全局注册表
-│   │   ├── acl_engine.* / rpc_dispatcher.* / common.*
-│   │   └── transport/
-│   │       ├── itransport.h
-│   │       ├── tcp_transport.*   #     长度前缀帧 + 持久重连
-│   │       ├── datagram_transport.* #   UDP 单播 / 组播 / 广播
-│   │       └── ipc_transport.*   #     UDS 同机数据通道
-│   ├── shm/                      # 共享内存实现（按平台分层）
-│   │   ├── common/               #   descriptor / registry / allocator / pool_shm
-│   │   ├── posix/fd_channel.cpp  #   AF_UNIX + SCM_RIGHTS
-│   │   ├── linux/                #   posix_shm / dmabuf_shm
-│   │   ├── android/ashmem_shm.cpp
-│   │   ├── qnx/qnx_shm.cpp
-│   │   ├── windows/win_shm.cpp
-│   │   └── custom/               #   厂商定制 Provider/Attacher 插槽
-│   └── pal/                      # 平台适配：pal_socket / pal_time（其余原语按平台条件编译）
-├── examples/                     # 15 个自校验 demo，均打印 PASS/FAIL 并返回退出码
+├── libyymw/                      # 库本体（源码 + 公开头）
+│   ├── include/
+│   │   ├── yymw/                 # 统一通信层（对外 API，与既有 yymw 头文件兼容）
+│   │   │   ├── middleware.h      #   Middleware / MiddlewareFactory
+│   │   │   ├── publisher.h / subscriber.h
+│   │   │   ├── message.h / shm_buffer.h
+│   │   │   ├── rpc_client.h / rpc_server.h / rpc_result.h
+│   │   │   ├── error_code.h      #   全局错误码、文字描述、RpcStatus/FdStatus 桥接
+│   │   │   ├── config.h / qos.h / acl.h / endpoint.h / stats.h
+│   │   │   ├── backend.h         #   传输插件接口（扩展点，默认后端即 core）
+│   │   │   ├── global_registry.h #   本机全局节点表只读遍历
+│   │   │   ├── chunked.h / chunk_reassembler.h
+│   │   │   └── types.h / platform.h / export.h / config_loader.h
+│   │   └── yyshm/                # 共享内存抽象层：protocol / descriptor / envelope /
+│   │                             # segment / provider / attacher / registry / pool /
+│   │                             # refcount / allocator / fd_channel / event_notifier / cache_ops
+│   └── src/
+│       ├── mw/                   # 应用层实现：middleware / error_code / config_loader / endpoint /
+│       │                         # publisher / subscriber / message / shm_buffer / rpc_*
+│       ├── backend/core/         # 自研后端（主线）
+│       │   ├── core_backend.cpp/.h   #   后端总装：选路、组网、ACL、RPC、统计
+│       │   ├── node_context.*        #   uuid / host_id / 生命周期
+│       │   ├── topic_matcher.* / topic_registry.* #  zenoh 风格通配符匹配与订阅表
+│       │   ├── router.* / qos_scheduler.* / peer_send_queue.* / dedup_window.h
+│       │   ├── chunker.* / frame_codec.* / callback_executor.*
+│       │   ├── discovery_manager.*   #   beacon v2、租约、静态 peer
+│       │   ├── shm_plane.* / shm_global_registry.* # 本机数据面与全局注册表
+│       │   ├── acl_engine.* / rpc_dispatcher.* / common.*
+│       │   └── transport/
+│       │       ├── itransport.h
+│       │       ├── tcp_transport.*   #     长度前缀帧 + 持久重连
+│       │       ├── datagram_transport.* #   UDP 单播 / 组播 / 广播
+│       │       └── ipc_transport.*   #     UDS 同机数据通道
+│       ├── shm/                  # 共享内存实现（按平台分层）
+│       │   ├── common/           #   descriptor / registry / allocator / pool_shm
+│       │   ├── posix/fd_channel.cpp  #   AF_UNIX + SCM_RIGHTS
+│       │   ├── linux/            #   posix_shm / dmabuf_shm
+│       │   ├── android/ashmem_shm.cpp
+│       │   ├── qnx/qnx_shm.cpp
+│       │   ├── windows/win_shm.cpp
+│       │   └── custom/           #   厂商定制 Provider/Attacher 插槽
+│       └── pal/                  # 平台适配：pal_socket / pal_time（其余原语按平台条件编译）
+├── demo/                         # 15 个自校验 demo，均打印 PASS/FAIL 并返回退出码
 │   ├── hello_pubsub.cpp          #   基础 API、通配符、Message 元数据、stats
 │   ├── net_pubsub_demo.cpp / comm_demo.cpp / big_frame_demo.cpp
 │   ├── qos_demo.cpp / chunked_demo.cpp / shm_demo.cpp / yyshm_pool_demo.cpp
@@ -99,7 +100,7 @@ yymw/
 │   ├── discovery_demo.cpp / registry_demo.cpp
 │   ├── fanout_demo.cpp           #   同机 SHM + 远端 TCP 多发
 │   └── reconnect_demo.cpp        #   跨机零配置按 key 建连 + 崩溃重启重连
-├── tests/                        # 25 个测试目标（单测 + 本机/跨机 e2e）
+├── catch_test/                   # 25 个 Catch2 测试目标（单测 + 本机/跨机 e2e）
 ├── scripts/
 │   ├── package.sh                #   三平台预编译包打包入口
 │   └── pkg/                      #   集成包 CMakeLists / README / USAGE / yymwConfig

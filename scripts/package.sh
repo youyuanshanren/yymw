@@ -77,7 +77,7 @@ _build() {
         -DCMAKE_BUILD_TYPE=Release \
         -DYYMW_TRANSPORT=core \
         -DYYMW_BUILD_SHARED="$_shared" \
-        -DYYMW_BUILD_EXAMPLES=OFF \
+        -DYYMW_BUILD_DEMO=OFF \
         -DYYMW_BUILD_TESTS=OFF \
         "$@" || { echo "[pkg] ERROR: cmake 配置失败" >&2; exit 1; }
     cmake --build "$_bdir" -j"$(nproc)" || { echo "[pkg] ERROR: 编译失败" >&2; exit 1; }
@@ -150,7 +150,7 @@ done
 echo "[pkg] 同步头文件 ..."
 rm -rf "$_DIST_DIR/include"
 mkdir -p "$_DIST_DIR/include"
-cp -a "$_PROJ_DIR/include/yymw" "$_PROJ_DIR/include/yyshm" "$_DIST_DIR/include/"
+cp -a "$_PROJ_DIR/libyymw/include/yymw" "$_PROJ_DIR/libyymw/include/yyshm" "$_DIST_DIR/include/"
 
 # ---- 集成包配置（CMakeLists / README / find_package 配置）----
 echo "[pkg] 同步集成包配置 ..."

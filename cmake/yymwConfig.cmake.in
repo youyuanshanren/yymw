@@ -6,7 +6,7 @@
 #   yymw::yymw       中间件全量库（自研 core 后端，零第三方传输依赖）
 #   yymw::yymw_shm   共享内存层（shm-only 安装时提供）
 #
-# 本文件由 src/CMakeLists.txt 的 yymw_install_package_config() 生成，
+# 本文件由 libyymw/CMakeLists.txt 的安装规则生成，
 # 随 install(EXPORT yymwTargets ...) 一同安装到:
 #   <prefix>/<libdir>/cmake/yymw/
 

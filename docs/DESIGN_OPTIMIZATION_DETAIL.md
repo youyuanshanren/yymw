@@ -33,10 +33,10 @@
 ```text
 应用层
   ├─ Publisher / Subscriber / RpcClient / RpcServer
-  └─ Middleware (include/yymw/middleware.h)
+  └─ Middleware (libyymw/include/yymw/middleware.h)
         │
         ▼
-CoreBackend (src/backend/core/core_backend.cpp)
+CoreBackend (libyymw/src/backend/core/core_backend.cpp)
   ├─ NodeContext                    节点身份：uuid / host_id(system_id) / caps
   ├─ DirectoryService               新增（精简版）：beacon 主题通告 + 按 key 匹配建连，无网络目录副本
   ├─ RelayService                   新增：跨系统聚合订阅、系统内 SHM 扇出
@@ -256,7 +256,7 @@ mw.create_publisher("camera/front");
 
 ### 3.2 组件设计
 
-新增 `DirectoryService`（`src/backend/core/directory_service.{h,cpp}`）：
+新增 `DirectoryService`（`libyymw/src/backend/core/directory_service.{h,cpp}`）：
 
 | 子组件 | 职责 |
 |---|---|
@@ -390,7 +390,7 @@ Sub端 B                              Pub端 A
 
 ### 4.1 配置模型
 
-`include/yymw/config.h` 新增：
+`libyymw/include/yymw/config.h` 新增：
 
 ```cpp
 struct DirectoryConfig {
@@ -467,7 +467,7 @@ JSON 示例：
 
 ### 4.2 加载与校验
 
-`src/mw/config_loader.cpp` 新增 `apply_directory/apply_node_role/apply_relay/apply_router/apply_static_nodes`：
+`libyymw/src/mw/config_loader.cpp` 新增 `apply_directory/apply_node_role/apply_relay/apply_router/apply_static_nodes`：
 
 - 严格校验：类型不符报错并带 JSON 路径；未知字段第一阶段记录 warning。
 - `schema_version` 仍为 1；新增 section 全部可选，老配置文件无感兼容。
@@ -787,8 +787,8 @@ yymw-router --once --config /etc/yymw/router.json   // 前台单实例调试
 
 ### 8.4 配置/构建
 
-- `src/mw/config_loader.cpp`：新增 section 解析 + 严格校验 + 未知字段 warning。
-- `src/CMakeLists.txt`：新增 `backend/core/directory_service.cpp`、`election_service.cpp`、`relay_service.cpp`。
+- `libyymw/src/mw/config_loader.cpp`：新增 section 解析 + 严格校验 + 未知字段 warning。
+- `libyymw/CMakeLists.txt`：新增 `backend/core/directory_service.cpp`、`election_service.cpp`、`relay_service.cpp`。
 - `apps/yymw-router/CMakeLists.txt`：新增 daemon target。
 - `scripts/package.sh`：增加 router 打包。
 

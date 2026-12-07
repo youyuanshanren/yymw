@@ -18,8 +18,8 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/lib")
 # （不链接 zenoh / nng / 3rdpart）。仅 Threads + Linux rt。
 # ======================================================================
 option(YYMW_BUILD_SHARED "Build shared library" OFF)
-option(YYMW_BUILD_TESTS "Build unit tests" ON)
-option(YYMW_BUILD_EXAMPLES "Build examples" OFF)
+option(YYMW_BUILD_TESTS "Build Catch2 unit tests" ON)
+option(YYMW_BUILD_DEMO "Build demo programs" OFF)
 
 # ---- 传输后端（编译期单选；自研后端为默认且唯一实现）----
 # core : 自研网络层（DESIGN 取代 zenoh/nng）
@@ -94,13 +94,13 @@ elseif(MINGW)
     add_compile_options(-fno-strict-aliasing)
 endif()
 
-add_subdirectory(src)
+add_subdirectory(libyymw)
 
 if(YYMW_BUILD_TESTS)
     enable_testing()
-    add_subdirectory(tests)
+    add_subdirectory(catch_test)
 endif()
 
-if(YYMW_BUILD_EXAMPLES)
-    add_subdirectory(examples)
+if(YYMW_BUILD_DEMO)
+    add_subdirectory(demo)
 endif()
