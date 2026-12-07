@@ -30,7 +30,9 @@ set(YYMW_TEST_LIST
     test_acl_runtime
     test_topic_stats
     test_pubsub_fanout
-    test_rpc_e2e)
+    test_rpc_e2e
+    test_network_information
+    test_keepalive_e2e)
 
 foreach(test_name ${YYMW_TEST_LIST})
     add_executable(${test_name} ${test_name}.cpp)

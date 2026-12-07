@@ -69,6 +69,10 @@ constexpr Entry kEntries[] = {
      "TransportNoRoute",                                            "无可用路由或网络不可达"      },
     { ErrorCode::TransportFrameInvalid,
      "TransportFrameInvalid",                                       "收到非法帧或帧长度异常"      },
+    { ErrorCode::TransportLinkDown,
+     "TransportLinkDown",                                           "本机网络链路断开（网线/网卡）" },
+    { ErrorCode::TransportHeartbeatTimeout,
+     "TransportHeartbeatTimeout",                                   "对端心跳超时，判定掉线"      },
 
     // 发现
     { ErrorCode::DiscoveryError,           "DiscoveryError",        "发现模块通用错误"            },

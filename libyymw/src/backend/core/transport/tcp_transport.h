@@ -30,6 +30,7 @@
 #include "itransport.h"
 
 #include "../node_context.h"
+#include "yymw/error_code.h"
 
 namespace yymw {
 namespace core {
@@ -48,7 +49,13 @@ public:
                                          const std::string& remote_ip,
                                          const std::string& udp_endpoint,
                                          const std::string& ipc_endpoint )>;
-    using PeerDown = std::function<void( const std::string& node_id )>;
+    /// 掉线回调（DESIGN LINK_MONITOR §4.4）：reason ∈ {"disconnect"(连接断开),
+    /// "keepalive_timeout"(心跳/静默判死), "link_down"(本机链路断开),
+    /// "bye"(对端优雅退出), "acl_denied"(ACL 拒绝), "unreachable"(网络不可达)}；
+    /// code 为对应结构化错误码。
+    using PeerDown = std::function<void( const std::string& node_id,
+                                         const std::string& reason,
+                                         ErrorCode code )>;
 
     explicit TcpTransport( NodeContext& ctx );
     ~TcpTransport() override;
@@ -85,6 +92,18 @@ public:
     /// 节点是否仍有存活连接（leave/掉线去重判断用）。
     [[nodiscard]] bool is_node_connected( const std::string& node_id ) const;
 
+    /// 链路感知拨号控制（DESIGN LINK_MONITOR §4.5）：链路 down 期间暂停全部
+    /// 拨号（含在途拨号线程），链路恢复后恢复并重拨全部持久目标。
+    void set_dial_paused( bool paused );
+    /// 立即重拨全部持久目标（link-up 恢复编排用；在途/已连目标自动去重）。
+    void redial_persistent();
+    /// 断开全部连接（链路 down 事件：秒级上报 link_down，不等心跳/内核超时）。
+    void drop_all( const std::string& reason, ErrorCode code );
+    /// 按原因断开指定节点连接（链路 down 编排用；不置 deny，恢复后可重连）。
+    void drop_node( const std::string& node_id,
+                    const std::string& reason,
+                    ErrorCode code );
+
     [[nodiscard]] std::uint64_t sent_frames() const { return tcp_sent_.load(); }
 
     [[nodiscard]] std::uint64_t recv_frames() const { return tcp_recv_.load(); }
@@ -94,7 +113,7 @@ public:
 private:
     struct Peer
     {
-        int fd = -1;
+        std::atomic<int> fd { -1 };  // 原子化避免并发 drop 的 double-close
         std::mutex send_m;
         std::string node_id;
         std::string name;  // 对端节点名（HELLO 通告）
@@ -110,13 +129,18 @@ private:
         bool hello_sent    = false;
         std::atomic<bool> alive { false };
         bool counted = false;  // 是否已登记到 node 映射（避免重复 on_peer_up）
+        // 心跳活性（DESIGN LINK_MONITOR §4.3 路径 B）：任意帧收/发都刷新
+        std::atomic<std::uint64_t> last_send_ms { 0 };
+        std::atomic<std::uint64_t> last_recv_ms { 0 };
     };
 
     void accept_loop();
     void reader_loop( std::shared_ptr<Peer> p );
     bool send_frame( std::shared_ptr<Peer>& p, const Frame& f );
     void on_established( std::shared_ptr<Peer> p );
-    void drop_peer( const std::shared_ptr<Peer>& p );
+    void drop_peer( const std::shared_ptr<Peer>& p,
+                    const std::string& reason = "disconnect",
+                    ErrorCode code            = ErrorCode::TransportDisconnected );
     void add_thread( std::thread t );
     void close_node_impl( const std::string& node_id, bool deny );
     [[nodiscard]] bool is_persistent_target( const std::string& ip,
@@ -144,6 +168,7 @@ private:
 
     NodeContext& ctx_;
     std::atomic<bool> stop_ { false };
+    std::atomic<bool> dial_paused_ { false };  // 链路 down 期间暂停拨号（§4.5）
 
     int listen_fd_ = -1;
     std::thread accept_thread_;

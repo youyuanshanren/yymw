@@ -200,6 +200,11 @@ std::uint64_t Publisher::published_count() const
     return impl_ ? impl_->published_count() : 0;
 }
 
+ErrorCode Publisher::last_error() const
+{
+    return impl_ ? impl_->last_error() : ErrorCode::Ok;
+}
+
 std::uint64_t Publisher::shm_published_count() const
 {
     return impl_ ? impl_->shm_published_count() : 0;

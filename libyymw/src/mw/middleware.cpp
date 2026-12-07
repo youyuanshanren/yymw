@@ -292,6 +292,15 @@ void Middleware::disable_discovery()
     }
 }
 
+bool Middleware::set_peer_event_callback( PeerEventCallback cb )
+{
+    if ( !is_initialized() || !pimpl_->backend )
+    {
+        return false;
+    }
+    return pimpl_->backend->set_peer_event_callback( std::move( cb ) );
+}
+
 bool Middleware::flush( int timeout_ms )
 {
     return pimpl_->backend ? pimpl_->backend->flush( timeout_ms ) : false;

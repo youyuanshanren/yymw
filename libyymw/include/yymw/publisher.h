@@ -20,6 +20,7 @@
 #include <string>
 
 #include "yymw/config.h"
+#include "yymw/error_code.h"
 #include "yymw/export.h"
 #include "yymw/shm_buffer.h"
 
@@ -173,6 +174,22 @@ public:
      * @remarks
      ************************************************************************/
     [[nodiscard]] std::uint64_t chunked_failures() const;
+
+    // ------------------------------------------------------------------
+    // 网络错误查询（LINK_MONITOR §4.4）
+    // ------------------------------------------------------------------
+
+    /************************************************************************
+     * @brief   最近一次传输层错误码（网络问题快速定位）
+     * @return  错误码；Ok 表示网络正常（无未恢复的传输错误）
+     * **********************************************************************
+     * @remarks
+     * publish 返回 false 后可查询本接口定位原因：TransportLinkDown
+     * （本机链路断开，网线/网卡）、TransportHeartbeatTimeout（对端心跳超时）、
+     * TransportDisconnected（连接断开）等。publish 返回 true 不重置该值——
+     * 链路恢复由后端自动重建连接，错误码保持到下一次传输层事件。
+     ************************************************************************/
+    [[nodiscard]] ErrorCode last_error() const;
 
 private:
     friend class Middleware;

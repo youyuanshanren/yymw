@@ -18,7 +18,8 @@ set(YYMW_DEMO_LIST
     big_frame_demo      # 跨机 4MB 大帧配对 demo（pub|sub）
     fanout_demo         # 视频帧多发：同机 SHM + 局域网网络（pub|local|remote）
     comm_demo           # 跨机综合验证（pub/sub + RPC 双向）
-    reconnect_demo)     # 零配置跨机按 key 自动建连 + 掉线重启重连验证
+    reconnect_demo      # 零配置跨机按 key 自动建连 + 掉线重启重连验证
+    network_demo)       # 链路监控 + 对端上下线事件 + last_error 查询（LINK_MONITOR）
 
 foreach(demo ${YYMW_DEMO_LIST})
     add_executable(${demo} ${demo}.cpp)

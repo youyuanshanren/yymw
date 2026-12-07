@@ -16,11 +16,15 @@
 
 #include <cerrno>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
+#include <unordered_map>
+#include <vector>
 
 #if !defined( _WIN32 )
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -563,6 +567,176 @@ int ipc_recvfrom( int fd,
     return static_cast<int>( n );
 }
 
+bool send_all( int fd, const void* buf, std::size_t len, int* err )
+{
+    const char* p   = static_cast<const char*>( buf );
+    std::size_t off = 0;
+    while ( off < len )
+    {
+        ssize_t n = ::send( fd, p + off, len - off, MSG_NOSIGNAL );
+        if ( n < 0 )
+        {
+            if ( errno == EINTR )
+            {
+                continue;
+            }
+            if ( err )
+            {
+                *err = errno;
+            }
+            return false;
+        }
+        if ( n == 0 )
+        {
+            if ( err )
+            {
+                *err = EIO;
+            }
+            return false;
+        }
+        off += static_cast<std::size_t>( n );
+    }
+    return true;
+}
+
+// TCP keepalive（内核级探活，DESIGN LINK_MONITOR §4.3 路径 A）：idle 秒空闲后
+// 以 intvl 秒间隔探 cnt 次，全部失败即断开（send/recv 返回 ETIMEDOUT）。
+// Android/QNX 内核均支持 TCP_KEEP*；不支持时静默返回 false（降级为应用层心跳）。
+bool set_tcp_keepalive( int fd, int idle_s, int intvl_s, int cnt_s )
+{
+    int on = 1;
+    if ( ::setsockopt( fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof( on ) ) != 0 )
+    {
+        return false;
+    }
+#if defined( TCP_KEEPIDLE ) && defined( TCP_KEEPINTVL ) && defined( TCP_KEEPCNT )
+    if ( idle_s > 0
+         && ::setsockopt(
+             fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle_s, sizeof( idle_s ) ) != 0 )
+    {
+        return false;
+    }
+    if ( intvl_s > 0
+         && ::setsockopt(
+             fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl_s, sizeof( intvl_s ) )
+                != 0 )
+    {
+        return false;
+    }
+    if ( cnt_s > 0
+         && ::setsockopt(
+             fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt_s, sizeof( cnt_s ) ) != 0 )
+    {
+        return false;
+    }
+    return true;
+#else
+    (void)idle_s;
+    (void)intvl_s;
+    (void)cnt_s;
+    return false;
+#endif
+}
+
+// ---- 网络链路状态（DESIGN LINK_MONITOR §4.1）：getifaddrs 聚合每网卡
+// IFF_UP/IFF_RUNNING 与首个 IPv4 地址；Linux/Android/QNX 同构可用。----
+bool list_iface_states( std::vector<IfaceState>& out )
+{
+    out.clear();
+    ifaddrs* head = nullptr;
+    if ( ::getifaddrs( &head ) != 0 || head == nullptr )
+    {
+        return false;
+    }
+    // 按网卡名聚合：flags 取"任一地址视图为 up/running"，IPv4 地址取首个。
+    std::unordered_map<std::string, IfaceState> merged;
+    std::vector<std::string> order;
+    for ( ifaddrs* it = head; it != nullptr; it = it->ifa_next )
+    {
+        if ( it->ifa_name == nullptr || it->ifa_addr == nullptr )
+        {
+            continue;
+        }
+        auto [ ins, inserted ] =
+            merged.try_emplace( it->ifa_name, IfaceState {} );
+        if ( inserted )
+        {
+            order.push_back( it->ifa_name );
+        }
+        ins->second.name    = it->ifa_name;
+        ins->second.up      = ins->second.up || ( it->ifa_flags & IFF_UP ) != 0;
+        ins->second.running = ins->second.running
+                              || ( it->ifa_flags & IFF_RUNNING ) != 0;
+        ins->second.loopback = ins->second.loopback
+                               || ( it->ifa_flags & IFF_LOOPBACK ) != 0;
+        if ( ins->second.ipv4.empty()
+             && it->ifa_addr->sa_family == AF_INET )
+        {
+            char buf[ INET_ADDRSTRLEN ] = { 0 };
+            auto* sin = (sockaddr_in*)it->ifa_addr;
+            if ( ::inet_ntop( AF_INET,
+                              &sin->sin_addr,
+                              buf,
+                              sizeof( buf ) ) != nullptr )
+            {
+                ins->second.ipv4 = buf;
+            }
+        }
+    }
+    freeifaddrs( head );
+    out.reserve( order.size() );
+    for ( auto& n : order )
+    {
+        out.push_back( merged[ n ] );
+    }
+    return true;
+}
+
+// 默认路由（Linux/Android：/proc/net/route；QNX 无该文件 → 返回 false，
+// NetworkInformation 降级为无默认路由信息）。
+bool default_route( std::string& iface, std::string& gateway )
+{
+    iface.clear();
+    gateway.clear();
+    std::FILE* f = std::fopen( "/proc/net/route", "r" );
+    if ( f == nullptr )
+    {
+        return false;
+    }
+    char line[ 512 ];
+    bool found = false;
+    // 首行为表头；字段以小端 hex 存储：Destination/Gateway/...
+    while ( std::fgets( line, sizeof( line ), f ) != nullptr )
+    {
+        char iface_name[ 64 ] = { 0 };
+        unsigned int dest = 0, gw = 0;
+        if ( std::sscanf( line,
+                          "%63s %x %x",
+                          iface_name,
+                          &dest,
+                          &gw )
+             != 3 )
+        {
+            continue;
+        }
+        if ( dest == 0 && gw != 0 )
+        {
+            char buf[ INET_ADDRSTRLEN ] = { 0 };
+            in_addr a {};
+            a.s_addr = gw;
+            if ( ::inet_ntop( AF_INET, &a, buf, sizeof( buf ) ) != nullptr )
+            {
+                iface   = iface_name;
+                gateway = buf;
+                found   = true;
+            }
+            break;
+        }
+    }
+    std::fclose( f );
+    return found;
+}
+
 #else
 // Windows：本轮不实现（DESIGN §10）。链接期会缺符号，构建系统不编 Windows。
 void close_fd( int& )
@@ -669,6 +843,26 @@ bool ipc_sendto( int, const std::string&, const void*, std::size_t )
 int ipc_recvfrom( int, void*, std::size_t, std::string&, int )
 {
     return -1;
+}
+
+bool send_all( int, const void*, std::size_t, int* )
+{
+    return false;
+}
+
+bool set_tcp_keepalive( int, int, int, int )
+{
+    return false;
+}
+
+bool list_iface_states( std::vector<IfaceState>& )
+{
+    return false;
+}
+
+bool default_route( std::string&, std::string& )
+{
+    return false;
 }
 #endif
 

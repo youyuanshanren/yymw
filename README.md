@@ -21,7 +21,7 @@
 | QNX 7.1 aarch64le | 代码就绪（GCC 8.3 降为 C++17 + 专用 toolchain） | 代码就绪 | 未完成目标机双进程联调 |
 | Windows x64 | PAL 为显式 stub | 未承诺 | 代码用 PAL 隔离，当前不作为交付平台 |
 
-> 本目录只放方案与实现，不改动 `../middleware` 与 `../yytools`。`yytools/libyytools/share_memory.cpp` 中的 POSIX/SysV 实现作为平台层参考，其“创建/打开 + mmap + 崩溃信号清理”的语义被吸收进 `yyshm` 的 POSIX provider。
+> 本目录只放方案与实现，不改动 `../middleware` 与 `../yytools`。`yytools/libyytools/src/share_memory.cpp` 中的 POSIX/SysV 实现作为平台层参考，其“创建/打开 + mmap + 崩溃信号清理”的语义被吸收进 `yyshm` 的 POSIX provider。
 
 ---
 
@@ -292,7 +292,7 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 ## 9. 与现有工程的关系
 
 - `middleware/libmw`：沿用 `Middleware / Publisher / Subscriber / RpcServer / RpcClient` 的分层与 PIMPL 写法；`yymw` 不依赖、不修改该目录。
-- `yytools/libyytools/share_memory.cpp`：POSIX/SysV 的创建、`mmap`、信号清理逻辑作为 `yyshm::PosixProvider` 参考；不直接链接 yytools。
+- `yytools/libyytools/src/share_memory.cpp`：POSIX/SysV 的创建、`mmap`、信号清理逻辑作为 `yyshm::PosixProvider` 参考；不直接链接 yytools。
 - `backend-thirdparty` 分支：第三方 zenoh / nng 后端的最后状态，仅作存档与对照，不再合入主线。
 - 预编译包：`scripts/package.sh` 产出 `dist/yymw/{include,lib/<platform>,cmake/yymw}`，含来源 commit 与 sha256 的 `MANIFEST.txt`；下游通过 `find_package(yymw)` 接入。
 

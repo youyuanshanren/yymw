@@ -19,6 +19,7 @@
 #include <string>
 
 #include "yymw/config.h"
+#include "yymw/error_code.h"
 #include "yymw/export.h"
 #include "yymw/global_registry.h"
 #include "yymw/message.h"
@@ -57,11 +58,40 @@ struct PeerInfo
     std::string endpoint;   ///< 对端通告的数据面端点（发布端 PUB 地址），可为空
     std::string metadata;   ///< 业务不透明元数据
     std::string reason;     ///< 仅 on_dead 有效："disconnect"（连接断开）/
-                         ///< "lease_timeout"（租约超时，静默掉线）/ "shutdown"
+                         ///< "keepalive_timeout"（心跳超时）/ "link_down"
+                         ///< （本机链路断开，网线/网卡）/ "bye"（优雅退出）/
+                         ///< "leave" / "lease_timeout"（租约超时）/ "shutdown"
+    ErrorCode error { ErrorCode::Ok };  ///< 仅 on_dead 有效：与 reason 对应的
+                                     ///< 结构化错误码（LINK_MONITOR §4.4）
 };
 
 using PeerAliveHandler = std::function<void( const PeerInfo& )>;
 using PeerDeadHandler  = std::function<void( const PeerInfo& )>;
+
+/************************************************************************
+ * @brief   对端事件（上/下线）—— 不依赖 enable_discovery 也可用
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ * 由 set_peer_event_callback 注册；Down 事件携带 reason + ErrorCode，
+ * 网线拔出时应用秒级收到 {reason="link_down", error=TransportLinkDown}。
+ ************************************************************************/
+enum class YYMW_API PeerEventKind : std::uint8_t
+{
+    Up = 0,
+    Down,
+};
+
+struct YYMW_API PeerEventInfo
+{
+    std::string node_id;  ///< 对端节点唯一标识
+    std::string name;     ///< 对端节点名（Up 时有效）
+    std::string reason;   ///< Down 时有效（同 PeerInfo::reason）；Up 时为空
+    ErrorCode error { ErrorCode::Ok };  ///< Down 时的结构化错误码
+};
+
+using PeerEventCallback =
+    std::function<void( PeerEventKind, const PeerEventInfo& )>;
 
 /************************************************************************
  * @brief   后端管理器接口 — 生命周期与组件工厂
@@ -258,6 +288,22 @@ public:
      ************************************************************************/
     virtual void disable_discovery() {}
 
+    /************************************************************************
+     * @brief   注册对端上/下线事件回调（LINK_MONITOR §4.4；不依赖发现）
+     * @param   cb 事件回调；Down 事件携带 reason + ErrorCode（网线拔出 →
+     * "link_down"/TransportLinkDown，心跳超时 → "keepalive_timeout"/
+     * TransportHeartbeatTimeout，连接断开 → "disconnect"/TransportDisconnected）
+     * @return  true 表示注册成功；false 表示后端不支持（默认实现返回 false）
+     * **********************************************************************
+     * @remarks
+     * 回调在后端内部线程触发，不要在此做阻塞操作
+     ************************************************************************/
+    virtual bool set_peer_event_callback( PeerEventCallback cb )
+    {
+        (void)cb;
+        return false;
+    }
+
     // ------------------------------------------------------------------
     // 扩展能力（DESIGN §4.1；默认不支持，自研后端实现）
     // ------------------------------------------------------------------
@@ -380,6 +426,19 @@ public:
      * @remarks
      ************************************************************************/
     [[nodiscard]] virtual std::uint64_t alloc_failures() const = 0;
+
+    /************************************************************************
+     * @brief   最近一次 publish 失败的结构化错误码（LINK_MONITOR §4.4）
+     * @return  返回错误码；Ok 表示最近一次发布成功（或尚未失败过）
+     * **********************************************************************
+     * @remarks
+     * 默认实现恒返回 Ok；自研后端覆写。publish 返回 false 后可查询本接口
+     * 定位网络问题（链路断开/心跳超时/无路由）。
+     ************************************************************************/
+    [[nodiscard]] virtual ErrorCode last_error() const
+    {
+        return ErrorCode::Ok;
+    }
 };
 
 /************************************************************************

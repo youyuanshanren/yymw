@@ -718,6 +718,17 @@ void apply_net( const Json& root, NetConfig& n )
     read_string( *obj, "ipc_path", n.ipc_path );
     read_u32( *obj, "ipc_rcvbuf_bytes", n.ipc_rcvbuf_bytes );
     read_u32( *obj, "ipc_sndbuf_bytes", n.ipc_sndbuf_bytes );
+    // "link_monitor": { enabled, interval_ms }   DESIGN LINK_MONITOR §5
+    if ( const Json* lm = obj->get( "link_monitor" );
+         lm != nullptr && lm->kind == Json::Kind::Object )
+    {
+        read_bool( *lm, "enabled", n.link_monitor.enabled );
+        std::uint32_t interval = 0;
+        if ( read_u32( *lm, "interval_ms", interval ) )
+        {
+            n.link_monitor.interval_ms = static_cast<int>( interval );
+        }
+    }
 }
 
 // "registry": { enabled, segment_name, max_nodes, heartbeat_ms, dead_ms,

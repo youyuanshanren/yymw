@@ -205,6 +205,15 @@ struct YYMW_API NetConfig
     /// 对端静默判死超时（毫秒）
     std::uint32_t peer_timeout_ms = 5000;
 
+    /// 链路监控（DESIGN LINK_MONITOR §4.2/§5）：CoreBackend 内部周期探测本机
+    /// 网卡链路状态，拔线秒级上报 link_down、插回重触发启动握手自动恢复。
+    struct LinkMonitorConfig
+    {
+        bool enabled = true;      ///< 是否启用链路监控
+        int interval_ms = 1000;   ///< 探测周期（最小 100ms）
+    };
+    LinkMonitorConfig link_monitor;
+
     /// UDP 接收缓冲字节数（默认 4MB，高速组播关键）
     std::uint32_t rcvbuf_bytes = 4u << 20;
 

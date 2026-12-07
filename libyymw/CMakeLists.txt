@@ -22,6 +22,7 @@ set(YYMW_SOURCES
     src/mw/subscriber.cpp
     src/mw/message.cpp
     src/mw/shm_buffer.cpp
+    src/mw/network_information.cpp
     src/mw/rpc_server.cpp
     src/mw/rpc_client.cpp)
 

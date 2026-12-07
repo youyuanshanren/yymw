@@ -377,6 +377,26 @@ public:
      ************************************************************************/
     [[nodiscard]] bool has_remote_service( const std::string& service );
 
+    /************************************************************************
+     * @brief   注册对端上/下线事件回调（LINK_MONITOR §4.4；不依赖发现）
+     * @param   cb 事件回调；Down 携带 reason + ErrorCode
+     * @return  true 表示注册成功
+     * **********************************************************************
+     * @remarks
+     * 回调在内部线程触发。Up/Down 与 enable_discovery 的 on_alive/on_dead
+     * 并存且语义一致；网线拔出秒级收到 "link_down"/TransportLinkDown。
+     ************************************************************************/
+    bool set_peer_event_callback( PeerEventCallback cb ) override;
+
+    /************************************************************************
+     * @brief   最近一次传输层错误码（诊断用）
+     * @return  错误码；Ok 表示无未恢复的网络错误
+     * **********************************************************************
+     * @remarks
+     * 每次 peer 掉线（含 link_down / keepalive_timeout / disconnect）时更新。
+     ************************************************************************/
+    [[nodiscard]] ErrorCode last_transport_error() const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> pimpl_;

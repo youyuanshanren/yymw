@@ -44,6 +44,7 @@
 #include "transport/datagram_transport.h"
 #include "transport/ipc_transport.h"
 #include "transport/tcp_transport.h"
+#include "yymw/network_information.h"
 #include "yymw/rpc_result.h"
 #include "yymw/shm_buffer.h"
 #include "yymw/subscriber.h"
@@ -115,6 +116,16 @@ struct CoreBackend::Impl
     std::unique_ptr<core::Router> router;
     std::unique_ptr<core::DiscoveryManager> discovery;  // beacon/租约发现（M4）
     std::unique_ptr<core::ShmGlobalRegistry> registry;  // 本机全局注册表（M4）
+    // 链路监控（DESIGN LINK_MONITOR §4.2/§4.5）：拔线秒级上报 link_down、
+    // 插回重触发启动握手（注册表扫描 + beacon 通告）自动恢复。
+    std::unique_ptr<NetworkInformation> netmon;
+    std::atomic<bool> link_down_ { false };
+    std::atomic<std::uint32_t> last_transport_error_ {
+        static_cast<std::uint32_t>( ErrorCode::Ok )
+    };
+    // 对端上/下线事件回调（不依赖 enable_discovery；§4.4）
+    std::mutex pev_m;
+    PeerEventCallback on_peer_event;
     // 零配置同机 topic 自动建连（DESIGN_OPT §3.0）：周期扫描注册表存活节点，
     // pub/sub 主题匹配且未连接 → 直连
     // 127.0.0.1:ctrl_port；节点重启后经新槽自动重建。
@@ -725,6 +736,22 @@ struct CoreBackend::Impl
         // 建连后向新对端通告本机全部 RPC 服务（DESIGN §8/§13.3）
         replay_svcs_to( node_id );
 
+        // 对端上线事件（不依赖 discovery_enabled；LINK_MONITOR §4.4）
+        {
+            PeerEventCallback ev;
+            {
+                std::lock_guard<std::mutex> lk( pev_m );
+                ev = on_peer_event;
+            }
+            if ( ev )
+            {
+                PeerEventInfo ei;
+                ei.node_id = node_id;
+                ei.name    = name;
+                ev( PeerEventKind::Up, ei );
+            }
+        }
+
         if ( discovery_enabled.load() )
         {
             PeerAliveHandler cb;
@@ -747,7 +774,69 @@ struct CoreBackend::Impl
         }
     }
 
-    void on_peer_down( const std::string& node_id )
+    // 链路状态变化（DESIGN LINK_MONITOR §4.5）：down → 秒级上报 + 暂停拨号；
+    // up → 重触发启动握手（注册表扫描 + beacon 通告 + 持久目标重拨）。
+    void on_link_state( Reachability r, const NetworkStatus& s )
+    {
+        (void)r;
+        const bool down = !s.link_up;
+        const bool prev = link_down_.exchange( down );
+        if ( down && !prev )
+        {
+            YYMW_CORE_LOG( 1,
+                           "link monitor: link down (%s), dropping remote"
+                           " peers",
+                           s.detail.c_str() );
+            last_transport_error_.store( static_cast<std::uint32_t>(
+                ErrorCode::TransportLinkDown ) );
+            if ( tcp )
+            {
+                tcp->set_dial_paused( true );
+                // 仅断开跨机对端：同机（loopback/UDS/SHM）路径不受网线影响
+                for ( auto& kv : peers_snapshot() )
+                {
+                    if ( kv.second.host_id != ctx.host_id )
+                    {
+                        tcp->drop_node( kv.first,
+                                        "link_down",
+                                        ErrorCode::TransportLinkDown );
+                    }
+                }
+            }
+        }
+        else if ( !down && prev )
+        {
+            YYMW_CORE_LOG( 1,
+                           "link monitor: link up, re-triggering startup"
+                           " handshake" );
+            if ( tcp )
+            {
+                tcp->set_dial_paused( false );
+                tcp->redial_persistent();  // 静态目标：清退避立即重拨
+            }
+            autoconnect_scan();  // 零配置同机路径：重放注册表扫描建连
+            if ( discovery && discovery->running() )
+            {
+                discovery->poke();  // 零配置跨机路径：立即补发 beacon 通告
+            }
+        }
+    }
+
+    std::vector<std::pair<std::string, PeerRuntime>> peers_snapshot()
+    {
+        std::vector<std::pair<std::string, PeerRuntime>> out;
+        std::lock_guard<std::mutex> lk( peers_m );
+        out.reserve( peers.size() );
+        for ( auto& kv : peers )
+        {
+            out.emplace_back( kv.first, kv.second );
+        }
+        return out;
+    }
+
+    void on_peer_down( const std::string& node_id,
+                       const std::string& reason = "disconnect",
+                       ErrorCode code = ErrorCode::TransportDisconnected )
     {
         reg.clear_remote( node_id );
         dedup.forget( node_id );
@@ -779,13 +868,41 @@ struct CoreBackend::Impl
                 peers.erase( it );
             }
         }
-        if ( known && discovery_enabled.load() )
+        if ( !known )
         {
-            bool bye = false;
+            return;
+        }
+        // BYE 优先（§3.0.1 要点 6）：graceful_close 也带 "bye" 上报，此处
+        // 兜底覆盖来自其它路径（如 registry 判死）的重复 down。
+        std::string eff = reason;
+        {
+            std::lock_guard<std::mutex> lk( bye_m );
+            if ( bye_nodes_.erase( node_id ) != 0 )
             {
-                std::lock_guard<std::mutex> lk( bye_m );
-                bye = bye_nodes_.erase( node_id ) != 0;
+                eff = "bye";
             }
+        }
+        if ( code != ErrorCode::Ok )
+        {
+            last_transport_error_.store(
+                static_cast<std::uint32_t>( code ) );
+        }
+        // 对端事件（不依赖 discovery_enabled；LINK_MONITOR §4.4）
+        PeerEventCallback ev;
+        {
+            std::lock_guard<std::mutex> lk( pev_m );
+            ev = on_peer_event;
+        }
+        if ( ev )
+        {
+            PeerEventInfo ei;
+            ei.node_id = node_id;
+            ei.reason  = eff;
+            ei.error   = code;
+            ev( PeerEventKind::Down, ei );
+        }
+        if ( discovery_enabled.load() )
+        {
             PeerDeadHandler cb;
             {
                 std::lock_guard<std::mutex> lk( disc_m );
@@ -799,7 +916,8 @@ struct CoreBackend::Impl
                 pi.scope   = ( pr.host_id == ctx.host_id ) ? "local" : "remote";
                 pi.plane   = ( pi.scope == "local" ) ? "shm" : "net";
                 pi.transport = "tcp";
-                pi.reason    = bye ? "bye" : "disconnect";
+                pi.reason    = eff;
+                pi.error     = code;
                 cb( pi );
             }
         }
@@ -1213,6 +1331,8 @@ public:
         else
         {
             fails_.fetch_add( 1, std::memory_order_relaxed );
+            last_fail_.store( static_cast<std::uint32_t>(
+                be_->last_transport_error() ) );
         }
         return ok;
     }
@@ -1246,6 +1366,8 @@ public:
         else
         {
             fails_.fetch_add( 1, std::memory_order_relaxed );
+            last_fail_.store(
+                static_cast<std::uint32_t>( be_->last_transport_error() ) );
         }
         return ok;
     }
@@ -1301,12 +1423,22 @@ public:
         return fails_.load( std::memory_order_relaxed );
     }
 
+    // 最近一次 publish 失败时的传输层错误码（LINK_MONITOR §4.4）
+    [[nodiscard]] ErrorCode last_error() const override
+    {
+        return static_cast<ErrorCode>(
+            last_fail_.load( std::memory_order_relaxed ) );
+    }
+
 private:
     CoreBackend* be_;
     std::string topic_;
     std::atomic<std::uint64_t> published_ { 0 };
     std::atomic<std::uint64_t> shm_published_ { 0 };
     std::atomic<std::uint64_t> fails_ { 0 };
+    std::atomic<std::uint32_t> last_fail_ {
+        static_cast<std::uint32_t>( ErrorCode::Ok )
+    };
 };
 
 // =============================================================================
@@ -1599,7 +1731,10 @@ bool CoreBackend::initialize()
             pimpl_->on_peer_up(
                 node, name, host, caps, ep, remote_ip, udp_ep, ipc_ep );
         },
-        [ this ]( const std::string& node ) { pimpl_->on_peer_down( node ); } );
+        [ this ]( const std::string& node,
+                  const std::string& reason,
+                  ErrorCode code )
+        { pimpl_->on_peer_down( node, reason, code ); } );
 
     // 监听端点：net.tcp_listen 优先，否则由
     // listen_endpoint（"tcp/ip:port"）解析
@@ -1664,6 +1799,17 @@ bool CoreBackend::initialize()
         }
     }
 
+    // 链路监控（DESIGN LINK_MONITOR §4.2/§4.5）：内部周期探测网卡链路。
+    // 拔线 → 秒级上报 link_down + 暂停拨号；插回 → 重触发启动握手自动恢复。
+    if ( I.config.net.link_monitor.enabled )
+    {
+        I.netmon = std::make_unique<NetworkInformation>();
+        I.netmon->set_callback(
+            [ this ]( Reachability r, const NetworkStatus& s )
+            { pimpl_->on_link_state( r, s ); } );
+        I.netmon->start( I.config.net.link_monitor.interval_ms );
+    }
+
     // 本机全局注册表（M4，DESIGN §9.2）：登记本节点 + 心跳 + 异常回收。全系统
     // 唯一段（同机进程按 config.registry.segment_name 共享）。失败（容量满/平台
     // 不支持）→ 退化到纯网络发现。
@@ -1724,8 +1870,13 @@ void CoreBackend::shutdown()
             I.tcp->send_to_node( node, bytes );
         }
     }
-    // 严格有序（§4.1）：停发现→注销注册表项→关传输。先停发 beacon/心跳线程，
-    // 避免其回调在传输拆除后访问已释放组件。
+    // 严格有序（§4.1）：停链路监控→停发现→注销注册表项→关传输。先停链路
+    // 监控与 beacon/心跳线程，避免其回调在传输拆除后访问已释放组件。
+    if ( I.netmon )
+    {
+        I.netmon->stop();
+        I.netmon.reset();
+    }
     I.discovery.reset();  // ~DiscoveryManager 发 leave beacon 并 join 线程
     I.autoconn_stop_.store(
         true );  // 先停同机自动建连扫描（避免访问已注销的注册表）
@@ -2044,7 +2195,11 @@ bool CoreBackend::enable_discovery( const std::string& metadata,
                 {
                     return;
                 }
-                pimpl_->on_peer_down( uuid );
+                pimpl_->on_peer_down(
+                    uuid,
+                    reason,
+                    reason == "lease_timeout" ? ErrorCode::DiscoveryLeaseExpired
+                                              : ErrorCode::DiscoveryPeerNotFound );
             },
             [ this ]( const core::DiscoveredNode& n )
             {
@@ -2081,6 +2236,19 @@ void CoreBackend::disable_discovery()
     pimpl_->on_alive = nullptr;
     pimpl_->on_dead  = nullptr;
     pimpl_->disc_meta.clear();
+}
+
+bool CoreBackend::set_peer_event_callback( PeerEventCallback cb )
+{
+    std::lock_guard<std::mutex> lk( pimpl_->pev_m );
+    pimpl_->on_peer_event = std::move( cb );
+    return true;
+}
+
+ErrorCode CoreBackend::last_transport_error() const
+{
+    return static_cast<ErrorCode>(
+        pimpl_->last_transport_error_.load( std::memory_order_relaxed ) );
 }
 
 bool CoreBackend::flush( int timeout_ms )

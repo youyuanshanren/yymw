@@ -16,6 +16,7 @@
 // Windows 本轮不实现（DESIGN §10 允许后置）。
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace yymw {
 namespace pal {
@@ -224,6 +225,60 @@ bool set_send_buffer( int fd, std::uint32_t bytes );
  * @remarks
  ************************************************************************/
 bool set_tcp_nodelay( int fd );
+/************************************************************************
+ * @brief   send_all 带错误码输出：失败时 *err（可为 nullptr）写入 errno
+ * @param   fd
+ * @param   buf
+ * @param   len
+ * @param   err
+ * @return  true 表示成功；false 表示失败
+ * **********************************************************************
+ * @remarks
+ * 链路错误映射（DESIGN LINK_MONITOR §4.3 路径 C）依据 errno 判定断线原因。
+ ************************************************************************/
+bool send_all( int fd, const void* buf, std::size_t len, int* err );
+/************************************************************************
+ * @brief   启用 TCP keepalive：idle_s 秒空闲后以 intvl_s 秒间隔探 cnt_s 次
+ * @param   fd
+ * @param   idle_s
+ * @param   intvl_s
+ * @param   cnt_s
+ * @return  true 表示成功；false 表示失败（平台不支持 TCP_KEEP* 也返回 false）
+ * **********************************************************************
+ * @remarks
+ * 内核级快速判死（DESIGN LINK_MONITOR §4.3 路径 A）：全部探测失败后
+ * send/recv 以 ETIMEDOUT 报错，拔线场景秒级感知。
+ ************************************************************************/
+bool set_tcp_keepalive( int fd, int idle_s, int intvl_s, int cnt_s );
+
+// ---- 网络链路状态（链路监控，DESIGN LINK_MONITOR §4.1）----
+
+/// 单网卡状态快照（getifaddrs 聚合）。
+struct IfaceState
+{
+    std::string name;     ///< 网卡名（"eth0"）
+    std::string ipv4;     ///< 首个 IPv4 地址；空 = 无地址
+    bool up = false;      ///< IFF_UP（接口被启用）
+    bool running = false; ///< IFF_RUNNING（链路协商成功，网线插着）
+    bool loopback = false; ///< 回环接口
+};
+/************************************************************************
+ * @brief   枚举网卡状态（Linux/Android/QNX 用 getifaddrs；Windows 返回 false）
+ * @param   out
+ * @return  true 表示成功；false 表示失败
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+bool list_iface_states( std::vector<IfaceState>& out );
+/************************************************************************
+ * @brief   查询 IPv4 默认路由（/proc/net/route；QNX 无该文件返回 false）
+ * @param   iface
+ * @param   gateway
+ * @return  true 表示存在默认路由；false 表示无或平台不支持
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+bool default_route( std::string& iface, std::string& gateway );
 
 // ---- IPC（AF_UNIX 数据报，同机可靠小消息；DESIGN §6.2）----
 // 绑定一个 AF_UNIX SOCK_DGRAM 到 path（先 unlink 残留）；返回 fd 或 -1。

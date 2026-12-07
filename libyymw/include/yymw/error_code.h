@@ -83,6 +83,10 @@ enum class ErrorCode : std::uint32_t
     TransportAddressInvalid = 3006,
     TransportNoRoute        = 3007,
     TransportFrameInvalid   = 3008,
+    /// 本机网络链路断开（网线拔出/网卡 down，链路监控发现）
+    TransportLinkDown       = 3009,
+    /// 对端心跳超时（keepalive_ms/peer_timeout_ms 判死）
+    TransportHeartbeatTimeout = 3010,
 
     // ---- 发现 4000 ----
     DiscoveryError        = 4001,
