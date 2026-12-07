@@ -57,7 +57,7 @@ enum class YYMW_API Reachability : std::uint8_t
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline const char* reachability_name( Reachability r ) noexcept
+inline const char* reachabilityName( Reachability r ) noexcept
 {
     switch ( r )
     {
@@ -113,8 +113,8 @@ struct YYMW_API NetworkStatus
  * @remarks
  *          典型用法：
  *            yymw::NetworkInformation net;
- *            net.set_callback([](auto r, const auto& s) {
- *                std::cout << yymw::reachability_name(r) << std::endl;
+ *            net.setCallback([](auto r, const auto& s) {
+ *                std::cout << yymw::reachabilityName(r) << std::endl;
  *            });
  *            net.start(1000);
  *            ...
@@ -156,7 +156,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool is_running() const;
+    bool isRunning() const;
 
     /************************************************************************
      * @brief   立即刷新一次状态；变化时触发回调
@@ -188,7 +188,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool is_link_up() const;
+    bool isLinkUp() const;
 
     /************************************************************************
      * @brief   设置状态变化回调（工作线程调用，可传 nullptr 取消）
@@ -196,7 +196,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_callback( Callback cb );
+    void setCallback( Callback cb );
 
     /************************************************************************
      * @brief   设置外网探测模式（默认 None，只做链路级判定）
@@ -204,7 +204,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_probe_mode( ProbeMode mode );
+    void setProbeMode( ProbeMode mode );
 
     /************************************************************************
      * @brief   设置外网探测目标，格式为 "host:port"（仅 Internet 模式生效）
@@ -212,7 +212,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_probe_targets( std::vector<std::string> targets );
+    void setProbeTargets( std::vector<std::string> targets );
 
     /************************************************************************
      * @brief   设置单个探测目标的连接超时，最小 50 ms
@@ -220,7 +220,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_probe_timeout_ms( int timeout_ms );
+    void setProbeTimeoutMs( int timeout_ms );
 
     /************************************************************************
      * @brief   调整周期探测间隔（运行中立即生效），最小 100 ms
@@ -228,7 +228,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_interval_ms( int interval_ms );
+    void setIntervalMs( int interval_ms );
 
 private:
     void loop();

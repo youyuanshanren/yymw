@@ -16,10 +16,10 @@ using yymw::ErrorCode;
 TEST_CASE( "error code: success code and stable segment values" )
 {
     CHECK( static_cast<std::uint32_t>( ErrorCode::Ok ) == 0 );
-    CHECK( std::string( yymw::error_name( ErrorCode::Ok ) ) == "Ok" );
-    CHECK( std::string( yymw::error_message( ErrorCode::Ok ) ) == "成功" );
-    CHECK( yymw::is_known_error( ErrorCode::Ok ) );
-    CHECK( yymw::format_error( ErrorCode::Ok ) == "[0 Ok] 成功" );
+    CHECK( std::string( yymw::errorName( ErrorCode::Ok ) ) == "Ok" );
+    CHECK( std::string( yymw::errorMessage( ErrorCode::Ok ) ) == "成功" );
+    CHECK( yymw::isKnownError( ErrorCode::Ok ) );
+    CHECK( yymw::formatError( ErrorCode::Ok ) == "[0 Ok] 成功" );
 
     // 分段数值固定，避免后续调整破坏日志契约
     CHECK( static_cast<std::uint32_t>( ErrorCode::InvalidArgument ) == 1001 );
@@ -69,9 +69,9 @@ TEST_CASE( "error code: every enumerated code has name/desc and unique id" )
     ids.insert( static_cast<std::uint32_t>( ErrorCode::Ok ) );
     for ( ErrorCode code : kAll )
     {
-        CHECK( yymw::is_known_error( code ) );
-        CHECK( std::string( yymw::error_name( code ) ) != "Unknown" );
-        CHECK( std::string( yymw::error_message( code ) ) != "未知错误" );
+        CHECK( yymw::isKnownError( code ) );
+        CHECK( std::string( yymw::errorName( code ) ) != "Unknown" );
+        CHECK( std::string( yymw::errorMessage( code ) ) != "未知错误" );
         CHECK( ids.insert( static_cast<std::uint32_t>( code ) ).second );
     }
 }
@@ -80,13 +80,13 @@ TEST_CASE( "error code: unknown value fallback and contextual formatting" )
 {
     // 未登记数值统一兜底
     const auto bogus = static_cast<ErrorCode>( 12345 );
-    CHECK( !yymw::is_known_error( bogus ) );
-    CHECK( std::string( yymw::error_name( bogus ) ) == "Unknown" );
-    CHECK( std::string( yymw::error_message( bogus ) ) == "未知错误" );
-    CHECK( yymw::format_error( bogus ) == "[12345 Unknown] 未知错误" );
+    CHECK( !yymw::isKnownError( bogus ) );
+    CHECK( std::string( yymw::errorName( bogus ) ) == "Unknown" );
+    CHECK( std::string( yymw::errorMessage( bogus ) ) == "未知错误" );
+    CHECK( yymw::formatError( bogus ) == "[12345 Unknown] 未知错误" );
 
     // 带上下文的格式化
-    CHECK( yymw::format_error( ErrorCode::Timeout, "wait 3s" ) ==
+    CHECK( yymw::formatError( ErrorCode::Timeout, "wait 3s" ) ==
            "[1008 Timeout] 操作超时: wait 3s" );
 }
 
@@ -102,18 +102,18 @@ TEST_CASE( "error code: error carrier and status bridging" )
     CHECK( info.message() == "[5002 ShmAllocFailed] 共享内存分配失败: segment=64MiB" );
 
     // RpcStatus / RpcResult 桥接
-    CHECK( yymw::to_error_code( yymw::RpcStatus::Ok ) == ErrorCode::Ok );
-    CHECK( yymw::to_error_code( yymw::RpcStatus::Timeout ) == ErrorCode::RpcTimeout );
-    CHECK( yymw::to_error_code( yymw::RpcStatus::TransportError ) == ErrorCode::TransportError );
+    CHECK( yymw::toErrorCode( yymw::RpcStatus::Ok ) == ErrorCode::Ok );
+    CHECK( yymw::toErrorCode( yymw::RpcStatus::Timeout ) == ErrorCode::RpcTimeout );
+    CHECK( yymw::toErrorCode( yymw::RpcStatus::TransportError ) == ErrorCode::TransportError );
     yymw::RpcResult rpc( yymw::RpcStatus::Timeout, "", "deadline exceeded" );
-    CHECK( rpc.error_code() == ErrorCode::RpcTimeout );
+    CHECK( rpc.errorCode() == ErrorCode::RpcTimeout );
     CHECK( rpc.message() == "[6002 RpcTimeout] RPC 调用超时: deadline exceeded" );
 
     // FdStatus 桥接
-    CHECK( yymw::to_error_code( yyshm::FdStatus::Ok ) == ErrorCode::Ok );
-    CHECK( yymw::to_error_code( yyshm::FdStatus::NotFound ) == ErrorCode::ShmFdNotFound );
-    CHECK( yymw::to_error_code( yyshm::FdStatus::Denied ) == ErrorCode::ShmFdPassDenied );
-    CHECK( yymw::to_error_code( yyshm::FdStatus::BadRequest ) == ErrorCode::InvalidArgument );
+    CHECK( yymw::toErrorCode( yyshm::FdStatus::Ok ) == ErrorCode::Ok );
+    CHECK( yymw::toErrorCode( yyshm::FdStatus::NotFound ) == ErrorCode::ShmFdNotFound );
+    CHECK( yymw::toErrorCode( yyshm::FdStatus::Denied ) == ErrorCode::ShmFdPassDenied );
+    CHECK( yymw::toErrorCode( yyshm::FdStatus::BadRequest ) == ErrorCode::InvalidArgument );
 
     // 日志流直接打印
     std::ostringstream os;

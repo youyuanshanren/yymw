@@ -148,7 +148,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_callbacks( DiscoveredCb on_disc,
+    void setCallbacks( DiscoveredCb on_disc,
                         LostCb on_lost,
                         AnnounceCb on_announce = nullptr )
     {
@@ -164,7 +164,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_self_metadata( std::string m )
+    void setSelfMetadata( std::string m )
     {
         std::lock_guard<std::mutex> lk( meta_m_ );
         self_meta_ = std::move( m );
@@ -176,7 +176,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_self_topics( BeaconTopics topics );
+    void setSelfTopics( BeaconTopics topics );
 
     /************************************************************************
      * @brief   立即补发一拍通告，主题变更即时扩散用
@@ -192,7 +192,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void poke_unicast( const std::string& ip, std::uint16_t port );
+    void pokeUnicast( const std::string& ip, std::uint16_t port );
 
     /************************************************************************
      * @brief   打开 socket 并启动发送/接收线程
@@ -267,7 +267,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static std::string encode_beacon( const std::string& uuid_hex,
+    static std::string encodeBeacon( const std::string& uuid_hex,
                                       const std::string& name,
                                       const std::string& host_id,
                                       std::uint16_t ctrl_port,
@@ -286,7 +286,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static bool decode_beacon( const char* data, std::size_t len, Beacon& out );
+    static bool decodeBeacon( const char* data, std::size_t len, Beacon& out );
 
 private:
     /************************************************************************
@@ -294,14 +294,14 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void send_loop();
+    void sendLoop();
 
     /************************************************************************
      * @brief   通告接收线程主循环，接收并分发 beacon
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void recv_loop();
+    void recvLoop();
 
     /************************************************************************
      * @brief   处理一帧收到的 beacon，更新租约表并触发回调
@@ -311,7 +311,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void handle_beacon( const Beacon& b,
+    void handleBeacon( const Beacon& b,
                         const std::string& from_ip,
                         std::uint16_t from_port );
 
@@ -322,7 +322,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::string build_self_beacon( bool leave );
+    std::string buildSelfBeacon( bool leave );
 
     NodeContext& ctx_;
     DiscoveryOptions opt_;

@@ -103,7 +103,7 @@ struct Frame
  * @remarks
  * seq 低 32 位写入帧头，高 32 位通过 payload 内 src 承载（DATA）或忽略
  ************************************************************************/
-std::string encode_frame( const Frame& f );
+std::string encodeFrame( const Frame& f );
 
 /************************************************************************
  * @brief   帧解析结果状态
@@ -130,7 +130,7 @@ enum class DecodeStatus : std::uint8_t
  * @remarks
  * 数据损坏（Bad）时应断开连接
  ************************************************************************/
-DecodeStatus decode_frame( const char* data,
+DecodeStatus decodeFrame( const char* data,
                            std::size_t len,
                            std::size_t max_frame,
                            Frame& out,
@@ -156,7 +156,7 @@ DecodeStatus decode_frame( const char* data,
  *   | udp_endpoint(u16+bytes, 可选尾字段, 缺省=空)
  *   | ipc_endpoint(u16+bytes, 可选尾字段, 缺省=空)  // "ipc/<socket 路径>"
  ************************************************************************/
-std::string encode_hello( const std::string& name,
+std::string encodeHello( const std::string& name,
                           const std::string& uuid_hex,
                           const std::string& host_id,
                           std::uint32_t caps,
@@ -190,7 +190,7 @@ struct HelloInfo
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool decode_hello( const std::string& p, HelloInfo& out );
+bool decodeHello( const std::string& p, HelloInfo& out );
 
 /************************************************************************
  * @brief   构造 SUB 载荷
@@ -205,7 +205,7 @@ bool decode_hello( const std::string& p, HelloInfo& out );
  * SUB 线格式：topic(u16+bytes) | rel u8 | transports u8 | prio u8
  *   | deadline u16 | seq_hint u32
  ************************************************************************/
-std::string encode_sub( const std::string& pattern,
+std::string encodeSub( const std::string& pattern,
                         std::uint8_t reliability,
                         std::uint8_t transports,
                         std::uint8_t priority,
@@ -234,7 +234,7 @@ struct SubInfo
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool decode_sub( const std::string& p, SubInfo& out );
+bool decodeSub( const std::string& p, SubInfo& out );
 
 /************************************************************************
  * @brief   构造 UNSUB 载荷
@@ -244,7 +244,7 @@ bool decode_sub( const std::string& p, SubInfo& out );
  * @remarks
  * UNSUB 线格式：topic(u16+bytes)
  ************************************************************************/
-std::string encode_unsub( const std::string& pattern );
+std::string encodeUnsub( const std::string& pattern );
 
 /************************************************************************
  * @brief   解析 UNSUB 载荷
@@ -254,7 +254,7 @@ std::string encode_unsub( const std::string& pattern );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool decode_unsub( const std::string& p, std::string& pattern );
+bool decodeUnsub( const std::string& p, std::string& pattern );
 
 /************************************************************************
  * @brief   构造 DATA 载荷
@@ -266,7 +266,7 @@ bool decode_unsub( const std::string& p, std::string& pattern );
  * @remarks
  * DATA 线格式：src uuid16 | user bytes
  ************************************************************************/
-std::string encode_data_payload( const std::string& src_uuid_hex,
+std::string encodeDataPayload( const std::string& src_uuid_hex,
                                  const void* data,
                                  std::size_t len );
 
@@ -279,7 +279,7 @@ std::string encode_data_payload( const std::string& src_uuid_hex,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool split_data_payload( const std::string& p,
+bool splitDataPayload( const std::string& p,
                          std::string& src_uuid_hex,
                          std::string& body );
 
@@ -294,7 +294,7 @@ bool split_data_payload( const std::string& p,
  * SHM_DATA 线格式：src uuid16 | yyshm::Descriptor 定长字节
  * （仅同机传递，同 ABI 直存，DESIGN §7）
  ************************************************************************/
-std::string encode_shm_payload( const std::string& src_uuid_hex,
+std::string encodeShmPayload( const std::string& src_uuid_hex,
                                 const void* desc_bytes,
                                 std::size_t desc_len );
 
@@ -307,7 +307,7 @@ std::string encode_shm_payload( const std::string& src_uuid_hex,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool split_shm_payload( const std::string& p,
+bool splitShmPayload( const std::string& p,
                         std::string& src_uuid_hex,
                         std::string& desc_bytes );
 
@@ -321,7 +321,7 @@ bool split_shm_payload( const std::string& p,
  * RPC_REQ 线格式：src uuid16 | request bytes
  * （service 走帧 topic，call id 走帧 corr_id）
  ************************************************************************/
-std::string encode_rpc_req( const std::string& src_uuid_hex,
+std::string encodeRpcReq( const std::string& src_uuid_hex,
                             const std::string& request );
 
 /************************************************************************
@@ -333,7 +333,7 @@ std::string encode_rpc_req( const std::string& src_uuid_hex,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool split_rpc_req( const std::string& p,
+bool splitRpcReq( const std::string& p,
                     std::string& src_uuid_hex,
                     std::string& request );
 
@@ -347,7 +347,7 @@ bool split_rpc_req( const std::string& p,
  * RPC_REP 线格式：status u8 | reply bytes（status 数值 == yymw::RpcStatus，
  * DESIGN §8）
  ************************************************************************/
-std::string encode_rpc_rep( std::uint8_t status, const std::string& reply );
+std::string encodeRpcRep( std::uint8_t status, const std::string& reply );
 
 /************************************************************************
  * @brief   解析 RPC_REP 载荷
@@ -358,7 +358,7 @@ std::string encode_rpc_rep( std::uint8_t status, const std::string& reply );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool parse_rpc_rep( const std::string& p,
+bool parseRpcRep( const std::string& p,
                     std::uint8_t& status,
                     std::string& reply );
 

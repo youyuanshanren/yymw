@@ -134,7 +134,7 @@ public:
      * @remarks
      * 须在 close 前设置
      ************************************************************************/
-    void set_dead_callback( DeadCb cb ) { dead_cb_ = std::move( cb ); }
+    void setDeadCallback( DeadCb cb ) { dead_cb_ = std::move( cb ); }
 
     /************************************************************************
      * @brief   遍历当前存活的全部本机节点
@@ -142,7 +142,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::vector<LocalNodeInfo> list_alive() const;
+    std::vector<LocalNodeInfo> listAlive() const;
 
     /************************************************************************
      * @brief   更新本节点槽内的发布/订阅主题集合
@@ -153,7 +153,7 @@ public:
      * 零配置同机 topic 自动建连的数据源（DESIGN_OPT §3.0 加速视图）。
      * 更新期间本槽短暂置 Init，读者无撕裂读。
      ************************************************************************/
-    void update_topics( const std::vector<std::string>& pubs,
+    void updateTopics( const std::vector<std::string>& pubs,
                         const std::vector<std::string>& subs );
 
     /************************************************************************

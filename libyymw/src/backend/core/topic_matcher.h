@@ -112,7 +112,7 @@ private:
  * 规则（DESIGN §5.1）：非空、无连续 `/`、段内无空白
  * 仅用于精确发布主题校验，订阅表达式允许含通配符段
  ************************************************************************/
-bool is_valid_exact_topic( const std::string& topic );
+bool isValidExactTopic( const std::string& topic );
 
 /************************************************************************
  * @brief   校验订阅表达式的合法性
@@ -121,7 +121,7 @@ bool is_valid_exact_topic( const std::string& topic );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool is_valid_pattern( const std::string& pattern );
+bool isValidPattern( const std::string& pattern );
 
 }  // namespace core
 }  // namespace yymw

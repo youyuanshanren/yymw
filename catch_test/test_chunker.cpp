@@ -13,7 +13,7 @@
 
 using namespace yymw::core;
 
-static std::string make_frame(std::size_t n)
+static std::string makeFrame(std::size_t n)
 {
     std::string s;
     s.resize(n);
@@ -28,7 +28,7 @@ TEST_CASE( "chunker: multi-chunk round-trip" )
     const std::string src = "0123456789abcdef0123456789abcdef";
 
     DatagramSplitter sp(1400);
-    auto frame = make_frame(5000);
+    auto frame = makeFrame(5000);
     auto dgrams = sp.split(src, frame);
     CHECK(dgrams.size() >= 4);
     for (auto& d : dgrams) {
@@ -50,7 +50,7 @@ TEST_CASE( "chunker: single small chunk round-trip" )
     const std::string src = "0123456789abcdef0123456789abcdef";
 
     DatagramSplitter sp(1400);
-    auto frame = make_frame(100);
+    auto frame = makeFrame(100);
     auto dgrams = sp.split(src, frame);
     CHECK(dgrams.size() == 1);
     DatagramReassembler rs;
@@ -64,7 +64,7 @@ TEST_CASE( "chunker: out-of-order chunks reassemble" )
     const std::string src = "0123456789abcdef0123456789abcdef";
 
     DatagramSplitter sp(1400);
-    auto frame = make_frame(4200);
+    auto frame = makeFrame(4200);
     auto d = sp.split(src, frame);
     std::reverse(d.begin(), d.end());
     DatagramReassembler rs;
@@ -82,13 +82,13 @@ TEST_CASE( "chunker: duplicate chunk counted" )
     const std::string src = "0123456789abcdef0123456789abcdef";
 
     DatagramSplitter sp(1400);
-    auto frame = make_frame(3000);
+    auto frame = makeFrame(3000);
     auto d = sp.split(src, frame);
     DatagramReassembler rs;
     std::string out;
     rs.feed(d[0].data(), d[0].size(), out);
     rs.feed(d[0].data(), d[0].size(), out);  // 重复
-    CHECK(rs.duplicate_chunks() == 1);
+    CHECK(rs.duplicateChunks() == 1);
     int rc = 0;
     for (std::size_t i = 1; i < d.size(); ++i) {
         rc = rs.feed(d[i].data(), d[i].size(), out);
@@ -104,7 +104,7 @@ TEST_CASE( "chunker: crc / magic / truncated datagram rejected" )
     // CRC 损坏
     {
         DatagramSplitter sp(1400);
-        auto frame = make_frame(2000);
+        auto frame = makeFrame(2000);
         auto d = sp.split(src, frame);
         auto bad = d[0];
         bad[bad.size() - 1] = static_cast<char>(bad[bad.size() - 1] ^ 0x5a);  // 翻末字节 payload
@@ -117,7 +117,7 @@ TEST_CASE( "chunker: crc / magic / truncated datagram rejected" )
     // magic 损坏
     {
         DatagramSplitter sp(1400);
-        auto d = sp.split(src, make_frame(1500));
+        auto d = sp.split(src, makeFrame(1500));
         auto bad = d[0];
         bad[0] = static_cast<char>(bad[0] ^ 0xff);
         DatagramReassembler rs;
@@ -128,7 +128,7 @@ TEST_CASE( "chunker: crc / magic / truncated datagram rejected" )
     // 截断数据报
     {
         DatagramSplitter sp(1400);
-        auto d = sp.split(src, make_frame(2000));
+        auto d = sp.split(src, makeFrame(2000));
         auto trunc = d[0].substr(0, d[0].size() - 5);
         DatagramReassembler rs;
         std::string out;
@@ -146,16 +146,16 @@ TEST_CASE( "chunker: chunk_count limit and timeout purge" )
         o.max_chunks = 16;
         DatagramReassembler rs(o);
         std::string d;
-        put_u16le(d, kDgramMagic);
+        putU16le(d, kDgramMagic);
         d.push_back(static_cast<char>(kDgramVersion));
-        Uuid u = Uuid::from_hex(src);
+        Uuid u = Uuid::fromHex(src);
         d.append(reinterpret_cast<const char*>(u.b.data()), 16);
-        put_u32le(d, 1);   // frame_id
-        put_u16le(d, 0);   // index
-        put_u16le(d, 100); // count > max_chunks
-        put_u32le(d, 1);   // payload_len
+        putU32le(d, 1);   // frame_id
+        putU16le(d, 0);   // index
+        putU16le(d, 100); // count > max_chunks
+        putU32le(d, 1);   // payload_len
         std::string payload = "x";
-        put_u32le(d, crc32(payload.data(), payload.size()));
+        putU32le(d, crc32(payload.data(), payload.size()));
         d.append(payload);
         std::string out;
         CHECK(rs.feed(d.data(), d.size(), out) == -1);
@@ -165,7 +165,7 @@ TEST_CASE( "chunker: chunk_count limit and timeout purge" )
     // 超时淘汰半帧
     {
         DatagramSplitter sp(1400);
-        auto frame = make_frame(4000);
+        auto frame = makeFrame(4000);
         auto d = sp.split(src, frame);
         DatagramReassembler::Options o;
         o.timeout_ms = 20;
@@ -174,7 +174,7 @@ TEST_CASE( "chunker: chunk_count limit and timeout purge" )
         rs.feed(d[0].data(), d[0].size(), out);  // 只喂第一块
         CHECK(rs.inflight() == 1);
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
-        rs.purge_expired();
-        CHECK(rs.dropped_frames() == 1);
+        rs.purgeExpired();
+        CHECK(rs.droppedFrames() == 1);
     }
 }

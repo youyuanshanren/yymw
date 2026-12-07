@@ -69,7 +69,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool is_initialized() const;
+    [[nodiscard]] bool isInitialized() const;
 
 private:
     friend class Middleware;

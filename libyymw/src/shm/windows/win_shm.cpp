@@ -27,7 +27,7 @@
 // 限制：
 //   - "Local\" 为会话内可见，服务进程（session 0）与用户进程互通需要
 //     "Global\" 前缀 + SeCreateGlobalPrivilege，属部署选项，不在默认路径；
-//   - 无 fd 传递，跨进程只能按名字 attach（supports_fd_passing() = false）。
+//   - 无 fd 传递，跨进程只能按名字 attach（supportsFdPassing() = false）。
 // ======================================================================
 
 #include "../common/platform_factories.h"
@@ -58,7 +58,7 @@
 namespace yyshm {
 namespace {
 
-std::string make_name( const std::string& prefix )
+std::string makeName( const std::string& prefix )
 {
     static std::atomic<std::uint64_t> counter { 0 };
     std::ostringstream os;
@@ -68,20 +68,20 @@ std::string make_name( const std::string& prefix )
     return os.str();
 }
 
-std::uint64_t next_generation()
+std::uint64_t nextGeneration()
 {
     static std::atomic<std::uint64_t> gen { 1 };
     return gen.fetch_add( 1, std::memory_order_relaxed );
 }
 
-std::string last_error_text( const char* what )
+std::string lastErrorText( const char* what )
 {
     std::ostringstream os;
     os << what << " failed, GetLastError=" << ::GetLastError();
     return os.str();
 }
 
-bool close_handle( HANDLE& h )
+bool closeHandle( HANDLE& h )
 {
     if ( h == nullptr || h == INVALID_HANDLE_VALUE )
     {
@@ -141,7 +141,7 @@ public:
         return static_cast<std::size_t>( desc_.length );
     }
 
-    [[nodiscard]] std::size_t segment_size() const override { return size_; }
+    [[nodiscard]] std::size_t segmentSize() const override { return size_; }
 
     [[nodiscard]] bool writable() const override { return true; }
 
@@ -184,7 +184,7 @@ public:
             ::UnmapViewOfFile( base_ );
             base_ = nullptr;
         }
-        close_handle( mapping_ );
+        closeHandle( mapping_ );
     }
 
 private:
@@ -213,11 +213,11 @@ public:
 
     [[nodiscard]] Protocol protocol() const override { return Protocol::Win32; }
 
-    [[nodiscard]] bool supports_fd_passing() const override { return false; }
+    [[nodiscard]] bool supportsFdPassing() const override { return false; }
 
-    [[nodiscard]] bool supports_name_attach() const override { return true; }
+    [[nodiscard]] bool supportsNameAttach() const override { return true; }
 
-    [[nodiscard]] bool is_pooled() const override { return false; }
+    [[nodiscard]] bool isPooled() const override { return false; }
 
     bool init( const ProviderConfig& cfg, std::string* err ) override
     {
@@ -256,7 +256,7 @@ public:
         }
 
         const std::size_t total = ShmHeader::kHeaderSize + size;
-        const std::string name  = make_name( cfg_.name_prefix );
+        const std::string name  = makeName( cfg_.name_prefix );
 
         const auto hi = static_cast<DWORD>(
             ( static_cast<std::uint64_t>( total ) >> 32 ) & 0xFFFFFFFFu );
@@ -275,22 +275,22 @@ public:
         }
         if ( ::GetLastError() == ERROR_ALREADY_EXISTS )
         {
-            close_handle( mapping );
+            closeHandle( mapping );
             return false;
         }
 
         void* base = ::MapViewOfFile( mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0 );
         if ( base == nullptr )
         {
-            close_handle( mapping );
+            closeHandle( mapping );
             return false;
         }
 
         auto* header = static_cast<ShmHeader*>( base );
-        init_header( header,
+        initHeader( header,
                      Protocol::Win32,
                      total,
-                     next_generation(),
+                     nextGeneration(),
                      name,
                      static_cast<std::uint64_t>( ::GetCurrentProcessId() ),
                      0 );
@@ -303,7 +303,7 @@ public:
         desc.length      = size;
         desc.chunk_index = kInvalidChunk;
         desc.owner_pid   = static_cast<std::int32_t>( ::GetCurrentProcessId() );
-        desc.set_name( name );
+        desc.setName( name );
 
         std::hash<std::string> hasher;
         desc.segment_lo = static_cast<std::uint64_t>( hasher( name ) );
@@ -415,9 +415,9 @@ class Win32Attacher final : public Attacher
 public:
     [[nodiscard]] Protocol protocol() const override { return Protocol::Win32; }
 
-    [[nodiscard]] bool can_attach( const Descriptor& desc ) const override
+    [[nodiscard]] bool canAttach( const Descriptor& desc ) const override
     {
-        return desc.protocol_enum() == Protocol::Win32
+        return desc.protocolEnum() == Protocol::Win32
                && desc.has( desc_flags::kNameValid );
     }
 
@@ -425,7 +425,7 @@ public:
                        const AttachOptions& opts,
                        std::string* err ) override
     {
-        if ( !can_attach( desc ) )
+        if ( !canAttach( desc ) )
         {
             if ( err )
             {
@@ -442,14 +442,14 @@ public:
             return nullptr;
         }
 
-        const std::string name = desc.name_string();
+        const std::string name = desc.nameString();
         HANDLE mapping =
             ::OpenFileMappingA( FILE_MAP_ALL_ACCESS, FALSE, name.c_str() );
         if ( mapping == nullptr )
         {
             if ( err )
             {
-                *err = last_error_text( "win32: OpenFileMapping" );
+                *err = lastErrorText( "win32: OpenFileMapping" );
             }
             return nullptr;
         }
@@ -460,17 +460,17 @@ public:
         {
             if ( err )
             {
-                *err = last_error_text( "win32: MapViewOfFile" );
+                *err = lastErrorText( "win32: MapViewOfFile" );
             }
-            close_handle( mapping );
+            closeHandle( mapping );
             return nullptr;
         }
 
         auto* header = static_cast<ShmHeader*>( base );
-        if ( !validate_header( header, Protocol::Win32, err ) )
+        if ( !validateHeader( header, Protocol::Win32, err ) )
         {
             ::UnmapViewOfFile( base );
-            close_handle( mapping );
+            closeHandle( mapping );
             return nullptr;
         }
 
@@ -484,7 +484,7 @@ public:
                 *err = "win32: payload out of range";
             }
             ::UnmapViewOfFile( base );
-            close_handle( mapping );
+            closeHandle( mapping );
             return nullptr;
         }
         if ( opts.verify_generation
@@ -496,7 +496,7 @@ public:
                 *err = "win32: generation mismatch";
             }
             ::UnmapViewOfFile( base );
-            close_handle( mapping );
+            closeHandle( mapping );
             return nullptr;
         }
         if ( yyshm::retain( header ) == 0 )
@@ -506,7 +506,7 @@ public:
                 *err = "win32: segment already dead";
             }
             ::UnmapViewOfFile( base );
-            close_handle( mapping );
+            closeHandle( mapping );
             return nullptr;
         }
 
@@ -517,12 +517,12 @@ public:
 
 }  // namespace
 
-ProviderPtr make_win32_provider()
+ProviderPtr makeWin32Provider()
 {
     return std::make_shared<Win32Provider>();
 }
 
-AttacherPtr make_win32_attacher()
+AttacherPtr makeWin32Attacher()
 {
     return std::make_shared<Win32Attacher>();
 }

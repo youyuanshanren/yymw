@@ -136,8 +136,8 @@ struct YYMW_API ShmConfig
  * nng 没有 zenoh 的 scouting / Liveliness，后端用「周期信标 + 租约」补齐：
  *   - 每个节点在 listen_endpoint 上 PUB 信标 {node_id, host_id, 数据面端点,
  *     metadata}，并 SUB 静态 peers 列表中各对端的信标端点；
- *   - 收到信标 → on_alive；超过 lease_ms 未收到 → on_dead(lease_timeout)；
- *     连接层断开（FIN/RST）→ 立即 on_dead(disconnect)。
+ *   - 收到信标 → on_alive；超过 lease_ms 未收到 → onDead(lease_timeout)；
+ *     连接层断开（FIN/RST）→ 立即 onDead(disconnect)。
  *   - scope 判定依据 host_id（共享内存域 ID），不是 IP / 传输类型：
  *     host_id 相同 → local（可走 shm 面），否则 → remote（网络面）。
  * zenoh 后端忽略本配置。
@@ -336,7 +336,7 @@ struct YYMW_API Config
      * @remarks
      * node_name 为空时表示使用进程名作为节点名称
      ************************************************************************/
-    static Config create_default() { return {}; }
+    static Config createDefault() { return {}; }
 };
 
 }  // namespace yymw

@@ -40,7 +40,7 @@
 namespace yyshm {
 namespace {
 
-std::string make_name( const std::string& prefix )
+std::string makeName( const std::string& prefix )
 {
     static std::atomic<std::uint64_t> counter { 0 };
     std::ostringstream os;
@@ -49,7 +49,7 @@ std::string make_name( const std::string& prefix )
     return os.str();
 }
 
-std::uint64_t next_generation()
+std::uint64_t nextGeneration()
 {
     static std::atomic<std::uint64_t> gen { 1 };
     return gen.fetch_add( 1, std::memory_order_relaxed );
@@ -104,7 +104,7 @@ public:
         return static_cast<std::size_t>( desc_.length );
     }
 
-    [[nodiscard]] std::size_t segment_size() const override { return size_; }
+    [[nodiscard]] std::size_t segmentSize() const override { return size_; }
 
     [[nodiscard]] bool writable() const override { return true; }
 
@@ -182,14 +182,14 @@ class PosixProvider final : public Provider
 public:
     [[nodiscard]] Protocol protocol() const override { return Protocol::Posix; }
 
-    [[nodiscard]] bool supports_fd_passing() const override
+    [[nodiscard]] bool supportsFdPassing() const override
     {
         return fd_channel_ != nullptr;
     }
 
-    [[nodiscard]] bool supports_name_attach() const override { return true; }
+    [[nodiscard]] bool supportsNameAttach() const override { return true; }
 
-    [[nodiscard]] bool is_pooled() const override { return false; }
+    [[nodiscard]] bool isPooled() const override { return false; }
 
     bool init( const ProviderConfig& cfg, std::string* err ) override
     {
@@ -205,7 +205,7 @@ public:
             // 同 uid 才可 attach（默认）；跨 uid 需 provider 显式放开
             opts.verify_peer = !cfg.allow_any_peer_uid;
             std::string actual;
-            fd_channel_ = FdChannel::create_server( opts, &actual, err );
+            fd_channel_ = FdChannel::createServer( opts, &actual, err );
             if ( !fd_channel_ )
             {
                 return false;
@@ -241,7 +241,7 @@ public:
         }
 
         const std::size_t total = ShmHeader::kHeaderSize + size;
-        const std::string name  = make_name( cfg_.name_prefix );
+        const std::string name  = makeName( cfg_.name_prefix );
 
         const int fd =
             ::shm_open( name.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600 );
@@ -266,10 +266,10 @@ public:
         }
 
         auto* header = static_cast<ShmHeader*>( base );
-        init_header( header,
+        initHeader( header,
                      Protocol::Posix,
                      total,
-                     next_generation(),
+                     nextGeneration(),
                      name,
                      static_cast<std::uint64_t>( ::getpid() ),
                      static_cast<std::uint64_t>( ::getuid() ) );
@@ -282,7 +282,7 @@ public:
         desc.length      = size;
         desc.chunk_index = kInvalidChunk;
         desc.owner_pid   = static_cast<std::int32_t>( ::getpid() );
-        desc.set_name( name );
+        desc.setName( name );
 
         std::hash<std::string> hasher;
         desc.segment_lo = static_cast<std::uint64_t>( hasher( name ) );
@@ -294,7 +294,7 @@ public:
 
         if ( fd_channel_ )
         {
-            fd_channel_->register_segment(
+            fd_channel_->registerSegment(
                 desc.segment_lo, desc.segment_hi, desc.generation, fd );
         }
 
@@ -380,7 +380,7 @@ private:
             if ( fd_channel_ && it->seg )
             {
                 const auto& d = it->seg->descriptor();
-                fd_channel_->unregister_segment(
+                fd_channel_->unregisterSegment(
                     d.segment_lo, d.segment_hi, d.generation );
             }
             it = retired_.erase( it );
@@ -412,9 +412,9 @@ class PosixAttacher final : public Attacher
 public:
     [[nodiscard]] Protocol protocol() const override { return Protocol::Posix; }
 
-    [[nodiscard]] bool can_attach( const Descriptor& desc ) const override
+    [[nodiscard]] bool canAttach( const Descriptor& desc ) const override
     {
-        return desc.protocol_enum() == Protocol::Posix
+        return desc.protocolEnum() == Protocol::Posix
                && desc.has( desc_flags::kNameValid );
     }
 
@@ -422,7 +422,7 @@ public:
                        const AttachOptions& opts,
                        std::string* err ) override
     {
-        if ( !can_attach( desc ) )
+        if ( !canAttach( desc ) )
         {
             if ( err )
             {
@@ -438,7 +438,7 @@ public:
         }
         if ( fd < 0 && opts.allow_fd && !opts.fd_channel_address.empty() )
         {
-            fd = FdChannel::request_fd(
+            fd = FdChannel::requestFd(
                 opts.fd_channel_address, desc, opts.fd_timeout_ms, err );
         }
         if ( fd < 0 )
@@ -476,7 +476,7 @@ public:
         }
 
         auto* header = static_cast<ShmHeader*>( base );
-        if ( !validate_header( header, Protocol::Posix, err ) )
+        if ( !validateHeader( header, Protocol::Posix, err ) )
         {
             ::munmap( base, total );
             ::close( fd );
@@ -494,7 +494,7 @@ public:
             }
             return nullptr;
         }
-        if ( desc.offset + desc.length > data_area_size( *header ) )
+        if ( desc.offset + desc.length > dataAreaSize( *header ) )
         {
             ::munmap( base, total );
             ::close( fd );
@@ -516,18 +516,18 @@ public:
         }
 
         return std::make_shared<PosixSegment>(
-            desc.name_string(), fd, base, total, desc );
+            desc.nameString(), fd, base, total, desc );
     }
 };
 
 }  // namespace
 
-ProviderPtr make_posix_provider()
+ProviderPtr makePosixProvider()
 {
     return std::make_shared<PosixProvider>();
 }
 
-AttacherPtr make_posix_attacher()
+AttacherPtr makePosixAttacher()
 {
     return std::make_shared<PosixAttacher>();
 }

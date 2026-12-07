@@ -67,7 +67,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual bool can_attach( const Descriptor& desc ) const = 0;
+    [[nodiscard]] virtual bool canAttach( const Descriptor& desc ) const = 0;
 
     /************************************************************************
      * @brief   按描述符和选项映射并校验共享内存段

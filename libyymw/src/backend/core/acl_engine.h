@@ -74,7 +74,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool allow_node( const std::string& name ) const;
+    bool allowNode( const std::string& name ) const;
 
     /************************************************************************
      * @brief   判定对端 IP 是否放行
@@ -83,7 +83,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool allow_peer_ip( const std::string& ip ) const;
+    bool allowPeerIp( const std::string& ip ) const;
 
     /************************************************************************
      * @brief   判定 topic 是否放行
@@ -92,7 +92,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool allow_topic( const std::string& topic ) const;
+    bool allowTopic( const std::string& topic ) const;
 
     /************************************************************************
      * @brief   按节点名与 IP 组合判定对端是否放行
@@ -102,7 +102,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool allow_peer( const std::string& name, const std::string& ip ) const;
+    bool allowPeer( const std::string& name, const std::string& ip ) const;
 
     /************************************************************************
      * @brief   判断 IP 是否落在 CIDR 网段内，匹配原语供单测使用
@@ -112,7 +112,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static bool ip_in_cidr( const std::string& ip, const std::string& cidr );
+    static bool ipInCidr( const std::string& ip, const std::string& cidr );
 
     /************************************************************************
      * @brief   通配符匹配原语，供单测使用
@@ -122,7 +122,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static bool wildcard_match( const std::string& pattern,
+    static bool wildcardMatch( const std::string& pattern,
                                 const std::string& text );
 
 private:

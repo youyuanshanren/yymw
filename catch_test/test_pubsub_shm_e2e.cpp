@@ -71,7 +71,7 @@ bool wait_until(const std::function<bool()>& pred, int timeout_ms)
     return pred();
 }
 
-std::string make_payload(std::size_t n, std::uint8_t seed)
+std::string makePayload(std::size_t n, std::uint8_t seed)
 {
     std::string s(n, '\0');
     for (std::size_t i = 0; i < n; ++i) {
@@ -98,7 +98,7 @@ TEST_CASE( "pubsub shm e2e: zero-copy same-host data plane" )
     };
 
     // A：监听端（发布者）
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "shm-node-A";
     ca.listen_endpoint = "tcp/127.0.0.1:0";
@@ -107,14 +107,14 @@ TEST_CASE( "pubsub shm e2e: zero-copy same-host data plane" )
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    CHECK(ra->effective_shm_mode() == yymw::ShmMode::External);  // SHM 平面已启用
-    CHECK(ra->shm_provider() != nullptr);
-    CHECK(wait_until([&] { return ra->listen_port() != 0; }, 2000));
-    const std::uint16_t portA = ra->listen_port();
+    CHECK(ra->effectiveShmMode() == yymw::ShmMode::External);  // SHM 平面已启用
+    CHECK(ra->shmProvider() != nullptr);
+    CHECK(wait_until([&] { return ra->listenPort() != 0; }, 2000));
+    const std::uint16_t portA = ra->listenPort();
     CHECK(portA != 0);
 
     // B：连接端（订阅者）
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "shm-node-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA);
@@ -125,23 +125,23 @@ TEST_CASE( "pubsub shm e2e: zero-copy same-host data plane" )
     CHECK(B.initialize(cb));
 
     Collector col;
-    auto sub = B.create_subscriber("shm/topic", [&col](const yymw::Message& m) { col(m); });
+    auto sub = B.createSubscriber("shm/topic", [&col](const yymw::Message& m) { col(m); });
     CHECK(sub != nullptr);
-    auto pub = A.create_publisher("shm/topic");
+    auto pub = A.createPublisher("shm/topic");
     CHECK(pub != nullptr);
 
     // 等待建连 + B 的订阅通告传播到 A（此时 HELLO 已交换，kCapShm 已登记）
-    CHECK(wait_until([&] { return ra->has_remote_subscriber("shm/topic"); }, 3000));
+    CHECK(wait_until([&] { return ra->hasRemoteSubscriber("shm/topic"); }, 3000));
 
     // 1) 多条零拷贝发布，条数远大于 slot 数 → 全部 "shm" 送达即证明引用归零可复用
     const int N = 12;
     std::vector<std::string> expected;
     for (int i = 0; i < N; ++i) {
-        std::string body = make_payload(8192 + static_cast<std::size_t>(i) * 16,
+        std::string body = makePayload(8192 + static_cast<std::size_t>(i) * 16,
                                        static_cast<std::uint8_t>(i));
         expected.push_back(body);
         auto buf = pub->borrow(body.size());
-        CHECK(buf.is_shm());  // 达到阈值，应借出共享内存
+        CHECK(buf.isShm());  // 达到阈值，应借出共享内存
         std::memcpy(buf.data(), body.data(), body.size());
         CHECK(pub->publish(std::move(buf)));
         // 稍作停顿：让订阅端 attach→投递→释放、发布者引用到期回收，slot 得以往回复用
@@ -150,10 +150,10 @@ TEST_CASE( "pubsub shm e2e: zero-copy same-host data plane" )
 
     // 2) ≥4MB 大帧零拷贝
     {
-        std::string big = make_payload(4ull << 20, 0xAB);
+        std::string big = makePayload(4ull << 20, 0xAB);
         expected.push_back(big);
         auto buf = pub->borrow(big.size());
-        CHECK(buf.is_shm());
+        CHECK(buf.isShm());
         std::memcpy(buf.data(), big.data(), big.size());
         CHECK(pub->publish(std::move(buf)));
     }

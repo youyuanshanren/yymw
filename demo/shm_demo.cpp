@@ -49,16 +49,16 @@ int main()
     };
 
     // A：监听端（发布者）
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     setup(ca, "shm-A");
     ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
     auto A = std::make_unique<yymw::Middleware>();
     CHECK(A->initialize(ca));
-    CHECK(A->effective_shm_mode() ==
+    CHECK(A->effectiveShmMode() ==
           (kExpectShm ? yymw::ShmMode::External : yymw::ShmMode::Disabled));
 
     // B：连接端（订阅者）
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     setup(cb, "shm-B");
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
     auto B = std::make_unique<yymw::Middleware>();
@@ -69,9 +69,9 @@ int main()
     std::string got_big;
     bool big_ok = false;
     std::atomic<bool> big_done{false};
-    auto sub = B->create_subscriber("shm/topic", [&](const yymw::Message& m) {
+    auto sub = B->createSubscriber("shm/topic", [&](const yymw::Message& m) {
         recv.fetch_add(1);
-        if (m.is_shm()) {
+        if (m.isShm()) {
             shm_recv.fetch_add(1);
         }
         if (m.size() >= (4ull << 20)) {  // 4MB 大帧内容校验
@@ -89,7 +89,7 @@ int main()
         }
     });
     CHECK(sub != nullptr);
-    auto pub = A->create_publisher("shm/topic");
+    auto pub = A->createPublisher("shm/topic");
     CHECK(pub != nullptr);
 
     // 等待建连 + 订阅通告传播（否则先发消息会被丢弃，DESIGN §13.3）
@@ -112,7 +112,7 @@ int main()
         }
         auto buf = pub->borrow(body.size());
         CHECK(buf.valid());
-        CHECK(buf.is_shm() == kExpectShm);
+        CHECK(buf.isShm() == kExpectShm);
         std::memcpy(buf.data(), body.data(), body.size());
         CHECK(pub->publish(std::move(buf)));
         std::this_thread::sleep_for(80ms);

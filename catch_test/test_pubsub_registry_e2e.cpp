@@ -74,9 +74,9 @@ bool wait_until(const std::function<bool()>& pred, int timeout_ms)
 
 // 零配置节点：不配对端 IP、不配监听（auto_listen 兜底）、不开 discovery；
 // 独立注册表段名避免与其他并行用例串扰。
-yymw::Config make_zero_config(const char* name)
+yymw::Config makeZeroConfig(const char* name)
 {
-    yymw::Config c = yymw::Config::create_default();
+    yymw::Config c = yymw::Config::createDefault();
     c.node_name = name;
     c.net.ipc_mode = "tcp";  // 本用例专测 TCP 控制面自动建连，排除 UDS 变量
     c.registry.segment_name = "yymw_reg_topic_e2e";
@@ -89,27 +89,27 @@ yymw::Config make_zero_config(const char* name)
 TEST_CASE( "pubsub registry e2e: zero-config auto-connect via topic match" )
 {
     // B 订阅端先启动（对端不存在，等待扫描自动接通）
-    yymw::Config cb = make_zero_config("reg-node-B");
+    yymw::Config cb = makeZeroConfig("reg-node-B");
     auto beB = std::make_unique<yymw::CoreBackend>(cb);
     yymw::CoreBackend* rb = beB.get();
     yymw::Middleware B(std::move(beB));
     CHECK(B.initialize(cb));
 
     Collector col;
-    auto sub = B.create_subscriber("regcam/#", [&col](const yymw::Message& m) { col(m); });
+    auto sub = B.createSubscriber("regcam/#", [&col](const yymw::Message& m) { col(m); });
     CHECK(sub != nullptr);
 
     // A 发布端后启动：注册表槽登记 pub_topics=["regcam/front"] → 扫描命中 → 直连
-    yymw::Config ca = make_zero_config("reg-node-A");
+    yymw::Config ca = makeZeroConfig("reg-node-A");
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    auto pub = A.create_publisher("regcam/front");
+    auto pub = A.createPublisher("regcam/front");
     CHECK(pub != nullptr);
 
     // B 的 SUB 经自动建连 + 握手重放到达 A（零 IP、零 discovery）
-    CHECK(wait_until([&] { return ra->has_remote_subscriber("regcam/front"); }, 8000));
+    CHECK(wait_until([&] { return ra->hasRemoteSubscriber("regcam/front"); }, 8000));
 
     const int N = 20;
     for (int i = 0; i < N; ++i) {
@@ -128,24 +128,24 @@ TEST_CASE( "pubsub registry e2e: auto-reconnect after publisher crash restart" )
 {
     // Part 2：发布端崩溃重启 → 注册表新槽 → 连接自动重建（区别于静态端点重拨）
     // 复用上一用例的 B（订阅仍在），这里独立重建 A→A2 验证自动重建。
-    yymw::Config cb = make_zero_config("reg-node-B2");
+    yymw::Config cb = makeZeroConfig("reg-node-B2");
     auto beB = std::make_unique<yymw::CoreBackend>(cb);
     yymw::Middleware B(std::move(beB));
     CHECK(B.initialize(cb));
 
     Collector col;
-    auto sub = B.create_subscriber("regcam/#", [&col](const yymw::Message& m) { col(m); });
+    auto sub = B.createSubscriber("regcam/#", [&col](const yymw::Message& m) { col(m); });
     CHECK(sub != nullptr);
 
     // A1 启动并发布，随后崩溃
-    yymw::Config ca = make_zero_config("reg-node-A2");
+    yymw::Config ca = makeZeroConfig("reg-node-A2");
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    auto pub = A.create_publisher("regcam/front");
+    auto pub = A.createPublisher("regcam/front");
     CHECK(pub != nullptr);
-    CHECK(wait_until([&] { return ra->has_remote_subscriber("regcam/front"); }, 8000));
+    CHECK(wait_until([&] { return ra->hasRemoteSubscriber("regcam/front"); }, 8000));
 
     const int N = 20;
     for (int i = 0; i < N; ++i) {
@@ -154,19 +154,19 @@ TEST_CASE( "pubsub registry e2e: auto-reconnect after publisher crash restart" )
     CHECK(col.wait_for(static_cast<std::size_t>(N), 3000));
 
     A.shutdown();
-    CHECK(wait_until([&] { return !ra->has_remote_subscriber("regcam/front"); }, 3000));
+    CHECK(wait_until([&] { return !ra->hasRemoteSubscriber("regcam/front"); }, 3000));
 
     // A2 全新 uuid + 全新临时端口
-    yymw::Config ca2 = make_zero_config("reg-node-A3");
+    yymw::Config ca2 = makeZeroConfig("reg-node-A3");
     auto beA2 = std::make_unique<yymw::CoreBackend>(ca2);
     yymw::CoreBackend* ra2 = beA2.get();
     yymw::Middleware A2(std::move(beA2));
     CHECK(A2.initialize(ca2));
-    auto pub2 = A2.create_publisher("regcam/front");
+    auto pub2 = A2.createPublisher("regcam/front");
     CHECK(pub2 != nullptr);
 
     // A2 注册表槽登记后，扫描自动重建连接（B 订阅仍在，重放恢复）
-    CHECK(wait_until([&] { return ra2->has_remote_subscriber("regcam/front"); }, 8000));
+    CHECK(wait_until([&] { return ra2->hasRemoteSubscriber("regcam/front"); }, 8000));
     for (int i = 0; i < N; ++i) {
         CHECK(pub2->publish("r3-" + std::to_string(i)));
     }

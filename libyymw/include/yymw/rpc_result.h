@@ -66,9 +66,9 @@ struct YYMW_API RpcResult
      * @remarks
      * 便于统一打印或跨模块传递
      ************************************************************************/
-    [[nodiscard]] ErrorCode error_code() const
+    [[nodiscard]] ErrorCode errorCode() const
     {
-        return to_error_code( status );
+        return toErrorCode( status );
     }
 
     /************************************************************************
@@ -80,7 +80,7 @@ struct YYMW_API RpcResult
      ************************************************************************/
     [[nodiscard]] std::string message() const
     {
-        return format_error( error_code(), error );
+        return formatError( errorCode(), error );
     }
 
     /************************************************************************

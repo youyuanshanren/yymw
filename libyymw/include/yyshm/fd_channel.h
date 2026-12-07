@@ -95,7 +95,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static Ptr create_server( const FdChannelOptions& opts,
+    static Ptr createServer( const FdChannelOptions& opts,
                               std::string* actual_address,
                               std::string* err );
 
@@ -109,7 +109,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static int request_fd( const std::string& address,
+    static int requestFd( const std::string& address,
                            const Descriptor& desc,
                            std::uint32_t timeout_ms,
                            std::string* err );
@@ -139,7 +139,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    virtual bool register_segment( std::uint64_t segment_lo,
+    virtual bool registerSegment( std::uint64_t segment_lo,
                                    std::uint64_t segment_hi,
                                    std::uint64_t generation,
                                    int fd ) = 0;
@@ -152,7 +152,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    virtual void unregister_segment( std::uint64_t segment_lo,
+    virtual void unregisterSegment( std::uint64_t segment_lo,
                                      std::uint64_t segment_hi,
                                      std::uint64_t generation ) = 0;
 
@@ -169,7 +169,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual const std::string& last_error() const = 0;
+    [[nodiscard]] virtual const std::string& lastError() const = 0;
 };
 
 }  // namespace yyshm

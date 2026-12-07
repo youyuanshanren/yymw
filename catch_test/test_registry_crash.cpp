@@ -1,7 +1,7 @@
 // M4 全局注册表异常清理 e2e（DESIGN §9.2/§13.6）：
 //   父进程创建/登记 → fork 子进程登记同段另一槽 → 父进程扫表见子 → SIGKILL 子进程
 //   （waitpid 收尸使 pid 彻底消失）→ 超过 dead_ms 后 tick() 依据"心跳超时 + pid 不存活
-//   (+starttime 防复用)"回收子槽 → list_alive 不再含子。
+//   (+starttime 防复用)"回收子槽 → listAlive 不再含子。
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -71,7 +71,7 @@ TEST_CASE( "registry crash: abnormal-exit slot reclaim" )
     bool seen_shm = false;
     for (int i = 0; i < 150 && !seen; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        for (auto& n : regA.list_alive()) {
+        for (auto& n : regA.listAlive()) {
             if (n.node_id == kNodeB) {
                 seen = true;
                 seen_name = n.name;
@@ -90,7 +90,7 @@ TEST_CASE( "registry crash: abnormal-exit slot reclaim" )
     int status = 0;
     ::waitpid(child, &status, 0);
 
-    // 超过 dead_ms 后回收：手动 tick 与后台线程均可认领，轮询直到 list_alive 不再含子。
+    // 超过 dead_ms 后回收：手动 tick 与后台线程均可认领，轮询直到 listAlive 不再含子。
     bool reaped_seen = false;
     bool gone = false;
     for (int i = 0; i < 200 && !gone; ++i) {
@@ -101,7 +101,7 @@ TEST_CASE( "registry crash: abnormal-exit slot reclaim" )
             }
         }
         gone = true;
-        for (auto& n : regA.list_alive()) {
+        for (auto& n : regA.listAlive()) {
             if (n.node_id == kNodeB) {
                 gone = false;
             }

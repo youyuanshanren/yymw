@@ -32,7 +32,7 @@ namespace yyshm {
  * @remarks
  * 使用方式：
  *   1. 平台启动时调用 bootstrap()，按当前平台注册默认实现；
- *   2. 第三方通过 register_provider()/register_attacher() 追加；
+ *   2. 第三方通过 registerProvider()/registerAttacher() 追加；
  *   3. 通信层按描述符的 protocol 查找对应实现。
  * 线程安全：所有方法内部加锁；返回的裸指针在 Registry 生命周期内有效。
  ************************************************************************/
@@ -62,7 +62,7 @@ public:
      * @remarks
      * 以 provider->protocol() 为键写入映射表，内部加锁
      ************************************************************************/
-    void register_provider( ProviderPtr provider );
+    void registerProvider( ProviderPtr provider );
 
     /************************************************************************
      * @brief   按 Attacher 自身的协议注册或覆盖 Attacher
@@ -71,7 +71,7 @@ public:
      * @remarks
      * 以 attacher->protocol() 为键写入映射表，内部加锁
      ************************************************************************/
-    void register_attacher( AttacherPtr attacher );
+    void registerAttacher( AttacherPtr attacher );
 
     /************************************************************************
      * @brief   取消注册指定协议的 Provider
@@ -79,7 +79,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void unregister_provider( Protocol protocol );
+    void unregisterProvider( Protocol protocol );
 
     /************************************************************************
      * @brief   取消注册指定协议的 Attacher
@@ -87,7 +87,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void unregister_attacher( Protocol protocol );
+    void unregisterAttacher( Protocol protocol );
 
     /************************************************************************
      * @brief   查找指定协议已注册的 Provider
@@ -117,7 +117,7 @@ public:
      * @remarks
      * 供池化包装器保活内层 one-shot 实现
      ************************************************************************/
-    [[nodiscard]] ProviderPtr provider_shared( Protocol protocol ) const;
+    [[nodiscard]] ProviderPtr providerShared( Protocol protocol ) const;
 
     /************************************************************************
      * @brief   以共享所有权方式获取指定协议的 Attacher
@@ -127,7 +127,7 @@ public:
      * @remarks
      * 供池化包装器保活内层 one-shot 实现
      ************************************************************************/
-    [[nodiscard]] AttacherPtr attacher_shared( Protocol protocol ) const;
+    [[nodiscard]] AttacherPtr attacherShared( Protocol protocol ) const;
 
     /************************************************************************
      * @brief   返回所有已注册 Provider 的协议列表

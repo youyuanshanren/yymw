@@ -19,7 +19,7 @@
 namespace yymw {
 namespace core {
 
-std::uint64_t TopicRegistry::add_local(
+std::uint64_t TopicRegistry::addLocal(
     const std::string& pattern,
     const SubInfo& qos,
     std::function<void( const Message& )> handler,
@@ -37,7 +37,7 @@ std::uint64_t TopicRegistry::add_local(
     return s->id;
 }
 
-void TopicRegistry::remove_local( std::uint64_t id )
+void TopicRegistry::removeLocal( std::uint64_t id )
 {
     std::lock_guard<std::mutex> lk( m_ );
     locals_.erase( std::remove_if( locals_.begin(),
@@ -47,7 +47,7 @@ void TopicRegistry::remove_local( std::uint64_t id )
                    locals_.end() );
 }
 
-std::vector<std::shared_ptr<LocalSub>> TopicRegistry::match_local(
+std::vector<std::shared_ptr<LocalSub>> TopicRegistry::matchLocal(
     const std::string& topic )
 {
     std::lock_guard<std::mutex> lk( m_ );
@@ -62,19 +62,19 @@ std::vector<std::shared_ptr<LocalSub>> TopicRegistry::match_local(
     return out;
 }
 
-std::vector<std::shared_ptr<LocalSub>> TopicRegistry::all_local()
+std::vector<std::shared_ptr<LocalSub>> TopicRegistry::allLocal()
 {
     std::lock_guard<std::mutex> lk( m_ );
     return locals_;
 }
 
-void TopicRegistry::add_local_pub( const std::string& topic )
+void TopicRegistry::addLocalPub( const std::string& topic )
 {
     std::lock_guard<std::mutex> lk( m_ );
     local_pubs_[ topic ] += 1;
 }
 
-void TopicRegistry::remove_local_pub( const std::string& topic )
+void TopicRegistry::removeLocalPub( const std::string& topic )
 {
     std::lock_guard<std::mutex> lk( m_ );
     auto it = local_pubs_.find( topic );
@@ -88,7 +88,7 @@ void TopicRegistry::remove_local_pub( const std::string& topic )
     }
 }
 
-std::vector<std::string> TopicRegistry::all_local_pubs()
+std::vector<std::string> TopicRegistry::allLocalPubs()
 {
     std::lock_guard<std::mutex> lk( m_ );
     std::vector<std::string> out;
@@ -100,7 +100,7 @@ std::vector<std::string> TopicRegistry::all_local_pubs()
     return out;
 }
 
-void TopicRegistry::add_remote( const std::string& node_id,
+void TopicRegistry::addRemote( const std::string& node_id,
                                 const SubInfo& info )
 {
     std::lock_guard<std::mutex> lk( m_ );
@@ -120,7 +120,7 @@ void TopicRegistry::add_remote( const std::string& node_id,
     v.push_back( std::move( e ) );
 }
 
-void TopicRegistry::remove_remote( const std::string& node_id,
+void TopicRegistry::removeRemote( const std::string& node_id,
                                    const std::string& pattern )
 {
     std::lock_guard<std::mutex> lk( m_ );
@@ -140,13 +140,13 @@ void TopicRegistry::remove_remote( const std::string& node_id,
     }
 }
 
-void TopicRegistry::clear_remote( const std::string& node_id )
+void TopicRegistry::clearRemote( const std::string& node_id )
 {
     std::lock_guard<std::mutex> lk( m_ );
     remotes_.erase( node_id );
 }
 
-std::vector<std::string> TopicRegistry::peers_matching(
+std::vector<std::string> TopicRegistry::peersMatching(
     const std::string& topic )
 {
     std::lock_guard<std::mutex> lk( m_ );
@@ -165,7 +165,7 @@ std::vector<std::string> TopicRegistry::peers_matching(
     return out;
 }
 
-void TopicRegistry::clear_all()
+void TopicRegistry::clearAll()
 {
     std::lock_guard<std::mutex> lk( m_ );
     locals_.clear();

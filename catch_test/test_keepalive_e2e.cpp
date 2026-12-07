@@ -29,7 +29,7 @@ using namespace std::chrono_literals;
 
 namespace {
 // 快速心跳参数：200ms 发一拍，600ms 静默判死（秒级检测）
-void apply_fast_heartbeat( yymw::Config& c )
+void applyFastHeartbeat( yymw::Config& c )
 {
     c.registry.enabled    = false;
     c.registry.auto_connect = false;
@@ -43,13 +43,13 @@ TEST_CASE( "keepalive e2e: tcp keepalive option supported" )
 {
     // 路径 A：内核 keepalive 选项在本平台可用（Linux/Android/QNX）
     std::uint16_t port = 0;
-    int lfd = yymw::pal::tcp_listen( "127.0.0.1", 0, &port );
+    int lfd = yymw::pal::tcpListen( "127.0.0.1", 0, &port );
     REQUIRE( lfd >= 0 );
-    int cfd = yymw::pal::tcp_connect( "127.0.0.1", port, 1000 );
+    int cfd = yymw::pal::tcpConnect( "127.0.0.1", port, 1000 );
     REQUIRE( cfd >= 0 );
-    CHECK( yymw::pal::set_tcp_keepalive( cfd, 1, 1, 5 ) );
-    yymw::pal::close_fd( cfd );
-    yymw::pal::close_fd( lfd );
+    CHECK( yymw::pal::setTcpKeepalive( cfd, 1, 1, 5 ) );
+    yymw::pal::closeFd( cfd );
+    yymw::pal::closeFd( lfd );
 }
 
 TEST_CASE( "keepalive e2e: silent peer dropped with heartbeat timeout" )
@@ -63,16 +63,16 @@ TEST_CASE( "keepalive e2e: silent peer dropped with heartbeat timeout" )
     {
         ::close( port_pipe[ 0 ] );
         // ---- 子进程：节点 A（监听方）----
-        yymw::Config ca = yymw::Config::create_default();
+        yymw::Config ca = yymw::Config::createDefault();
         ca.node_name = "ka-node-A";
-        apply_fast_heartbeat( ca );
+        applyFastHeartbeat( ca );
         ca.listen_endpoint = "tcp/127.0.0.1:0";
         auto be = std::make_unique<yymw::CoreBackend>( ca );
         if ( !be->initialize() )
         {
             _exit( 2 );
         }
-        const std::uint16_t port = be->listen_port();
+        const std::uint16_t port = be->listenPort();
         if ( ::write( port_pipe[ 1 ], &port, sizeof( port ) )
              != static_cast<ssize_t>( sizeof( port ) ) )
         {
@@ -97,9 +97,9 @@ TEST_CASE( "keepalive e2e: silent peer dropped with heartbeat timeout" )
     REQUIRE( port != 0 );
     ::close( port_pipe[ 0 ] );
 
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     cb.node_name = "ka-node-B";
-    apply_fast_heartbeat( cb );
+    applyFastHeartbeat( cb );
     auto B = std::make_unique<yymw::Middleware>();
     CHECK( B->initialize( cb ) );
 
@@ -108,7 +108,7 @@ TEST_CASE( "keepalive e2e: silent peer dropped with heartbeat timeout" )
     bool up_seen = false;
     std::string down_reason;
     yymw::ErrorCode down_code = yymw::ErrorCode::Ok;
-    CHECK( B->set_peer_event_callback(
+    CHECK( B->setPeerEventCallback(
         [ & ]( yymw::PeerEventKind k, const yymw::PeerEventInfo& i )
         {
             std::lock_guard<std::mutex> lk( m );
@@ -125,7 +125,7 @@ TEST_CASE( "keepalive e2e: silent peer dropped with heartbeat timeout" )
         } ) );
 
     // 回调注册后再发起连接（经定向订阅端点），保证 Up/Down 事件均可观测
-    auto sub = B->create_subscriber(
+    auto sub = B->createSubscriber(
         "ka/topic", []( const yymw::Message& ) {}, "tcp/127.0.0.1:" + std::to_string( port ) );
     CHECK( sub != nullptr );
 

@@ -110,7 +110,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual bool supports_fd_passing() const = 0;
+    [[nodiscard]] virtual bool supportsFdPassing() const = 0;
 
     /************************************************************************
      * @brief   返回该 Provider 是否支持按名字 attach
@@ -118,7 +118,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual bool supports_name_attach() const = 0;
+    [[nodiscard]] virtual bool supportsNameAttach() const = 0;
 
     /************************************************************************
      * @brief   返回该 Provider 是否为池化实现
@@ -126,7 +126,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual bool is_pooled() const = 0;
+    [[nodiscard]] virtual bool isPooled() const = 0;
 
     /************************************************************************
      * @brief   接管外部已创建的原生 fd 并包装为本协议段
@@ -141,7 +141,7 @@ public:
      * 包装后注册进 fd 通道，本 Provider 取得该 fd 的所有权并负责 close
      * 基类默认实现不做任何操作并返回 false
      ************************************************************************/
-    virtual bool allocate_from_fd( int fd,
+    virtual bool allocateFromFd( int fd,
                                    std::size_t size,
                                    Descriptor& desc,
                                    void** out_ptr )

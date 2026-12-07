@@ -37,7 +37,7 @@ DatagramTransport::~DatagramTransport()
     shutdown();
 }
 
-void DatagramTransport::set_frame_sink( FrameSink s )
+void DatagramTransport::setFrameSink( FrameSink s )
 {
     sink_ = std::move( s );
 }
@@ -56,12 +56,12 @@ TransportKind DatagramTransport::kind() const
     return TransportKind::Unknown;
 }
 
-bool DatagramTransport::open_bind( const std::string& bind_ip,
+bool DatagramTransport::openBind( const std::string& bind_ip,
                                    std::uint16_t port,
                                    std::uint16_t* actual )
 {
     std::uint16_t got = 0;
-    int fd            = pal::udp_open( bind_ip, port, true, &got );
+    int fd            = pal::udpOpen( bind_ip, port, true, &got );
     if ( fd < 0 )
     {
         YYMW_CORE_LOG( 1, "udp open bind %s:%u failed", bind_ip.c_str(), port );
@@ -69,11 +69,11 @@ bool DatagramTransport::open_bind( const std::string& bind_ip,
     }
     if ( mode_ == Mode::Broadcast )
     {
-        pal::udp_enable_broadcast( fd );
+        pal::udpEnableBroadcast( fd );
     }
     if ( ctx_.config )
     {
-        pal::set_recv_buffer( fd, ctx_.config->net.rcvbuf_bytes );
+        pal::setRecvBuffer( fd, ctx_.config->net.rcvbuf_bytes );
     }
     fd_         = fd;
     bound_port_ = got;
@@ -81,17 +81,17 @@ bool DatagramTransport::open_bind( const std::string& bind_ip,
     {
         *actual = got;
     }
-    recv_thread_ = std::thread( &DatagramTransport::recv_loop, this );
+    recv_thread_ = std::thread( &DatagramTransport::recvLoop, this );
     return true;
 }
 
-bool DatagramTransport::open_multicast( std::uint16_t port,
+bool DatagramTransport::openMulticast( std::uint16_t port,
                                         const std::string& group,
                                         const std::string& itf,
                                         std::uint16_t* actual )
 {
     std::uint16_t got = 0;
-    int fd            = pal::udp_join_multicast( port, group, itf, &got );
+    int fd            = pal::udpJoinMulticast( port, group, itf, &got );
     if ( fd < 0 )
     {
         YYMW_CORE_LOG(
@@ -100,7 +100,7 @@ bool DatagramTransport::open_multicast( std::uint16_t port,
     }
     if ( !itf.empty() )
     {
-        pal::udp_set_multicast_out(
+        pal::udpSetMulticastOut(
             fd, itf, true );  // 允许本机组播回环，同机测试可见
     }
     fd_         = fd;
@@ -113,18 +113,18 @@ bool DatagramTransport::open_multicast( std::uint16_t port,
         std::lock_guard<std::mutex> lk( m_ );
         send_target_ = Addr { group, port };
     }
-    recv_thread_ = std::thread( &DatagramTransport::recv_loop, this );
+    recv_thread_ = std::thread( &DatagramTransport::recvLoop, this );
     return true;
 }
 
-void DatagramTransport::set_send_target( const std::string& ip,
+void DatagramTransport::setSendTarget( const std::string& ip,
                                          std::uint16_t port )
 {
     std::lock_guard<std::mutex> lk( m_ );
     send_target_ = Addr { ip, port };
 }
 
-void DatagramTransport::add_peer( const std::string& node_id,
+void DatagramTransport::addPeer( const std::string& node_id,
                                   const std::string& ip,
                                   std::uint16_t port )
 {
@@ -132,13 +132,13 @@ void DatagramTransport::add_peer( const std::string& node_id,
     peers_[ node_id ] = Addr { ip, port };
 }
 
-void DatagramTransport::remove_peer( const std::string& node_id )
+void DatagramTransport::removePeer( const std::string& node_id )
 {
     std::lock_guard<std::mutex> lk( m_ );
     peers_.erase( node_id );
 }
 
-bool DatagramTransport::send_to_node( const std::string& node_id,
+bool DatagramTransport::sendToNode( const std::string& node_id,
                                       const std::string& bytes )
 {
     if ( fd_ < 0 )
@@ -175,7 +175,7 @@ bool DatagramTransport::send_to_node( const std::string& node_id,
     bool all_ok = true;
     for ( auto& d : dgrams )
     {
-        if ( !pal::udp_sendto( fd_, dst.ip, dst.port, d.data(), d.size() ) )
+        if ( !pal::udpSendto( fd_, dst.ip, dst.port, d.data(), d.size() ) )
         {
             all_ok = false;
         }
@@ -187,7 +187,7 @@ bool DatagramTransport::send_to_node( const std::string& node_id,
     return all_ok;
 }
 
-void DatagramTransport::recv_loop()
+void DatagramTransport::recvLoop()
 {
     std::vector<char> buf( kMaxDatagram + 64 );
     std::string out;
@@ -195,14 +195,14 @@ void DatagramTransport::recv_loop()
     {
         std::string ip;
         std::uint16_t port = 0;
-        int n = pal::udp_recvfrom( fd_, buf.data(), buf.size(), ip, port, 100 );
+        int n = pal::udpRecvfrom( fd_, buf.data(), buf.size(), ip, port, 100 );
         if ( n <= 0 )
         {
             continue;
         }
         int rc =
             reassembler_.feed( buf.data(), static_cast<std::size_t>( n ), out );
-        reassembler_.purge_expired();
+        reassembler_.purgeExpired();
         if ( rc != 1 )
         {
             continue;  // 需更多数据 / 非法
@@ -212,7 +212,7 @@ void DatagramTransport::recv_loop()
         std::size_t max_frame = ctx_.config ? ctx_.config->net.max_frame_bytes
                                             : ( 64u << 20 );
         auto st =
-            decode_frame( out.data(), out.size(), max_frame, f, consumed );
+            decodeFrame( out.data(), out.size(), max_frame, f, consumed );
         if ( st != DecodeStatus::Ok )
         {
             continue;
@@ -220,7 +220,7 @@ void DatagramTransport::recv_loop()
         recv_frames_.fetch_add( 1, std::memory_order_relaxed );
         if ( sink_ )
         {
-            sink_( reassembler_.last_src(), f );
+            sink_( reassembler_.lastSrc(), f );
         }
     }
 }
@@ -233,7 +233,7 @@ void DatagramTransport::shutdown()
     }
     if ( fd_ >= 0 )
     {
-        pal::close_fd( fd_ );
+        pal::closeFd( fd_ );
     }
     if ( recv_thread_.joinable() )
     {

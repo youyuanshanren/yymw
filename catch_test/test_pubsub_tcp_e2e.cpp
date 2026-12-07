@@ -63,20 +63,20 @@ bool wait_until(const std::function<bool()>& pred, int timeout_ms)
 
 TEST_CASE( "pubsub tcp e2e: same-process pub/sub exact delivery" )
 {
-    yymw::Config cfg = yymw::Config::create_default();
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cfg.node_name = "proc-self";
 
     auto be = std::make_unique<yymw::CoreBackend>(cfg);
     yymw::Middleware mw(std::move(be));
     CHECK(mw.initialize(cfg));
-    CHECK(std::string(mw.backend_name()) == "core");
+    CHECK(std::string(mw.backendName()) == "core");
 
     Collector col;
-    auto sub = mw.create_subscriber("test/echo",
+    auto sub = mw.createSubscriber("test/echo",
                                     [&col](const yymw::Message& m) { col(m); });
     CHECK(sub != nullptr);
-    auto pub = mw.create_publisher("test/echo");
+    auto pub = mw.createPublisher("test/echo");
     CHECK(pub != nullptr);
 
     const int N = 50;
@@ -99,7 +99,7 @@ TEST_CASE( "pubsub tcp e2e: same-process pub/sub exact delivery" )
 TEST_CASE( "pubsub tcp e2e: cross-node TCP loopback pub/sub" )
 {
     // A：监听端（发布者）
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "node-A";
     ca.net.ipc_mode = "tcp";  // 本用例专测 TCP 回环路径，关闭同机 UDS 通道
@@ -108,12 +108,12 @@ TEST_CASE( "pubsub tcp e2e: cross-node TCP loopback pub/sub" )
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    CHECK(wait_until([&] { return ra->listen_port() != 0; }, 2000));
-    const std::uint16_t portA = ra->listen_port();
+    CHECK(wait_until([&] { return ra->listenPort() != 0; }, 2000));
+    const std::uint16_t portA = ra->listenPort();
     CHECK(portA != 0);
 
     // B：连接端（订阅者）
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "node-B";
     cb.net.ipc_mode = "tcp";  // 与 A 一致，关闭同机 UDS 通道
@@ -124,14 +124,14 @@ TEST_CASE( "pubsub tcp e2e: cross-node TCP loopback pub/sub" )
     CHECK(B.initialize(cb));
 
     Collector col;
-    auto sub = B.create_subscriber("net/topic",
+    auto sub = B.createSubscriber("net/topic",
                                    [&col](const yymw::Message& m) { col(m); });
     CHECK(sub != nullptr);
-    auto pub = A.create_publisher("net/topic");
+    auto pub = A.createPublisher("net/topic");
     CHECK(pub != nullptr);
 
     // 等待建连 + B 的订阅通告传播到 A（SUB 帧）
-    CHECK(wait_until([&] { return ra->has_remote_subscriber("net/topic"); }, 3000));
+    CHECK(wait_until([&] { return ra->hasRemoteSubscriber("net/topic"); }, 3000));
 
     const int N = 30;
     for (int i = 0; i < N; ++i) {

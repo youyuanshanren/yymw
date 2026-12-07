@@ -36,18 +36,18 @@ constexpr std::uint8_t kFlagTopicsInline = 0x02;
 // 粗筛）。
 constexpr std::size_t kInlineBudget = 1200;
 
-void put_u8( std::string& s, std::uint8_t v )
+void putU8( std::string& s, std::uint8_t v )
 {
     s.push_back( static_cast<char>( v ) );
 }
 
-void put_str( std::string& s, const std::string& v )
+void putStr( std::string& s, const std::string& v )
 {
-    put_u16le( s, static_cast<std::uint16_t>( v.size() ) );
+    putU16le( s, static_cast<std::uint16_t>( v.size() ) );
     s.append( v );
 }
 
-bool is_multicast_group( const std::string& g )
+bool isMulticastGroup( const std::string& g )
 {
     // 224.0.0.0 ~ 239.255.255.255
     int a = 0, b = 0, c = 0, d = 0;
@@ -70,7 +70,7 @@ std::uint64_t fnv1a64( const std::string& s )
     return h;
 }
 
-std::uint64_t topics_digest( const std::vector<std::string>& pubs,
+std::uint64_t topicsDigest( const std::vector<std::string>& pubs,
                              const std::vector<std::string>& subs )
 {
     std::vector<std::string> all = pubs;
@@ -86,7 +86,7 @@ std::uint64_t topics_digest( const std::vector<std::string>& pubs,
 }
 
 // 估算内联主题的字节开销（str = 2B 长度 + 内容）。
-std::size_t topics_inline_bytes( const std::vector<std::string>& pubs,
+std::size_t topicsInlineBytes( const std::vector<std::string>& pubs,
                                  const std::vector<std::string>& subs )
 {
     std::size_t n = 4;  // 两个 count
@@ -113,7 +113,7 @@ DiscoveryManager::~DiscoveryManager()
     stop();
 }
 
-void DiscoveryManager::set_self_topics( BeaconTopics topics )
+void DiscoveryManager::setSelfTopics( BeaconTopics topics )
 {
     {
         std::lock_guard<std::mutex> lk( topics_m_ );
@@ -131,7 +131,7 @@ void DiscoveryManager::set_self_topics( BeaconTopics topics )
     poke();  // 主题变更即时补发一拍（§3.0.1 要点 1）
 }
 
-std::string DiscoveryManager::build_self_beacon( bool leave )
+std::string DiscoveryManager::buildSelfBeacon( bool leave )
 {
     BeaconTopics topics;
     {
@@ -143,7 +143,7 @@ std::string DiscoveryManager::build_self_beacon( bool leave )
         std::lock_guard<std::mutex> lk( meta_m_ );
         meta = self_meta_;
     }
-    return encode_beacon( ctx_.uuid_hex,
+    return encodeBeacon( ctx_.uuid_hex,
                           ctx_.name,
                           ctx_.host_id,
                           ctx_.tcp_port,
@@ -154,7 +154,7 @@ std::string DiscoveryManager::build_self_beacon( bool leave )
                           topics );
 }
 
-std::string DiscoveryManager::encode_beacon( const std::string& uuid_hex,
+std::string DiscoveryManager::encodeBeacon( const std::string& uuid_hex,
                                              const std::string& name,
                                              const std::string& host_id,
                                              std::uint16_t ctrl_port,
@@ -164,43 +164,43 @@ std::string DiscoveryManager::encode_beacon( const std::string& uuid_hex,
                                              bool leave,
                                              const BeaconTopics& topics )
 {
-    const std::uint64_t digest = topics_digest( topics.pubs, topics.subs );
+    const std::uint64_t digest = topicsDigest( topics.pubs, topics.subs );
     const bool inline_ok =
-        topics_inline_bytes( topics.pubs, topics.subs ) <= kInlineBudget;
+        topicsInlineBytes( topics.pubs, topics.subs ) <= kInlineBudget;
 
     std::string s;
     s.append( reinterpret_cast<const char*>( kBeaconMagic ), 3 );
-    put_u8( s, kBeaconVersion );
-    put_u8(
+    putU8( s, kBeaconVersion );
+    putU8(
         s,
         static_cast<std::uint8_t>( ( leave ? kFlagLeave : 0 )
                                    | ( inline_ok ? kFlagTopicsInline : 0 ) ) );
-    put_str( s, uuid_hex );
-    put_str( s, name );
-    put_str( s, host_id );
-    put_u16le( s, ctrl_port );
-    put_u16le( s, udp_port );
-    put_u32le( s, caps );
-    put_u32le( s, topics.version );
-    put_u64le( s, digest );
+    putStr( s, uuid_hex );
+    putStr( s, name );
+    putStr( s, host_id );
+    putU16le( s, ctrl_port );
+    putU16le( s, udp_port );
+    putU32le( s, caps );
+    putU32le( s, topics.version );
+    putU64le( s, digest );
     if ( inline_ok )
     {
-        put_u16le( s, static_cast<std::uint16_t>( topics.pubs.size() ) );
+        putU16le( s, static_cast<std::uint16_t>( topics.pubs.size() ) );
         for ( auto& t : topics.pubs )
         {
-            put_str( s, t );
+            putStr( s, t );
         }
-        put_u16le( s, static_cast<std::uint16_t>( topics.subs.size() ) );
+        putU16le( s, static_cast<std::uint16_t>( topics.subs.size() ) );
         for ( auto& t : topics.subs )
         {
-            put_str( s, t );
+            putStr( s, t );
         }
     }
-    put_str( s, metadata );
+    putStr( s, metadata );
     return s;
 }
 
-bool DiscoveryManager::decode_beacon( const char* data,
+bool DiscoveryManager::decodeBeacon( const char* data,
                                       std::size_t len,
                                       Beacon& out )
 {
@@ -224,7 +224,7 @@ bool DiscoveryManager::decode_beacon( const char* data,
         {
             return false;
         }
-        std::uint16_t n = get_u16le( data + o );
+        std::uint16_t n = getU16le( data + o );
         o += 2;
         if ( o + n > len )
         {
@@ -240,7 +240,7 @@ bool DiscoveryManager::decode_beacon( const char* data,
         {
             return false;
         }
-        std::uint16_t n = get_u16le( data + o );
+        std::uint16_t n = getU16le( data + o );
         o += 2;
         dst.clear();
         dst.reserve( n );
@@ -264,19 +264,19 @@ bool DiscoveryManager::decode_beacon( const char* data,
     {
         return false;
     }
-    out.ctrl_port = get_u16le( data + o );
+    out.ctrl_port = getU16le( data + o );
     o += 2;
-    out.udp_port = get_u16le( data + o );
+    out.udp_port = getU16le( data + o );
     o += 2;
-    out.caps = get_u32le( data + o );
+    out.caps = getU32le( data + o );
     o += 4;
     if ( o + 12 > len )
     {
         return false;
     }
-    out.topics_version = get_u32le( data + o );
+    out.topics_version = getU32le( data + o );
     o += 4;
-    out.topic_digest = get_u64le( data + o );
+    out.topic_digest = getU64le( data + o );
     o += 8;
     if ( out.topics_inline )
     {
@@ -306,28 +306,28 @@ bool DiscoveryManager::start( const DiscoveryOptions& opt )
     }
     opt_ = opt;
 
-    const bool mcast  = is_multicast_group( opt_.mcast_group );
+    const bool mcast  = isMulticastGroup( opt_.mcast_group );
     std::uint16_t got = 0;
     int fd            = -1;
     if ( mcast )
     {
-        fd = pal::udp_join_multicast(
+        fd = pal::udpJoinMulticast(
             opt_.mcast_port, opt_.mcast_group, opt_.iface, &got );
         if ( fd >= 0 && !opt_.iface.empty() )
         {
-            pal::udp_set_multicast_out(
+            pal::udpSetMulticastOut(
                 fd, opt_.iface, true );  // 同机测试可见组播回环
         }
         if ( fd < 0 )
         {
             // 组播不可用（无组播路由）→ 退回单播 socket，仅靠 unicast_peers
             // 发现
-            fd = pal::udp_open( "0.0.0.0", opt_.mcast_port, true, &got );
+            fd = pal::udpOpen( "0.0.0.0", opt_.mcast_port, true, &got );
         }
     }
     else
     {
-        fd = pal::udp_open( "0.0.0.0", opt_.mcast_port, true, &got );
+        fd = pal::udpOpen( "0.0.0.0", opt_.mcast_port, true, &got );
     }
     if ( fd < 0 )
     {
@@ -335,12 +335,12 @@ bool DiscoveryManager::start( const DiscoveryOptions& opt )
             1, "discovery: socket bind port %u failed", opt_.mcast_port );
         return false;
     }
-    pal::set_recv_buffer( fd, 256u << 10 );
+    pal::setRecvBuffer( fd, 256u << 10 );
     fd_         = fd;
     bound_port_ = got;
     run_.store( true );
-    recv_th_ = std::thread( &DiscoveryManager::recv_loop, this );
-    send_th_ = std::thread( &DiscoveryManager::send_loop, this );
+    recv_th_ = std::thread( &DiscoveryManager::recvLoop, this );
+    send_th_ = std::thread( &DiscoveryManager::sendLoop, this );
     return true;
 }
 
@@ -350,15 +350,15 @@ void DiscoveryManager::stop()
     {
         if ( fd_ >= 0 )
         {
-            pal::close_fd( fd_ );
+            pal::closeFd( fd_ );
         }
         return;
     }
     // 尽力发一条 leave beacon（对端可提前判死）
-    std::string bytes = build_self_beacon( true );
-    if ( is_multicast_group( opt_.mcast_group ) )
+    std::string bytes = buildSelfBeacon( true );
+    if ( isMulticastGroup( opt_.mcast_group ) )
     {
-        pal::udp_sendto( fd_,
+        pal::udpSendto( fd_,
                          opt_.mcast_group,
                          opt_.mcast_port,
                          bytes.data(),
@@ -373,7 +373,7 @@ void DiscoveryManager::stop()
         }
         std::uint16_t pp = static_cast<std::uint16_t>(
             std::strtol( p.c_str() + c + 1, nullptr, 10 ) );
-        pal::udp_sendto(
+        pal::udpSendto(
             fd_, p.substr( 0, c ), pp, bytes.data(), bytes.size() );
     }
     if ( send_th_.joinable() )
@@ -386,21 +386,21 @@ void DiscoveryManager::stop()
     }
     if ( fd_ >= 0 )
     {
-        pal::close_fd( fd_ );
+        pal::closeFd( fd_ );
     }
 }
 
-void DiscoveryManager::poke_unicast( const std::string& ip, std::uint16_t port )
+void DiscoveryManager::pokeUnicast( const std::string& ip, std::uint16_t port )
 {
     if ( fd_ < 0 || ip.empty() || port == 0 )
     {
         return;
     }
-    std::string bytes = build_self_beacon( false );
-    pal::udp_sendto( fd_, ip, port, bytes.data(), bytes.size() );
+    std::string bytes = buildSelfBeacon( false );
+    pal::udpSendto( fd_, ip, port, bytes.data(), bytes.size() );
 }
 
-void DiscoveryManager::send_loop()
+void DiscoveryManager::sendLoop()
 {
     const auto tick = opt_.beacon_ms == 0 ? 500u : opt_.beacon_ms;
     // 首拍立即发一次，加速迟加入者互相发现
@@ -410,11 +410,11 @@ void DiscoveryManager::send_loop()
         {
             break;
         }
-        std::string bytes = build_self_beacon( false );
-        if ( is_multicast_group( opt_.mcast_group ) )
+        std::string bytes = buildSelfBeacon( false );
+        if ( isMulticastGroup( opt_.mcast_group ) )
         {
             // 双向确认：持续发 beacon，不因已发现对端而停（§13.4）
-            pal::udp_sendto( fd_,
+            pal::udpSendto( fd_,
                              opt_.mcast_group,
                              opt_.mcast_port,
                              bytes.data(),
@@ -429,12 +429,12 @@ void DiscoveryManager::send_loop()
             }
             std::uint16_t pp = static_cast<std::uint16_t>(
                 std::strtol( p.c_str() + c + 1, nullptr, 10 ) );
-            pal::udp_sendto(
+            pal::udpSendto(
                 fd_, p.substr( 0, c ), pp, bytes.data(), bytes.size() );
         }
 
         // 租约淘汰：超过 lease_ms 未再见的节点判静默掉线（§9.1）
-        const std::uint64_t now = pal::now_ms();
+        const std::uint64_t now = pal::nowMs();
         std::vector<std::string> expired;
         {
             std::lock_guard<std::mutex> lk( tbl_m_ );
@@ -465,34 +465,34 @@ void DiscoveryManager::send_loop()
             {
                 break;
             }
-            pal::sleep_ms( 20 );
+            pal::sleepMs( 20 );
         }
     }
 }
 
-void DiscoveryManager::recv_loop()
+void DiscoveryManager::recvLoop()
 {
     std::vector<char> buf( 2048 );
     while ( run_.load() )
     {
         std::string ip;
         std::uint16_t port = 0;
-        int n = pal::udp_recvfrom( fd_, buf.data(), buf.size(), ip, port, 100 );
+        int n = pal::udpRecvfrom( fd_, buf.data(), buf.size(), ip, port, 100 );
         if ( n <= 0 )
         {
             continue;  // 超时或错误（错误由 recvfrom 内部处理，这里继续轮询
                        // run_）
         }
         Beacon b;
-        if ( !decode_beacon( buf.data(), static_cast<std::size_t>( n ), b ) )
+        if ( !decodeBeacon( buf.data(), static_cast<std::size_t>( n ), b ) )
         {
             continue;
         }
-        handle_beacon( b, ip, port );
+        handleBeacon( b, ip, port );
     }
 }
 
-void DiscoveryManager::handle_beacon( const Beacon& b,
+void DiscoveryManager::handleBeacon( const Beacon& b,
                                       const std::string& from_ip,
                                       std::uint16_t from_port )
 {
@@ -537,7 +537,7 @@ void DiscoveryManager::handle_beacon( const Beacon& b,
             node.pub_topics     = b.pub_topics;
             node.sub_patterns   = b.sub_patterns;
             node.metadata       = b.metadata;
-            node.last_seen_ms   = pal::now_ms();
+            node.last_seen_ms   = pal::nowMs();
             // 优先记录可达来源 IP（组播包来源即对端网卡地址）
             if ( node.ctrl_ip.empty() || node.ctrl_ip != from_ip )
             {

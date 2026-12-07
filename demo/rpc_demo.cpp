@@ -31,7 +31,7 @@ static constexpr std::uint16_t kPort = 17603;
 int main()
 {
     // ---- 服务节点 A ----
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     ca.node_name = "rpc-A";
     ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
     ca.shm.mode = yymw::ShmMode::Disabled;
@@ -39,7 +39,7 @@ int main()
     CHECK(A->initialize(ca));
 
     // 慢 echo：sleep 250ms 后应答（用于超时语义验证）
-    auto server = A->create_rpc_server("echo", [](const std::string& req) {
+    auto server = A->createRpcServer("echo", [](const std::string& req) {
         if (req == "slow") {
             std::this_thread::sleep_for(250ms);
         }
@@ -48,15 +48,15 @@ int main()
     CHECK(server != nullptr);
 
     // ---- 客户端节点 B ----
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     cb.node_name = "rpc-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
     cb.shm.mode = yymw::ShmMode::Disabled;
     auto B = std::make_unique<yymw::Middleware>();
     CHECK(B->initialize(cb));
 
-    auto client = B->create_rpc_client("echo");
-    auto client_nosvc = B->create_rpc_client("no-such-service");
+    auto client = B->createRpcClient("echo");
+    auto client_nosvc = B->createRpcClient("no-such-service");
     CHECK(client != nullptr && client_nosvc != nullptr);
     std::this_thread::sleep_for(500ms);  // 等建连 + 服务通告传播
 
@@ -72,7 +72,7 @@ int main()
     {
         std::atomic<bool> done{false};
         std::string reply;
-        client->call_async("hello-2", [&](const yymw::RpcResult& r) {
+        client->callAsync("hello-2", [&](const yymw::RpcResult& r) {
             if (r.ok()) {
                 reply = r.value;
             }
@@ -106,7 +106,7 @@ int main()
     {
         std::atomic<int> ok{0};
         for (int i = 0; i < 4; ++i) {
-            client->call_async("par-" + std::to_string(i), [&ok](const yymw::RpcResult& r) {
+            client->callAsync("par-" + std::to_string(i), [&ok](const yymw::RpcResult& r) {
                 if (r.ok() && r.value.rfind("echo:par-", 0) == 0) {
                     ok.fetch_add(1);
                 }

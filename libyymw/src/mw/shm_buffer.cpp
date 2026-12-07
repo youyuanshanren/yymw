@@ -72,14 +72,14 @@ std::size_t ShmBuffer::size() const
     return impl_ ? impl_->size : 0;
 }
 
-bool ShmBuffer::is_shm() const
+bool ShmBuffer::isShm() const
 {
     return impl_ && impl_->shm;
 }
 
 yyshm::Protocol ShmBuffer::protocol() const
 {
-    return impl_ ? impl_->desc.protocol_enum() : yyshm::Protocol::Invalid;
+    return impl_ ? impl_->desc.protocolEnum() : yyshm::Protocol::Invalid;
 }
 
 void ShmBuffer::release()
@@ -103,7 +103,7 @@ void ShmBuffer::release()
 
 namespace detail {
 
-ShmBuffer ShmBufferAccess::make_heap( std::size_t size )
+ShmBuffer ShmBufferAccess::makeHeap( std::size_t size )
 {
     auto impl = std::make_unique<ShmBuffer::Impl>();
     impl->shm = false;
@@ -113,7 +113,7 @@ ShmBuffer ShmBufferAccess::make_heap( std::size_t size )
     return ShmBuffer( std::move( impl ) );
 }
 
-ShmBuffer ShmBufferAccess::make_shm( yyshm::Provider& provider,
+ShmBuffer ShmBufferAccess::makeShm( yyshm::Provider& provider,
                                      std::size_t size,
                                      std::string* err )
 {
@@ -135,7 +135,7 @@ ShmBuffer ShmBufferAccess::make_shm( yyshm::Provider& provider,
     return ShmBuffer( std::move( impl ) );
 }
 
-ShmBuffer ShmBufferAccess::make_native( std::size_t size,
+ShmBuffer ShmBufferAccess::makeNative( std::size_t size,
                                         void* data,
                                         std::shared_ptr<void> owner,
                                         std::function<void()> release_fn )
@@ -177,7 +177,7 @@ bool ShmBufferAccess::inspect( const ShmBuffer& buf,
     return true;
 }
 
-void* ShmBufferAccess::native_handle( const ShmBuffer& buf )
+void* ShmBufferAccess::nativeHandle( const ShmBuffer& buf )
 {
     return buf.impl_ ? buf.impl_->owner.get() : nullptr;
 }

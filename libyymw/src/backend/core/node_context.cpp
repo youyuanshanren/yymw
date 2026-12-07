@@ -31,7 +31,7 @@ void NodeContext::init( const Config& cfg )
     {
         uuid_hex = Uuid::random().hex();
     }
-    host_id = resolve_host_id( cfg.discovery.host_id );
+    host_id = resolveHostId( cfg.discovery.host_id );
     name    = cfg.node_name.empty() ? "node-" + uuid_hex.substr( 0, 8 )
                                     : cfg.node_name;
     pid     = static_cast<std::uint32_t>( ::getpid() );

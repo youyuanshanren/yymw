@@ -36,41 +36,41 @@ Router::Router( NodeContext& ctx,
 {
 }
 
-std::uint64_t Router::next_seq()
+std::uint64_t Router::nextSeq()
 {
     return out_seq_.fetch_add( 1, std::memory_order_relaxed ) + 1;
 }
 
-void Router::note_published( const std::string& topic )
+void Router::notePublished( const std::string& topic )
 {
     std::lock_guard<std::mutex> lk( ts_m_ );
     ts_[ topic ].published += 1;
 }
 
-void Router::note_received( const std::string& topic, std::size_t n )
+void Router::noteReceived( const std::string& topic, std::size_t n )
 {
     std::lock_guard<std::mutex> lk( ts_m_ );
     ts_[ topic ].received += static_cast<std::uint64_t>( n );
 }
 
-void Router::note_dropped( const std::string& topic, std::size_t n )
+void Router::noteDropped( const std::string& topic, std::size_t n )
 {
     std::lock_guard<std::mutex> lk( ts_m_ );
     ts_[ topic ].dropped += static_cast<std::uint64_t>( n );
 }
 
-void Router::note_dedup( const std::string& topic )
+void Router::noteDedup( const std::string& topic )
 {
     std::lock_guard<std::mutex> lk( ts_m_ );
     ts_[ topic ].dedup_dropped += 1;
 }
 
-void Router::note_shm_published( const std::string& topic )
+void Router::noteShmPublished( const std::string& topic )
 {
-    note_published( topic );
+    notePublished( topic );
 }
 
-std::vector<TopicStats> Router::topic_stats() const
+std::vector<TopicStats> Router::topicStats() const
 {
     std::lock_guard<std::mutex> lk( ts_m_ );
     std::vector<TopicStats> out;
@@ -83,22 +83,22 @@ std::vector<TopicStats> Router::topic_stats() const
     return out;
 }
 
-bool Router::route_publish( const std::string& topic,
+bool Router::routePublish( const std::string& topic,
                             const void* data,
                             std::size_t size )
 {
-    const std::uint64_t seq = next_seq();
-    note_published( topic );
+    const std::uint64_t seq = nextSeq();
+    notePublished( topic );
 
     // 1) 本机订阅者直接投递（同进程，不经网络）。
-    auto locals = reg_.match_local( topic );
+    auto locals = reg_.matchLocal( topic );
     for ( auto& sub : locals )
     {
         if ( !sub || !sub->handler )
         {
             continue;
         }
-        Message msg = Message::make_copy(
+        Message msg = Message::makeCopy(
             data, size, topic, seq, topic, ctx_.uuid_hex, "inproc", seq );
         auto handler = sub->handler;
         exec_.post( sub->lane, [ handler, msg ] { handler( msg ); } );
@@ -106,19 +106,19 @@ bool Router::route_publish( const std::string& topic,
     }
     if ( !locals.empty() )
     {
-        note_received( topic, 1 );
+        noteReceived( topic, 1 );
     }
 
     // 2) 远端订阅者：一次编码，逐对端按生效通道发送（DESIGN §5.4/§5.5）。
-    auto peers = reg_.peers_matching( topic );
+    auto peers = reg_.peersMatching( topic );
     if ( !peers.empty() )
     {
         Frame f;
         f.type            = MSG_DATA;
         f.seq             = seq;
         f.topic           = topic;
-        f.payload         = encode_data_payload( ctx_.uuid_hex, data, size );
-        std::string bytes = encode_frame( f );
+        f.payload         = encodeDataPayload( ctx_.uuid_hex, data, size );
+        std::string bytes = encodeFrame( f );
         // 生效 QoS：BestEffort 优先走次级数据报通道，否则/不可达回退可靠通道。
         const bool best_effort =
             qos_
@@ -128,7 +128,7 @@ bool Router::route_publish( const std::string& topic,
             bool ok = false;
             if ( best_effort && dgram_ )
             {
-                ok = dgram_->send_to_node( peer, bytes );
+                ok = dgram_->sendToNode( peer, bytes );
                 if ( ok )
                 {
                     sent_dgram_.fetch_add( 1, std::memory_order_relaxed );
@@ -137,11 +137,11 @@ bool Router::route_publish( const std::string& topic,
             // 同机对端优先走 UDS 通道（DESIGN §6.2），失败回退可靠通道 TCP。
             if ( !ok && local_ && pick_local_ && pick_local_( peer ) )
             {
-                ok = local_->send_to_node( peer, bytes );
+                ok = local_->sendToNode( peer, bytes );
             }
             if ( !ok )
             {
-                ok = net_.send_to_node( peer, bytes );
+                ok = net_.sendToNode( peer, bytes );
             }
             if ( ok )
             {
@@ -149,7 +149,7 @@ bool Router::route_publish( const std::string& topic,
             }
             else
             {
-                note_dropped( topic,
+                noteDropped( topic,
                               1 );  // 发送失败计入逐主题丢帧（DESIGN §13.2）
             }
         }
@@ -157,13 +157,13 @@ bool Router::route_publish( const std::string& topic,
     return true;
 }
 
-void Router::on_data( const std::string& from_node,
+void Router::onData( const std::string& from_node,
                       const Frame& f,
                       const char* transport_tag )
 {
     std::string src;
     std::string body;
-    if ( !split_data_payload( f.payload, src, body ) )
+    if ( !splitDataPayload( f.payload, src, body ) )
     {
         YYMW_CORE_LOG( 2, "bad data payload from %s", from_node.c_str() );
         return;
@@ -177,23 +177,23 @@ void Router::on_data( const std::string& from_node,
     if ( dedup_.seen( src, f.seq ) )
     {
         dup_dropped_.fetch_add( 1, std::memory_order_relaxed );
-        note_dedup( f.topic );
+        noteDedup( f.topic );
         return;
     }
 
-    auto locals = reg_.match_local( f.topic );
+    auto locals = reg_.matchLocal( f.topic );
     if ( locals.empty() )
     {
         return;
     }
-    note_received( f.topic, 1 );
+    noteReceived( f.topic, 1 );
     for ( auto& sub : locals )
     {
         if ( !sub || !sub->handler )
         {
             continue;
         }
-        Message msg  = Message::make_copy( body.data(),
+        Message msg  = Message::makeCopy( body.data(),
                                            body.size(),
                                            f.topic,
                                            f.seq,
@@ -207,7 +207,7 @@ void Router::on_data( const std::string& from_node,
     }
 }
 
-void Router::deliver_shm( const std::string& src,
+void Router::deliverShm( const std::string& src,
                           yyshm::SegmentPtr seg,
                           const std::string& topic,
                           std::uint64_t seq )
@@ -221,15 +221,15 @@ void Router::deliver_shm( const std::string& src,
     if ( dedup_.seen( src, seq ) )
     {
         dup_dropped_.fetch_add( 1, std::memory_order_relaxed );
-        note_dedup( topic );
+        noteDedup( topic );
         return;
     }
-    auto locals = reg_.match_local( topic );
+    auto locals = reg_.matchLocal( topic );
     if ( locals.empty() )
     {
         return;
     }
-    note_received( topic, 1 );
+    noteReceived( topic, 1 );
     const std::size_t len = seg->size();
     for ( auto& sub : locals )
     {
@@ -239,7 +239,7 @@ void Router::deliver_shm( const std::string& src,
         }
         // 同一 attach 引用在各 Message 拷贝间共享，最后一个销毁时释放（引用随
         // Message 生命周期）。
-        Message msg = Message::make_shm(
+        Message msg = Message::makeShm(
             seg, 0, len, topic, seq, false, topic, src, "shm", seq );
         auto handler = sub->handler;
         exec_.post( sub->lane, [ handler, msg ] { handler( msg ); } );
@@ -247,7 +247,7 @@ void Router::deliver_shm( const std::string& src,
     }
 }
 
-void Router::deliver_shm_local( const std::string& topic,
+void Router::deliverShmLocal( const std::string& topic,
                                 const yyshm::SegmentPtr& seg,
                                 const std::string& src_uuid,
                                 std::uint64_t seq )
@@ -256,12 +256,12 @@ void Router::deliver_shm_local( const std::string& topic,
     {
         return;
     }
-    auto locals = reg_.match_local( topic );
+    auto locals = reg_.matchLocal( topic );
     if ( locals.empty() )
     {
         return;
     }
-    note_received( topic, 1 );
+    noteReceived( topic, 1 );
     const std::size_t len = seg->size();
     for ( auto& sub : locals )
     {
@@ -269,7 +269,7 @@ void Router::deliver_shm_local( const std::string& topic,
         {
             continue;
         }
-        Message msg = Message::make_shm(
+        Message msg = Message::makeShm(
             seg, 0, len, topic, seq, false, topic, src_uuid, "shm", seq );
         auto handler = sub->handler;
         exec_.post( sub->lane, [ handler, msg ] { handler( msg ); } );

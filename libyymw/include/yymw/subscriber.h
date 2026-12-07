@@ -36,7 +36,7 @@ class Middleware;
  * **********************************************************************
  * @remarks
  * 支持两种回调：
- *   - MessageHandler：推荐，可判断 is_shm() 并零拷贝持有段；
+ *   - MessageHandler：推荐，可判断 isShm() 并零拷贝持有段；
  *   - LegacyHandler：兼容 libmw 旧签名，内部会拷贝一份。
  * 自动重组：Config.chunked.enabled（默认开）时，收到分块消息
  * （chunked::Header）会按 frame_id 重组，收齐后以完整帧回调；
@@ -86,7 +86,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool is_initialized() const;
+    [[nodiscard]] bool isInitialized() const;
 
     // ------------------------------------------------------------------
     // 统计
@@ -97,18 +97,18 @@ public:
      * @return  后端收到的消息数
      * **********************************************************************
      * @remarks
-     * 自动分块开启时计的是分块数，完整帧数见 chunked_frames()
+     * 自动分块开启时计的是分块数，完整帧数见 chunkedFrames()
      ************************************************************************/
-    [[nodiscard]] std::uint64_t received_count() const;
+    [[nodiscard]] std::uint64_t receivedCount() const;
 
     /************************************************************************
      * @brief   返回通过共享内存收到的消息数
      * @return  通过共享内存收到的消息数
      * **********************************************************************
      * @remarks
-     * 自动分块开启时计的是分块数，完整帧数见 chunked_frames()
+     * 自动分块开启时计的是分块数，完整帧数见 chunkedFrames()
      ************************************************************************/
-    [[nodiscard]] std::uint64_t shm_received_count() const;
+    [[nodiscard]] std::uint64_t shmReceivedCount() const;
 
     /************************************************************************
      * @brief   返回共享内存段附加失败次数
@@ -116,7 +116,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t attach_failures() const;
+    [[nodiscard]] std::uint64_t attachFailures() const;
 
     /************************************************************************
      * @brief   返回因重复而丢弃的消息数
@@ -124,7 +124,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t duplicate_dropped() const;
+    [[nodiscard]] std::uint64_t duplicateDropped() const;
 
     /************************************************************************
      * @brief   返回自动重组已完成的完整帧数
@@ -132,7 +132,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t chunked_frames() const;
+    [[nodiscard]] std::uint64_t chunkedFrames() const;
 
     /************************************************************************
      * @brief   返回自动重组已消费的分块数
@@ -140,7 +140,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t chunked_chunks() const;
+    [[nodiscard]] std::uint64_t chunkedChunks() const;
 
     /************************************************************************
      * @brief   返回自动重组因超时或淘汰而丢弃的整帧数
@@ -148,7 +148,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t chunked_dropped_frames() const;
+    [[nodiscard]] std::uint64_t chunkedDroppedFrames() const;
 
     /************************************************************************
      * @brief   返回自动重组中头部校验失败的分块数
@@ -156,7 +156,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t chunked_malformed_chunks() const;
+    [[nodiscard]] std::uint64_t chunkedMalformedChunks() const;
 
 private:
     friend class Middleware;
@@ -167,7 +167,7 @@ private:
      * @param   handler 收到完整消息时调用的消息回调
      * **********************************************************************
      * @remarks
-     * backend 由 Middleware 通过 set_backend 注入
+     * backend 由 Middleware 通过 setBackend 注入
      * 构造顺序保证先有本对象的重组回调，再创建后端并绑定
      ************************************************************************/
     Subscriber( const ChunkedConfig& chunked, MessageHandler handler );
@@ -179,7 +179,7 @@ private:
      * @remarks
      * 由 Middleware 调用，构造顺序保证先有重组回调再创建后端并绑定
      ************************************************************************/
-    void set_backend( std::unique_ptr<ISubscriberBackend> backend );
+    void setBackend( std::unique_ptr<ISubscriberBackend> backend );
 
     /************************************************************************
      * @brief   后端消息回调入口，处理并分发收到的消息
@@ -188,7 +188,7 @@ private:
      * @remarks
      * 由 Middleware 绑定后端时注入的 lambda 调用
      ************************************************************************/
-    void on_backend_message( const Message& msg );
+    void onBackendMessage( const Message& msg );
 
     std::unique_ptr<ISubscriberBackend> impl_;
     MessageHandler handler_;

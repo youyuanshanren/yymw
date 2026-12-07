@@ -27,7 +27,7 @@ namespace yyshm {
  * @remarks
  * Win32 命名映射对象；同一会话内按名字 attach，没有 fd 传递通道。
  ************************************************************************/
-ProviderPtr make_win32_provider();
+ProviderPtr makeWin32Provider();
 
 /************************************************************************
  * @brief   创建 Win32 共享内存 Attacher（按名字 attach 命名映射对象）
@@ -36,7 +36,7 @@ ProviderPtr make_win32_provider();
  * @remarks
  * 与 make_win32_provider 使用同一 Win32 命名映射对象机制。
  ************************************************************************/
-AttacherPtr make_win32_attacher();
+AttacherPtr makeWin32Attacher();
 #elif YYMW_PLATFORM_QNX
 /************************************************************************
  * @brief   创建 QNX POSIX 共享内存 Provider（/dev/shmem，协议号 QnxPosix）
@@ -45,7 +45,7 @@ AttacherPtr make_win32_attacher();
  * @remarks
  * 基于 QNX POSIX shm（/dev/shmem），协议号 QnxPosix，与 Linux 端 Posix 区分。
  ************************************************************************/
-ProviderPtr make_qnx_posix_provider();
+ProviderPtr makeQnxPosixProvider();
 
 /************************************************************************
  * @brief   创建 QNX POSIX 共享内存 Attacher
@@ -54,7 +54,7 @@ ProviderPtr make_qnx_posix_provider();
  * @remarks
  * 与 make_qnx_posix_provider 使用同一 QNX POSIX shm 机制。
  ************************************************************************/
-AttacherPtr make_qnx_posix_attacher();
+AttacherPtr makeQnxPosixAttacher();
 
 /************************************************************************
  * @brief   创建 QNX typed memory Provider（posix_typed_mem_open + MAP_PHYS，物理连续内存）
@@ -64,7 +64,7 @@ AttacherPtr make_qnx_posix_attacher();
  * 需要 ProviderConfig.device 指定 typed path（如 /dev/mem/ram/contig-64M），
  * 且 segment_size 与区域实际大小一致；由 Registry 按开关注册。
  ************************************************************************/
-ProviderPtr make_qnx_typed_provider();
+ProviderPtr makeQnxTypedProvider();
 
 /************************************************************************
  * @brief   创建 QNX typed memory Attacher
@@ -73,7 +73,7 @@ ProviderPtr make_qnx_typed_provider();
  * @remarks
  * 与 make_qnx_typed_provider 使用同一 QNX typed memory 机制。
  ************************************************************************/
-AttacherPtr make_qnx_typed_attacher();
+AttacherPtr makeQnxTypedAttacher();
 #else
 /************************************************************************
  * @brief   创建 POSIX 共享内存 Provider（shm_open + mmap）
@@ -82,7 +82,7 @@ AttacherPtr make_qnx_typed_attacher();
  * @remarks
  * POSIX shm：适用于 Linux / macOS / 其它 POSIX 平台。
  ************************************************************************/
-ProviderPtr make_posix_provider();
+ProviderPtr makePosixProvider();
 
 /************************************************************************
  * @brief   创建 POSIX 共享内存 Attacher
@@ -91,7 +91,7 @@ ProviderPtr make_posix_provider();
  * @remarks
  * 与 make_posix_provider 使用同一 POSIX shm 机制。
  ************************************************************************/
-AttacherPtr make_posix_attacher();
+AttacherPtr makePosixAttacher();
 #endif
 
 #if YYMW_PLATFORM_ANDROID
@@ -101,7 +101,7 @@ AttacherPtr make_posix_attacher();
  * **********************************************************************
  * @remarks
  ************************************************************************/
-ProviderPtr make_ashmem_provider();
+ProviderPtr makeAshmemProvider();
 
 /************************************************************************
  * @brief   创建 Android ashmem 共享内存 Attacher
@@ -109,7 +109,7 @@ ProviderPtr make_ashmem_provider();
  * **********************************************************************
  * @remarks
  ************************************************************************/
-AttacherPtr make_ashmem_attacher();
+AttacherPtr makeAshmemAttacher();
 #endif
 
 #if !YYMW_PLATFORM_WINDOWS && !YYMW_PLATFORM_QNX
@@ -121,7 +121,7 @@ AttacherPtr make_ashmem_attacher();
  * Linux 内核机制，Android（Linux 内核）同样可用。分配端从 dma-heap 堆节点
  * 分配 dmabuf，或接管外部 gralloc/AHardwareBuffer 的 native fd。
  ************************************************************************/
-ProviderPtr make_dmabuf_provider();
+ProviderPtr makeDmabufProvider();
 
 /************************************************************************
  * @brief   创建 dmabuf（dma-heap）共享内存 Attacher
@@ -130,7 +130,7 @@ ProviderPtr make_dmabuf_provider();
  * @remarks
  * dmabuf fd 经 FdChannel 透传，可直接交硬件零拷贝。
  ************************************************************************/
-AttacherPtr make_dmabuf_attacher();
+AttacherPtr makeDmabufAttacher();
 #endif
 
 }  // namespace yyshm

@@ -31,7 +31,7 @@ using namespace std::chrono_literals;
         }                                                                                 \
     } while (0)
 
-static std::string make_payload(std::size_t n, std::uint8_t seed)
+static std::string makePayload(std::size_t n, std::uint8_t seed)
 {
     std::string s(n, '\0');
     for (std::size_t i = 0; i < n; ++i) {
@@ -56,7 +56,7 @@ int main(int argc, char** argv)
     constexpr std::size_t kBig = 4ull << 20;
     constexpr int kFrames = 5;
 
-    yymw::Config cfg = yymw::Config::create_default();
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.node_name = "big-" + role;
     cfg.shm.mode = yymw::ShmMode::Disabled;
     cfg.registry.enabled = false;
@@ -69,11 +69,11 @@ int main(int argc, char** argv)
     auto mw = std::make_unique<yymw::Middleware>();
     CHECK(mw->initialize(cfg));
 
-    auto pub = mw->create_publisher("big/ack");
+    auto pub = mw->createPublisher("big/ack");
     CHECK(pub != nullptr);
 
     if (role == "pub") {
-        auto acksub = mw->create_subscriber("big/ack", [&](const yymw::Message& m) {
+        auto acksub = mw->createSubscriber("big/ack", [&](const yymw::Message& m) {
             std::string s(static_cast<const char*>(m.data()), m.size());
             if (s == "ready") {
                 ready.store(true);
@@ -83,7 +83,7 @@ int main(int argc, char** argv)
             acks.fetch_add(1);
         });
         CHECK(acksub != nullptr);
-        auto datapub = mw->create_publisher("big/frame");
+        auto datapub = mw->createPublisher("big/frame");
         CHECK(datapub != nullptr);
 
         // 握手：等订阅端 "ready"（SUB 通告已传播到本节点）再发布
@@ -93,7 +93,7 @@ int main(int argc, char** argv)
         CHECK(ready.load());
 
         for (int i = 0; i < kFrames; ++i) {
-            std::string body = make_payload(kBig, static_cast<std::uint8_t>(i * 37 + 1));
+            std::string body = makePayload(kBig, static_cast<std::uint8_t>(i * 37 + 1));
             CHECK(datapub->publish(body));
             std::printf("[pub] sent 4MB frame %d\n", i);
             std::this_thread::sleep_for(200ms);
@@ -113,9 +113,9 @@ int main(int argc, char** argv)
     }
 
     // ---- sub 端：校验 + ACK ----
-    auto sub = mw->create_subscriber("big/frame", [&](const yymw::Message& m) {
+    auto sub = mw->createSubscriber("big/frame", [&](const yymw::Message& m) {
         int idx = got.load();
-        std::string want = make_payload(m.size(), static_cast<std::uint8_t>(idx * 37 + 1));
+        std::string want = makePayload(m.size(), static_cast<std::uint8_t>(idx * 37 + 1));
         bool ok = m.size() == kBig && std::memcmp(m.data(), want.data(), kBig) == 0;
         if (ok) {
             got.fetch_add(1);

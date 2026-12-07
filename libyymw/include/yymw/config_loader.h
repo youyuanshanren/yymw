@@ -33,10 +33,10 @@ namespace yymw {
  * 支持 node/transport/shm/chunked/discovery 分组字段；schema_version 缺省为
  * 1，超过库支持上限则报错
  * 兼容早期把字段直接放在顶层的扁平写法，但分组写法优先级更高
- * 文件中未出现的字段保留 out 的原值，通常传入 Config::create_default()
+ * 文件中未出现的字段保留 out 的原值，通常传入 Config::createDefault()
  * 配置文件支持 // 单行注释与块注释
  ************************************************************************/
-YYMW_API bool load_config_file( const std::string& path,
+YYMW_API bool loadConfigFile( const std::string& path,
                                 Config& out,
                                 std::string* err = nullptr );
 

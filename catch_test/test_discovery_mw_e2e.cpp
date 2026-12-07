@@ -63,7 +63,7 @@ bool wait_until(const std::function<bool()>& pred, int timeout_ms)
 TEST_CASE( "discovery mw e2e: beacon-driven auto-connect and delivery" )
 {
     // A：发布者 + beacon 通告（固定 beacon 单播口 47801，TCP 临时监听口由内核分配）
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "disc-A";
     ca.listen_endpoint = "tcp/127.0.0.1:0";
@@ -80,12 +80,12 @@ TEST_CASE( "discovery mw e2e: beacon-driven auto-connect and delivery" )
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
     std::atomic<int> aAlive{0};
-    CHECK(A.enable_discovery(
+    CHECK(A.enableDiscovery(
         "metaA", [&](const yymw::PeerInfo&) { aAlive.fetch_add(1); },
         [&](const yymw::PeerInfo&) {}));
 
     // B：订阅者 + beacon 接收方（监听 47802），发现 A 后自动 TCP 连接
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "disc-B";
     cb.listen_endpoint = "tcp/127.0.0.1:0";
@@ -102,18 +102,18 @@ TEST_CASE( "discovery mw e2e: beacon-driven auto-connect and delivery" )
     yymw::Middleware B(std::move(beB));
     CHECK(B.initialize(cb));
     std::atomic<int> bAlive{0};
-    CHECK(B.enable_discovery(
+    CHECK(B.enableDiscovery(
         "metaB", [&](const yymw::PeerInfo&) { bAlive.fetch_add(1); },
         [&](const yymw::PeerInfo&) {}));
 
     Collector col;
-    auto sub = B.create_subscriber("disc/topic", [&](const yymw::Message& m) { col(m); });
+    auto sub = B.createSubscriber("disc/topic", [&](const yymw::Message& m) { col(m); });
     CHECK(sub != nullptr);
-    auto pub = A.create_publisher("disc/topic");
+    auto pub = A.createPublisher("disc/topic");
     CHECK(pub != nullptr);
 
     // beacon 驱动自动建连（无显式 connect_endpoint）→ A 侧应看到 B 的订阅通告
-    CHECK(wait_until([&] { return ra->has_remote_subscriber("disc/topic"); }, 8000));
+    CHECK(wait_until([&] { return ra->hasRemoteSubscriber("disc/topic"); }, 8000));
     CHECK(wait_until([&] { return bAlive.load() > 0; }, 8000));  // B 上报 peer alive
 
     const int N = 40;
@@ -134,8 +134,8 @@ TEST_CASE( "discovery mw e2e: beacon-driven auto-connect and delivery" )
 
     sub->shutdown();
     pub->shutdown();
-    A.disable_discovery();
-    B.disable_discovery();
+    A.disableDiscovery();
+    B.disableDiscovery();
     B.shutdown();
     A.shutdown();
 }

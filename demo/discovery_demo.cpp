@@ -3,7 +3,7 @@
 // 自动发现 → 自动建连 → 数据面自组网 → 掉线检测（lease_timeout）。
 //   两节点互发单播 beacon（mcast_group="0.0.0.0" 关闭组播），发现后无需显式
 //   connect_endpoint 即自动建连并交换订阅，发布直接送达。
-//   B.disable_discovery() 后 beacon 停发，A 在租约到期后收到 on_dead。
+//   B.disableDiscovery() 后 beacon 停发，A 在租约到期后收到 on_dead。
 // =============================================================================
 #include <atomic>
 #include <chrono>
@@ -34,7 +34,7 @@ using namespace std::chrono_literals;
 int main()
 {
     // ---- A：发布者，beacon 单播口 47801，通告给 B ----
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     ca.node_name = "disc-A";
     ca.listen_endpoint = "tcp/127.0.0.1:0";
     ca.shm.mode = yymw::ShmMode::Disabled;
@@ -56,16 +56,16 @@ int main()
     auto B = std::make_unique<yymw::Middleware>();
     CHECK(B->initialize(cb));
 
-    // ---- 互相 enable_discovery：on_alive 应双方触发 ----
+    // ---- 互相 enableDiscovery：on_alive 应双方触发 ----
     std::atomic<int> aAlive{0}, bAlive{0};
     std::string aPeerMeta, bPeerMeta;
-    CHECK(A->enable_discovery("meta-from-A",
+    CHECK(A->enableDiscovery("meta-from-A",
                               [&](const yymw::PeerInfo& p) {
                                   aAlive.fetch_add(1);
                                   aPeerMeta = p.metadata;
                               },
                               [&](const yymw::PeerInfo&) {}));
-    CHECK(B->enable_discovery("meta-from-B",
+    CHECK(B->enableDiscovery("meta-from-B",
                               [&](const yymw::PeerInfo& p) {
                                   bAlive.fetch_add(1);
                                   bPeerMeta = p.metadata;
@@ -74,11 +74,11 @@ int main()
 
     // beacon 驱动自动建连（无显式 connect_endpoint）
     std::atomic<int> recv{0};
-    auto sub = B->create_subscriber("disc/topic", [&](const yymw::Message&) {
+    auto sub = B->createSubscriber("disc/topic", [&](const yymw::Message&) {
         recv.fetch_add(1);
     });
     CHECK(sub != nullptr);
-    auto pub = A->create_publisher("disc/topic");
+    auto pub = A->createPublisher("disc/topic");
     CHECK(pub != nullptr);
 
     for (int i = 0; i < 150 && (bAlive.load() == 0 || recv.load() == 0); ++i) {
@@ -90,17 +90,17 @@ int main()
     std::printf("discovery: B alive=%d meta='%s' recv=%d\n", bAlive.load(),
                 bPeerMeta.c_str(), recv.load());
 
-    // ---- 掉线检测：B 停发 beacon → A 在租约后收到 on_dead(lease_timeout) ----
+    // ---- 掉线检测：B 停发 beacon → A 在租约后收到 onDead(lease_timeout) ----
     std::atomic<bool> dead{false};
     std::string dead_reason;
-    CHECK(A->enable_discovery("meta-from-A",
+    CHECK(A->enableDiscovery("meta-from-A",
                               [&](const yymw::PeerInfo&) {},
                               [&](const yymw::PeerInfo& p) {
                                   dead.store(true);
                                   dead_reason = p.reason;
                               }));
     // 注：重复 enable 返回已有状态时仍会更新回调（见库实现）；等待租约判死
-    B->disable_discovery();
+    B->disableDiscovery();
     // 判死可能来自两条路径：beacon 租约超时（lease_ms）或 TCP 断开/keepalive
     // （net.peer_timeout_ms，默认 5s）。取较长者等待。
     for (int i = 0; i < 600 && !dead.load(); ++i) {

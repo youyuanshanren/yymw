@@ -31,7 +31,7 @@ namespace yymw {
  * **********************************************************************
  * @remarks
  * 三种来源：
- *   1. 普通字节拷贝（is_shm() == false, descriptor() == nullptr）
+ *   1. 普通字节拷贝（isShm() == false, descriptor() == nullptr）
  *   2. Native SHM（zenoh-c）：segment() 持有 zenoh 释放后的段引用
  *   3. External SHM：segment() 持有自研段，descriptor() 有效
  * Message 可拷贝（内部 shared_ptr），拷贝后共享同一底层缓冲；
@@ -44,7 +44,7 @@ public:
      * @brief   构造一个空的无效消息
      * **********************************************************************
      * @remarks
-     * 默认构造的消息不含实现对象，valid() 返回 false，等效于 make_invalid()
+     * 默认构造的消息不含实现对象，valid() 返回 false，等效于 makeInvalid()
      ************************************************************************/
     Message();
 
@@ -95,7 +95,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool is_shm() const;
+    [[nodiscard]] bool isShm() const;
 
     /************************************************************************
      * @brief   返回发布者 key（topic）
@@ -128,7 +128,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t msg_id() const;
+    [[nodiscard]] std::uint64_t msgId() const;
 
     // ------------------------------------------------------------------
     // 扩展元数据（DESIGN §4.5；通配符订阅时 topic() 尤为重要）
@@ -149,7 +149,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] const std::string& source_node() const;
+    [[nodiscard]] const std::string& sourceNode() const;
 
     /************************************************************************
      * @brief   返回消息实际到达的传输通道，供诊断使用
@@ -193,9 +193,9 @@ public:
      * @return  构造的拷贝消息对象
      * **********************************************************************
      * @remarks
-     * 构造入口（内部使用），is_shm() 返回 false
+     * 构造入口（内部使用），isShm() 返回 false
      ************************************************************************/
-    static Message make_copy( const void* data,
+    static Message makeCopy( const void* data,
                               std::size_t size,
                               std::string sender,
                               std::uint64_t msg_id    = 0,
@@ -219,10 +219,10 @@ public:
      * @return  构造的共享内存消息；segment 为空时返回无效消息
      * **********************************************************************
      * @remarks
-     * 构造入口（内部使用），is_shm() 返回 true
+     * 构造入口（内部使用），isShm() 返回 true
      * native 为 true 表示 Native SHM，descriptor() 返回 nullptr
      ************************************************************************/
-    static Message make_shm( yyshm::SegmentPtr segment,
+    static Message makeShm( yyshm::SegmentPtr segment,
                              std::size_t offset,
                              std::size_t length,
                              std::string sender,
@@ -239,7 +239,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static Message make_invalid();
+    static Message makeInvalid();
 
 private:
     struct Impl;

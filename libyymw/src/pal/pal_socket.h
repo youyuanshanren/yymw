@@ -28,7 +28,7 @@ namespace pal {
  * **********************************************************************
  * @remarks
  ************************************************************************/
-void close_fd( int& fd );
+void closeFd( int& fd );
 
 /************************************************************************
  * @brief   设置 socket 为非阻塞或阻塞模式
@@ -38,7 +38,7 @@ void close_fd( int& fd );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool set_nonblock( int fd, bool on );
+bool setNonblock( int fd, bool on );
 
 // ---- TCP ----
 
@@ -51,7 +51,7 @@ bool set_nonblock( int fd, bool on );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-int tcp_listen( const std::string& bind_ip,
+int tcpListen( const std::string& bind_ip,
                 std::uint16_t port,
                 std::uint16_t* actual_port );
 
@@ -65,7 +65,7 @@ int tcp_listen( const std::string& bind_ip,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-int tcp_accept( int lfd,
+int tcpAccept( int lfd,
                 std::string& peer_ip,
                 std::uint16_t& peer_port,
                 int timeout_ms );
@@ -79,7 +79,7 @@ int tcp_accept( int lfd,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-int tcp_connect( const std::string& ip, std::uint16_t port, int timeout_ms );
+int tcpConnect( const std::string& ip, std::uint16_t port, int timeout_ms );
 
 /************************************************************************
  * @brief   可靠发送全部字节，循环处理部分写直至发完
@@ -90,7 +90,7 @@ int tcp_connect( const std::string& ip, std::uint16_t port, int timeout_ms );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool send_all( int fd, const void* buf, std::size_t len );
+bool sendAll( int fd, const void* buf, std::size_t len );
 
 /************************************************************************
  * @brief   接收一次数据并追加到 acc 尾部
@@ -101,7 +101,7 @@ bool send_all( int fd, const void* buf, std::size_t len );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-int recv_some( int fd, std::string& acc, int timeout_ms );
+int recvSome( int fd, std::string& acc, int timeout_ms );
 
 // ---- UDP ----
 
@@ -115,7 +115,7 @@ int recv_some( int fd, std::string& acc, int timeout_ms );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-int udp_open( const std::string& bind_ip,
+int udpOpen( const std::string& bind_ip,
               std::uint16_t port,
               bool reuse,
               std::uint16_t* actual );
@@ -131,7 +131,7 @@ int udp_open( const std::string& bind_ip,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool udp_sendto( int fd,
+bool udpSendto( int fd,
                  const std::string& ip,
                  std::uint16_t port,
                  const void* buf,
@@ -149,7 +149,7 @@ bool udp_sendto( int fd,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-int udp_recvfrom( int fd,
+int udpRecvfrom( int fd,
                   void* buf,
                   std::size_t buflen,
                   std::string& ip,
@@ -166,7 +166,7 @@ int udp_recvfrom( int fd,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-int udp_join_multicast( std::uint16_t port,
+int udpJoinMulticast( std::uint16_t port,
                         const std::string& group,
                         const std::string& itf_ip,
                         std::uint16_t* actual );
@@ -180,7 +180,7 @@ int udp_join_multicast( std::uint16_t port,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool udp_set_multicast_out( int fd, const std::string& itf_ip, bool loop );
+bool udpSetMulticastOut( int fd, const std::string& itf_ip, bool loop );
 
 /************************************************************************
  * @brief   开启 SO_BROADCAST 广播选项
@@ -189,7 +189,7 @@ bool udp_set_multicast_out( int fd, const std::string& itf_ip, bool loop );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool udp_enable_broadcast( int fd );
+bool udpEnableBroadcast( int fd );
 
 /************************************************************************
  * @brief   设置 socket 接收缓冲区大小
@@ -199,7 +199,7 @@ bool udp_enable_broadcast( int fd );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool set_recv_buffer( int fd, std::uint32_t bytes );
+bool setRecvBuffer( int fd, std::uint32_t bytes );
 
 /************************************************************************
  * @brief   设置 socket 发送缓冲区大小
@@ -209,7 +209,7 @@ bool set_recv_buffer( int fd, std::uint32_t bytes );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool set_send_buffer( int fd, std::uint32_t bytes );
+bool setSendBuffer( int fd, std::uint32_t bytes );
 
 /************************************************************************
  * @brief   开启 TCP_NODELAY，禁用 Nagle 算法
@@ -218,7 +218,7 @@ bool set_send_buffer( int fd, std::uint32_t bytes );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool set_tcp_nodelay( int fd );
+bool setTcpNodelay( int fd );
 
 /************************************************************************
  * @brief   可靠发送全部字节，失败时输出错误码
@@ -231,7 +231,7 @@ bool set_tcp_nodelay( int fd );
  * @remarks
  * 链路错误映射（DESIGN LINK_MONITOR §4.3 路径 C）依据 errno 判定断线原因。
  ************************************************************************/
-bool send_all( int fd, const void* buf, std::size_t len, int* err );
+bool sendAll( int fd, const void* buf, std::size_t len, int* err );
 
 /************************************************************************
  * @brief   启用 TCP keepalive：idle_s 秒空闲后以 intvl_s 秒间隔探 cnt_s 次
@@ -245,7 +245,7 @@ bool send_all( int fd, const void* buf, std::size_t len, int* err );
  * 内核级快速判死（DESIGN LINK_MONITOR §4.3 路径 A）：全部探测失败后
  * send/recv 以 ETIMEDOUT 报错，拔线场景秒级感知。
  ************************************************************************/
-bool set_tcp_keepalive( int fd, int idle_s, int intvl_s, int cnt_s );
+bool setTcpKeepalive( int fd, int idle_s, int intvl_s, int cnt_s );
 
 // ---- 网络链路状态（链路监控，DESIGN LINK_MONITOR §4.1）----
 
@@ -271,7 +271,7 @@ struct IfaceState
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool list_iface_states( std::vector<IfaceState>& out );
+bool listIfaceStates( std::vector<IfaceState>& out );
 
 /************************************************************************
  * @brief   查询 IPv4 默认路由（/proc/net/route；QNX 无该文件返回 false）
@@ -281,7 +281,7 @@ bool list_iface_states( std::vector<IfaceState>& out );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool default_route( std::string& iface, std::string& gateway );
+bool defaultRoute( std::string& iface, std::string& gateway );
 
 // ---- IPC（AF_UNIX 数据报，同机可靠小消息；DESIGN §6.2）----
 
@@ -292,7 +292,7 @@ bool default_route( std::string& iface, std::string& gateway );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-int ipc_bind( const std::string& path );
+int ipcBind( const std::string& path );
 
 /************************************************************************
  * @brief   绑定到系统自动分配的抽象/临时路径
@@ -301,7 +301,7 @@ int ipc_bind( const std::string& path );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-int ipc_bind_auto( std::string& actual_path );
+int ipcBindAuto( std::string& actual_path );
 
 /************************************************************************
  * @brief   向指定路径的 socket 发送一个数据报
@@ -313,7 +313,7 @@ int ipc_bind_auto( std::string& actual_path );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool ipc_sendto( int fd,
+bool ipcSendto( int fd,
                  const std::string& path,
                  const void* buf,
                  std::size_t len );
@@ -329,7 +329,7 @@ bool ipc_sendto( int fd,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-int ipc_recvfrom( int fd,
+int ipcRecvfrom( int fd,
                   void* buf,
                   std::size_t buflen,
                   std::string& from_path,

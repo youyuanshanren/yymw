@@ -16,7 +16,7 @@
 namespace yymw {
 namespace core {
 
-std::string resolve_host_id( std::string configured )
+std::string resolveHostId( std::string configured )
 {
     if ( !configured.empty() )
     {

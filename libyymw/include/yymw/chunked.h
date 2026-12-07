@@ -44,7 +44,7 @@
 //
 // 典型用法：
 //   // 发布
-//   auto pub = mw.create_publisher("radar/points");
+//   auto pub = mw.createPublisher("radar/points");
 //   yymw::ChunkedPublisher cp(*pub);
 //   cp.publish(frame.data(), frame.size());      // 任意大小，内部自动切块
 //
@@ -168,7 +168,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_progress_handler( ProgressHandler h )
+    void setProgressHandler( ProgressHandler h )
     {
         progress_ = std::move( h );
     }
@@ -194,7 +194,7 @@ public:
         }
 
         // 已是分块头的消息不再二次分块（避免嵌套）
-        if ( chunked::is_chunk_header( data, size ) )
+        if ( chunked::isChunkHeader( data, size ) )
         {
             return pub_.publish( data, size );
         }
@@ -290,7 +290,7 @@ public:
      * @remarks
      * 用于和接收端 ACK 对齐
      ************************************************************************/
-    std::uint64_t last_frame_id() const
+    std::uint64_t lastFrameId() const
     {
         return next_frame_id_.load( std::memory_order_relaxed ) - 1;
     }
@@ -303,7 +303,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t published_frames() const { return published_frames_; }
+    std::uint64_t publishedFrames() const { return published_frames_; }
 
     /************************************************************************
      * @brief   获取已发布的分块数
@@ -311,7 +311,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t published_chunks() const { return published_chunks_; }
+    std::uint64_t publishedChunks() const { return published_chunks_; }
 
     /************************************************************************
      * @brief   获取已发布的字节总数
@@ -319,7 +319,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t published_bytes() const { return published_bytes_.load(); }
+    std::uint64_t publishedBytes() const { return published_bytes_.load(); }
 
     /************************************************************************
      * @brief   获取发布失败的分块数
@@ -327,7 +327,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t failed_chunks() const { return failed_chunks_; }
+    std::uint64_t failedChunks() const { return failed_chunks_; }
 
     /************************************************************************
      * @brief   获取当前分块大小
@@ -335,7 +335,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::size_t chunk_size() const { return opt_.chunk_size; }
+    std::size_t chunkSize() const { return opt_.chunk_size; }
 
 private:
     Publisher& pub_;
@@ -387,7 +387,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_progress_handler( ProgressHandler h )
+    void setProgressHandler( ProgressHandler h )
     {
         progress_ = std::move( h );
     }
@@ -411,9 +411,9 @@ public:
         const ChunkSubscriberOptions& opt = ChunkSubscriberOptions() )
         : handler_( std::move( handler ) )
         , opt_( opt )
-        , reassembler_( reassembler_options( opt ) )
+        , reassembler_( reassemblerOptions( opt ) )
     {
-        reassembler_.set_handler(
+        reassembler_.setHandler(
             [ this ]( uint64_t frame_id,
                       const void* data,
                       std::size_t size,
@@ -424,7 +424,7 @@ public:
                     handler_( frame_id, data, size );
                 }
             } );
-        reassembler_.set_progress_handler(
+        reassembler_.setProgressHandler(
             [ this ]( uint64_t frame_id,
                       uint32_t got,
                       uint32_t total,
@@ -436,8 +436,8 @@ public:
                     progress_( frame_id, got, total, bytes, total_bytes );
                 }
             } );
-        sub_ = mw.create_subscriber(
-            topic, [ this ]( const Message& msg ) { on_message( msg ); } );
+        sub_ = mw.createSubscriber(
+            topic, [ this ]( const Message& msg ) { onMessage( msg ); } );
     }
 
     /************************************************************************
@@ -484,7 +484,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool is_initialized() const { return sub_ && sub_->is_initialized(); }
+    bool isInitialized() const { return sub_ && sub_->isInitialized(); }
 
     /************************************************************************
      * @brief   主动清理超时帧
@@ -493,7 +493,7 @@ public:
      * 接收回调里已做机会式清理；流量很低时可周期性调用（例如 1s
      * 一次）以及时回收
      ************************************************************************/
-    void purge_expired() { reassembler_.purge_expired(); }
+    void purgeExpired() { reassembler_.purgeExpired(); }
 
     // ---- 统计 ----
 
@@ -503,9 +503,9 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t received_frames() const
+    std::uint64_t receivedFrames() const
     {
-        return reassembler_.received_frames();
+        return reassembler_.receivedFrames();
     }
 
     /************************************************************************
@@ -514,9 +514,9 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t received_chunks() const
+    std::uint64_t receivedChunks() const
     {
-        return reassembler_.received_chunks();
+        return reassembler_.receivedChunks();
     }
 
     /************************************************************************
@@ -525,9 +525,9 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t received_bytes() const
+    std::uint64_t receivedBytes() const
     {
-        return reassembler_.received_bytes();
+        return reassembler_.receivedBytes();
     }
 
     /************************************************************************
@@ -536,9 +536,9 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t dropped_frames() const
+    std::uint64_t droppedFrames() const
     {
-        return reassembler_.dropped_frames();
+        return reassembler_.droppedFrames();
     }
 
     /************************************************************************
@@ -547,9 +547,9 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t dropped_chunks() const
+    std::uint64_t droppedChunks() const
     {
-        return reassembler_.dropped_chunks();
+        return reassembler_.droppedChunks();
     }
 
     /************************************************************************
@@ -558,9 +558,9 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t duplicate_chunks() const
+    std::uint64_t duplicateChunks() const
     {
-        return reassembler_.duplicate_chunks();
+        return reassembler_.duplicateChunks();
     }
 
     /************************************************************************
@@ -569,9 +569,9 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t malformed_chunks() const
+    std::uint64_t malformedChunks() const
     {
-        return reassembler_.malformed_chunks();
+        return reassembler_.malformedChunks();
     }
 
     /************************************************************************
@@ -580,9 +580,9 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::size_t inflight_frames() const
+    std::size_t inflightFrames() const
     {
-        return reassembler_.inflight_frames();
+        return reassembler_.inflightFrames();
     }
 
 private:
@@ -594,7 +594,7 @@ private:
      * 非分块消息（含自动重组后的完整帧）直接回调 handler，frame_id 传 0
      * 分块消息交给内部重组机 feed 处理
      ************************************************************************/
-    void on_message( const Message& msg )
+    void onMessage( const Message& msg )
     {
         const auto* raw = static_cast<const uint8_t*>( msg.data() );
         const auto size = msg.size();
@@ -602,7 +602,7 @@ private:
         // 自动重组开启时（默认），mw 层已把块重组为完整帧透传到这里；
         // 非块消息（完整帧 / 普通小消息）直接回调。
         if ( raw == nullptr || size < sizeof( chunked::Header )
-             || !chunked::is_chunk_header( raw, size ) )
+             || !chunked::isChunkHeader( raw, size ) )
         {
             if ( handler_ )
             {
@@ -622,7 +622,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static ChunkReassembler::Options reassembler_options(
+    static ChunkReassembler::Options reassemblerOptions(
         const ChunkSubscriberOptions& o )
     {
         ChunkReassembler::Options r;

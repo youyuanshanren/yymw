@@ -46,7 +46,7 @@ enum class MsgType : std::uint8_t
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline const char* msg_type_name( MsgType t ) noexcept
+inline const char* msgTypeName( MsgType t ) noexcept
 {
     switch ( t )
     {
@@ -74,7 +74,7 @@ inline const char* msg_type_name( MsgType t ) noexcept
  * @remarks
  *   0        4      5      6        8                 16
  *   +--------+------+------+--------+-----------------+--------------+
- *   | "YYMW1" | ver  | type | flags  | msg_id (u64)    | body_len(u32)|
+ *   | "YYMW1" | ver  | type | flags  | msgId(u64)    | body_len(u32)|
  *   +--------+------+------+--------+-----------------+--------------+
  ************************************************************************/
 struct EnvelopeHeader
@@ -123,7 +123,7 @@ static_assert( std::is_trivially_copyable_v<EnvelopeHeader> );
  * **********************************************************************
  * @remarks
  ************************************************************************/
-std::vector<std::uint8_t> encode_descriptor( const Descriptor& desc,
+std::vector<std::uint8_t> encodeDescriptor( const Descriptor& desc,
                                              MsgType type,
                                              std::uint64_t msg_id );
 
@@ -136,7 +136,7 @@ std::vector<std::uint8_t> encode_descriptor( const Descriptor& desc,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-std::vector<std::uint8_t> encode_inline( const void* data,
+std::vector<std::uint8_t> encodeInline( const void* data,
                                          std::size_t size,
                                          std::uint64_t msg_id );
 
@@ -151,7 +151,7 @@ std::vector<std::uint8_t> encode_inline( const void* data,
  * @remarks
  * 解析 Envelope 头；返回 body 起始偏移，失败返回 0
  ************************************************************************/
-bool decode_header( const std::uint8_t* data,
+bool decodeHeader( const std::uint8_t* data,
                     std::size_t size,
                     EnvelopeHeader& out_header,
                     std::size_t& out_body_offset );
@@ -167,7 +167,7 @@ bool decode_header( const std::uint8_t* data,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-bool decode_descriptor( const std::uint8_t* data,
+bool decodeDescriptor( const std::uint8_t* data,
                         std::size_t size,
                         Descriptor& out_desc,
                         std::uint64_t& out_msg_id,

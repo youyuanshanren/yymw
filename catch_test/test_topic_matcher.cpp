@@ -49,11 +49,11 @@ TEST_CASE( "topic matcher: stateful interface and validators" )
     CHECK( !tm.match( "vehicle/1/2/telemetry" ) );
 
     // 校验辅助
-    CHECK( yymw::core::is_valid_exact_topic( "a/b/c" ) );
-    CHECK( !yymw::core::is_valid_exact_topic( "a//b" ) );  // 连续斜杠非法
-    CHECK( !yymw::core::is_valid_exact_topic( "" ) );      // 空非法
-    CHECK( !yymw::core::is_valid_exact_topic( "a/b " ) );  // 段内空白非法
-    CHECK( yymw::core::is_valid_pattern( "a/**/b" ) );
-    CHECK( yymw::core::is_valid_pattern( "sport/*/score" ) );
-    CHECK( !yymw::core::is_valid_pattern( "a/x*y/z" ) );  // 段内混合通配不支持
+    CHECK( yymw::core::isValidExactTopic( "a/b/c" ) );
+    CHECK( !yymw::core::isValidExactTopic( "a//b" ) );  // 连续斜杠非法
+    CHECK( !yymw::core::isValidExactTopic( "" ) );      // 空非法
+    CHECK( !yymw::core::isValidExactTopic( "a/b " ) );  // 段内空白非法
+    CHECK( yymw::core::isValidPattern( "a/**/b" ) );
+    CHECK( yymw::core::isValidPattern( "sport/*/score" ) );
+    CHECK( !yymw::core::isValidPattern( "a/x*y/z" ) );  // 段内混合通配不支持
 }

@@ -12,7 +12,7 @@
  * 维护 call_id(corr_id) → {promise 或 async 回调, 目标 node, 截止时间}。
  *  - 应答帧到达 → resolve()（在锁内认领弹出，保证只结算一次）；
  *  - 后台监控线程周期扫描 → 超时者按 RpcStatus::Timeout 结算；
- *  - 对端断开 → fail_node() 批量按 TransportError 结算；
+ *  - 对端断开 → failNode() 批量按 TransportError 结算；
  *  - shutdown() → 余量按 TransportError 结算。
  * 结算统一在锁外触发（set_value / 回调），避免与等待方/用户代码形成锁死锁。
  * 仅用 std 原语 + PAL 单调时钟；命名一律 yymw。
@@ -104,7 +104,7 @@ public:
         {
             thr_.join();
         }
-        cancel_all( RpcStatus::TransportError, "backend shutdown" );
+        cancelAll( RpcStatus::TransportError, "backend shutdown" );
     }
 
     /************************************************************************
@@ -113,7 +113,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint32_t new_id()
+    std::uint32_t newId()
     {
         std::lock_guard<std::mutex> lk( m_ );
         std::uint32_t id = ++next_;
@@ -133,7 +133,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::future<RpcResult> register_sync( std::uint32_t id,
+    std::future<RpcResult> registerSync( std::uint32_t id,
                                           const std::string& node,
                                           std::uint64_t deadline_ms )
     {
@@ -153,7 +153,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void register_async( std::uint32_t id,
+    void registerAsync( std::uint32_t id,
                          const std::string& node,
                          std::uint64_t deadline_ms,
                          ResultCb cb )
@@ -209,7 +209,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void fail_node( const std::string& node,
+    void failNode( const std::string& node,
                     RpcStatus st,
                     const std::string& msg )
     {
@@ -284,7 +284,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void cancel_all( RpcStatus st, const std::string& msg )
+    void cancelAll( RpcStatus st, const std::string& msg )
     {
         std::vector<Pending> all;
         {

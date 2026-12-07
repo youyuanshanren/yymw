@@ -121,7 +121,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static std::string serialize_desc( const yyshm::Descriptor& d );
+    static std::string serializeDesc( const yyshm::Descriptor& d );
 
     /************************************************************************
      * @brief   将字节串反序列化为描述符
@@ -131,7 +131,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static bool deserialize_desc( const std::string& s,
+    static bool deserializeDesc( const std::string& s,
                                   yyshm::Descriptor& out );
 
     // ---- 指标 ----
@@ -141,7 +141,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void note_published()
+    void notePublished()
     {
         published_.fetch_add( 1, std::memory_order_relaxed );
     }
@@ -151,7 +151,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void note_received()
+    void noteReceived()
     {
         received_.fetch_add( 1, std::memory_order_relaxed );
     }
@@ -161,7 +161,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void note_attach_fail()
+    void noteAttachFail()
     {
         attach_fail_.fetch_add( 1, std::memory_order_relaxed );
     }
@@ -188,7 +188,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t attach_failures() const
+    [[nodiscard]] std::uint64_t attachFailures() const
     {
         return attach_fail_.load();
     }

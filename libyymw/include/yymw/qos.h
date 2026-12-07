@@ -65,7 +65,7 @@ struct QosOverride
      * @remarks
      * 调用后 has_reliability 置为 true，该字段才会在发布/订阅时覆盖配置值
      ************************************************************************/
-    QosOverride& set_reliability( Reliability r ) noexcept
+    QosOverride& setReliability( Reliability r ) noexcept
     {
         reliability     = r;
         has_reliability = true;
@@ -80,7 +80,7 @@ struct QosOverride
      * @remarks
      * 调用后 has_priority 置为 true，该字段才会在发布/订阅时覆盖配置值
      ************************************************************************/
-    QosOverride& set_priority( std::uint8_t p ) noexcept
+    QosOverride& setPriority( std::uint8_t p ) noexcept
     {
         priority     = p;
         has_priority = true;
@@ -95,7 +95,7 @@ struct QosOverride
      * @remarks
      * 调用后 has_deadline 置为 true，该字段才会在发布/订阅时覆盖配置值
      ************************************************************************/
-    QosOverride& set_deadline( std::uint32_t ms ) noexcept
+    QosOverride& setDeadline( std::uint32_t ms ) noexcept
     {
         deadline_ms  = ms;
         has_deadline = true;

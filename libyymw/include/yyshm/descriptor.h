@@ -105,7 +105,7 @@ struct Descriptor
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] Protocol protocol_enum() const noexcept
+    [[nodiscard]] Protocol protocolEnum() const noexcept
     {
         return static_cast<Protocol>( protocol );
     }
@@ -129,7 +129,7 @@ struct Descriptor
      * @remarks
      * 名称最多保存 kNameMax-1 个字符，超出部分截断
      ************************************************************************/
-    void set_name( const std::string& n ) noexcept
+    void setName( const std::string& n ) noexcept
     {
         const std::size_t n_copy =
             n.size() < ( kNameMax - 1 ) ? n.size() : ( kNameMax - 1 );
@@ -147,7 +147,7 @@ struct Descriptor
      * 注意：抽象 Unix socket 地址以 '\0' 开头，必须按 name_len 取，不能按 C
      * 字符串扫描
      ************************************************************************/
-    [[nodiscard]] std::string name_string() const
+    [[nodiscard]] std::string nameString() const
     {
         std::size_t n = name_len;
         if ( n == 0 || n > kNameMax )

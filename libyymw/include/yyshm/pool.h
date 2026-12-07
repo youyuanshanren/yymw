@@ -62,7 +62,7 @@ struct SlotHolders
      * 通过 CAS 在 pids 数组中占用一个空位（kEmpty）
      * 同一 slot 最多记录 kMaxHolders 个持有者，超出时不再记录
      ************************************************************************/
-    int register_pid( std::int32_t pid ) noexcept
+    int registerPid( std::int32_t pid ) noexcept
     {
         for ( std::uint32_t i = 0; i < kMaxHolders; ++i )
         {
@@ -87,7 +87,7 @@ struct SlotHolders
      * @remarks
      * 通过 CAS 将第一个匹配的槽位重置为 kEmpty
      ************************************************************************/
-    bool deregister_pid( std::int32_t pid ) noexcept
+    bool deregisterPid( std::int32_t pid ) noexcept
     {
         for ( std::uint32_t i = 0; i < kMaxHolders; ++i )
         {
@@ -112,7 +112,7 @@ struct SlotHolders
      * @remarks
      * 遍历全部槽位，将每个匹配的 PID 通过 CAS 重置为 kEmpty
      ************************************************************************/
-    std::uint32_t force_remove_pid( std::int32_t pid ) noexcept
+    std::uint32_t forceRemovePid( std::int32_t pid ) noexcept
     {
         std::uint32_t removed = 0;
         for ( std::uint32_t i = 0; i < kMaxHolders; ++i )
@@ -207,7 +207,7 @@ static_assert( std::atomic<std::int32_t>::is_always_lock_free,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline std::size_t pool_total_size( std::size_t slot_size,
+inline std::size_t poolTotalSize( std::size_t slot_size,
                                     std::uint32_t slot_count ) noexcept
 {
     return sizeof( PoolHeader ) + slot_size * slot_count;
@@ -227,7 +227,7 @@ inline std::size_t pool_total_size( std::size_t slot_size,
  * header 为空、slot_size 或 slot_count 为 0、slot_count 超过 kMaxPoolSlots
  * 时返回 false
  ************************************************************************/
-bool init_pool_header( PoolHeader* header,
+bool initPoolHeader( PoolHeader* header,
                        std::size_t slot_size,
                        std::uint32_t slot_count,
                        std::string* err );
@@ -243,7 +243,7 @@ bool init_pool_header( PoolHeader* header,
  * kMaxPoolSlots 之间
  * header 为空或任一检查不通过时返回 false
  ************************************************************************/
-bool validate_pool_header( const PoolHeader* header, std::string* err );
+bool validatePoolHeader( const PoolHeader* header, std::string* err );
 
 /************************************************************************
  * @brief   池化 Provider — 包装平台 one-shot Provider
@@ -288,7 +288,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool supports_fd_passing() const override;
+    [[nodiscard]] bool supportsFdPassing() const override;
 
     /************************************************************************
      * @brief   返回内层 Provider 是否支持按名字 attach，内层为空时返回 false
@@ -296,7 +296,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool supports_name_attach() const override;
+    [[nodiscard]] bool supportsNameAttach() const override;
 
     /************************************************************************
      * @brief   标识本 Provider 为池化实现，恒返回 true
@@ -304,7 +304,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool is_pooled() const override { return true; }
+    [[nodiscard]] bool isPooled() const override { return true; }
 
     /************************************************************************
      * @brief   保存池化配置并校验 slot 数量
@@ -397,7 +397,7 @@ private:
      * 池总大小超过内层 Provider 的 max_chunk 或内层分配失败时返回 false
      * 创建成功后初始化池头并启动 reaper 线程
      ************************************************************************/
-    bool ensure_pool( std::size_t size_hint, std::string* err );
+    bool ensurePool( std::size_t size_hint, std::string* err );
 
     /************************************************************************
      * @brief   获取一个空闲 slot，将其引用计数由 0 置为 1
@@ -407,7 +407,7 @@ private:
      * 在 cfg.pool_wait_ms 时限内轮询各 slot，CAS 成功后置状态为 active、重置
      * holders 并返回索引
      ************************************************************************/
-    int acquire_slot();
+    int acquireSlot();
 
     /************************************************************************
      * @brief   回收延迟队列中已到期的 slot 引用
@@ -428,16 +428,16 @@ private:
      * 通过 force_remove_pid 清除该 PID 的所有记录，并按清除次数递减 slot
      * 引用计数，归零则标记为空闲
      ************************************************************************/
-    void reap_dead_holders();
+    void reapDeadHolders();
 
     /************************************************************************
      * @brief   启动后台 reaper 线程，周期性执行延迟回收与崩溃进程清理
      * **********************************************************************
      * @remarks
      * 若已有线程则先 join，再创建新线程每 50ms 循环调用 collect() 与
-     * reap_dead_holders()
+     * reapDeadHolders()
      ************************************************************************/
-    void start_reaper();
+    void startReaper();
 
     ProviderPtr inner_;
     ProviderConfig cfg_;
@@ -496,7 +496,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool can_attach( const Descriptor& desc ) const override;
+    [[nodiscard]] bool canAttach( const Descriptor& desc ) const override;
 
     /************************************************************************
      * @brief   按描述符将消息对应的池 slot 映射为 Segment

@@ -69,7 +69,7 @@ bool wait_until(const std::function<bool()>& pred, int timeout_ms)
 TEST_CASE( "pubsub ipc e2e: same-host data frames go via UDS by default" )
 {
     // A：监听端（发布者）
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "ipc-node-A";
     ca.listen_endpoint = "tcp/127.0.0.1:0";
@@ -77,12 +77,12 @@ TEST_CASE( "pubsub ipc e2e: same-host data frames go via UDS by default" )
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    CHECK(wait_until([&] { return ra->listen_port() != 0; }, 2000));
-    const std::uint16_t portA = ra->listen_port();
+    CHECK(wait_until([&] { return ra->listenPort() != 0; }, 2000));
+    const std::uint16_t portA = ra->listenPort();
     CHECK(portA != 0);
 
     // B：连接端（订阅者）
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "ipc-node-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA);
@@ -92,13 +92,13 @@ TEST_CASE( "pubsub ipc e2e: same-host data frames go via UDS by default" )
     CHECK(B.initialize(cb));
 
     Collector col;
-    auto sub = B.create_subscriber("ipc/topic", [&col](const yymw::Message& m) { col(m); });
+    auto sub = B.createSubscriber("ipc/topic", [&col](const yymw::Message& m) { col(m); });
     CHECK(sub != nullptr);
-    auto pub = A.create_publisher("ipc/topic");
+    auto pub = A.createPublisher("ipc/topic");
     CHECK(pub != nullptr);
 
     // 等待建连 + B 的订阅通告传播到 A——此时 HELLO 已交换，UDS 对端登记完成
-    CHECK(wait_until([&] { return ra->has_remote_subscriber("ipc/topic"); }, 3000));
+    CHECK(wait_until([&] { return ra->hasRemoteSubscriber("ipc/topic"); }, 3000));
     // 再等对端把 A 的 UDS 路径也登记好（A 的 HELLO → B on_peer_up）
     std::this_thread::sleep_for(100ms);
 
@@ -133,7 +133,7 @@ TEST_CASE( "pubsub ipc e2e: same-host data frames go via UDS by default" )
 
 TEST_CASE( "pubsub ipc e2e: ipc_mode=tcp disables UDS and falls back to TCP" )
 {
-    yymw::Config ca2 = yymw::Config::create_default();
+    yymw::Config ca2 = yymw::Config::createDefault();
     ca2.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca2.node_name = "noipc-node-A";
     ca2.net.ipc_mode = "tcp";
@@ -142,11 +142,11 @@ TEST_CASE( "pubsub ipc e2e: ipc_mode=tcp disables UDS and falls back to TCP" )
     yymw::CoreBackend* ra2 = beA2.get();
     yymw::Middleware A2(std::move(beA2));
     CHECK(A2.initialize(ca2));
-    CHECK(wait_until([&] { return ra2->listen_port() != 0; }, 2000));
-    const std::uint16_t portA2 = ra2->listen_port();
+    CHECK(wait_until([&] { return ra2->listenPort() != 0; }, 2000));
+    const std::uint16_t portA2 = ra2->listenPort();
     CHECK(portA2 != 0);
 
-    yymw::Config cb2 = yymw::Config::create_default();
+    yymw::Config cb2 = yymw::Config::createDefault();
     cb2.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb2.node_name = "noipc-node-B";
     cb2.net.ipc_mode = "tcp";
@@ -156,12 +156,12 @@ TEST_CASE( "pubsub ipc e2e: ipc_mode=tcp disables UDS and falls back to TCP" )
     CHECK(B2.initialize(cb2));
 
     Collector col2;
-    auto sub2 = B2.create_subscriber("ipc/topic2", [&col2](const yymw::Message& m) { col2(m); });
+    auto sub2 = B2.createSubscriber("ipc/topic2", [&col2](const yymw::Message& m) { col2(m); });
     CHECK(sub2 != nullptr);
-    auto pub2 = A2.create_publisher("ipc/topic2");
+    auto pub2 = A2.createPublisher("ipc/topic2");
     CHECK(pub2 != nullptr);
 
-    CHECK(wait_until([&] { return ra2->has_remote_subscriber("ipc/topic2"); }, 3000));
+    CHECK(wait_until([&] { return ra2->hasRemoteSubscriber("ipc/topic2"); }, 3000));
     const int N = 40;
     for (int i = 0; i < N; ++i) {
         CHECK(pub2->publish("noipc-" + std::to_string(i)));

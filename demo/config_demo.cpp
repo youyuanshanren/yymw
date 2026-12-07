@@ -33,8 +33,8 @@ static const char* kJson = R"({
 
 int main()
 {
-    // ---- Config::create_default + load_config_file 合并 ----
-    yymw::Config cfg = yymw::Config::create_default();
+    // ---- Config::createDefault + load_config_file 合并 ----
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.node_name = "preset-name";  // 文件未覆盖的字段保留默认
 
     const char* path = "yymw_config_demo.json";
@@ -43,7 +43,7 @@ int main()
         f << kJson;
     }
     std::string err;
-    CHECK(load_config_file(path, cfg, &err));
+    CHECK(loadConfigFile(path, cfg, &err));
     CHECK(cfg.uuid == "demo-node-1");
     CHECK(cfg.node_name == "preset-name");                    // 未覆盖字段保留
     CHECK(cfg.reliability == yymw::Reliability::BestEffort);  // 字符串→枚举

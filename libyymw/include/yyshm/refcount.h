@@ -90,7 +90,7 @@ static_assert( sizeof( ShmHeader ) <= ShmHeader::kHeaderSize + 64,
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline std::size_t data_area_size( const ShmHeader& h ) noexcept
+inline std::size_t dataAreaSize( const ShmHeader& h ) noexcept
 {
     return h.segment_size > h.header_size ? ( h.segment_size - h.header_size )
                                           : 0;
@@ -112,7 +112,7 @@ inline std::size_t data_area_size( const ShmHeader& h ) noexcept
  * 置 0xFFFFFFFF
  * 段头只使用 lock-free 原子；所有偏移量相对数据区起点 base + header_size
  ************************************************************************/
-inline void init_header( ShmHeader* h,
+inline void initHeader( ShmHeader* h,
                          Protocol protocol,
                          std::size_t segment_size,
                          std::uint64_t generation,
@@ -159,7 +159,7 @@ inline void init_header( ShmHeader* h,
  * 校验失败时通过 err 返回如 null header、bad magic、protocol mismatch
  * segment is dead 等原因
  ************************************************************************/
-inline bool validate_header( const ShmHeader* h,
+inline bool validateHeader( const ShmHeader* h,
                              Protocol expected_protocol,
                              std::string* err = nullptr ) noexcept
 {
@@ -261,7 +261,7 @@ inline std::uint64_t release( ShmHeader* h ) noexcept
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline void mark_draining( ShmHeader* h ) noexcept
+inline void markDraining( ShmHeader* h ) noexcept
 {
     h->state.store( static_cast<std::uint32_t>( SegmentState::Draining ),
                     std::memory_order_release );
@@ -273,7 +273,7 @@ inline void mark_draining( ShmHeader* h ) noexcept
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline void mark_dead( ShmHeader* h ) noexcept
+inline void markDead( ShmHeader* h ) noexcept
 {
     h->state.store( static_cast<std::uint32_t>( SegmentState::Dead ),
                     std::memory_order_release );

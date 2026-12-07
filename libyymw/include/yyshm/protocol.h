@@ -55,7 +55,7 @@ inline constexpr std::uint32_t kProtocolCustomBase =
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline bool is_custom_protocol( Protocol p ) noexcept
+inline bool isCustomProtocol( Protocol p ) noexcept
 {
     return static_cast<std::uint32_t>( p ) >= kProtocolCustomBase;
 }
@@ -67,7 +67,7 @@ inline bool is_custom_protocol( Protocol p ) noexcept
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline bool is_valid_protocol( Protocol p ) noexcept
+inline bool isValidProtocol( Protocol p ) noexcept
 {
     return p != Protocol::Invalid;
 }
@@ -79,7 +79,7 @@ inline bool is_valid_protocol( Protocol p ) noexcept
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline const char* protocol_name( Protocol p ) noexcept
+inline const char* protocolName( Protocol p ) noexcept
 {
     switch ( p )
     {
@@ -112,7 +112,7 @@ inline const char* protocol_name( Protocol p ) noexcept
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline constexpr Protocol default_platform_protocol() noexcept
+inline constexpr Protocol defaultPlatformProtocol() noexcept
 {
 #if YYMW_PLATFORM_WINDOWS
     return Protocol::Win32;
@@ -235,7 +235,7 @@ enum class FdMethod : std::uint8_t
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline const char* fd_method_name( FdMethod m ) noexcept
+inline const char* fdMethodName( FdMethod m ) noexcept
 {
     switch ( m )
     {

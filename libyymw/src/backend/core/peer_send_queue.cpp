@@ -21,10 +21,10 @@
 namespace yymw {
 namespace core {
 namespace {
-std::int64_t clock_now( std::int64_t override_ms )
+std::int64_t clockNow( std::int64_t override_ms )
 {
     return override_ms >= 0 ? override_ms
-                            : static_cast<std::int64_t>( pal::now_ms() );
+                            : static_cast<std::int64_t>( pal::nowMs() );
 }
 }  // namespace
 
@@ -41,14 +41,14 @@ bool PeerSendQueue::push( std::uint8_t priority,
     it.lifespan_ms = lifespan_ms;
 
     std::unique_lock<std::mutex> lk( mu_ );
-    const std::int64_t now = clock_now( now_ms_override );
+    const std::int64_t now = clockNow( now_ms_override );
     it.enqueue_ms          = now;
 
     if ( total_ >= cfg_.depth )
     {
         if ( cfg_.history == HistoryKind::KeepLast )
         {
-            evict_oldest_locked();  // 丢最旧，腾位
+            evictOldestLocked();  // 丢最旧，腾位
         }
         else
         {
@@ -82,7 +82,7 @@ bool PeerSendQueue::push( std::uint8_t priority,
     return true;
 }
 
-bool PeerSendQueue::take_highest_locked( Item& out )
+bool PeerSendQueue::takeHighestLocked( Item& out )
 {
     for ( auto& q : levels_ )
     {
@@ -97,7 +97,7 @@ bool PeerSendQueue::take_highest_locked( Item& out )
     return false;
 }
 
-void PeerSendQueue::evict_oldest_locked()
+void PeerSendQueue::evictOldestLocked()
 {
     if ( total_ == 0 )
     {
@@ -126,19 +126,19 @@ void PeerSendQueue::evict_oldest_locked()
     }
 }
 
-bool PeerSendQueue::drain_one( std::int64_t now_ms_override )
+bool PeerSendQueue::drainOne( std::int64_t now_ms_override )
 {
     Item it;
     {
         std::lock_guard<std::mutex> lk( mu_ );
-        if ( !take_highest_locked( it ) )
+        if ( !takeHighestLocked( it ) )
         {
             return false;
         }
         cv_space_.notify_one();  // 腾出一个槽位
     }
 
-    const std::int64_t now = clock_now( now_ms_override );
+    const std::int64_t now = clockNow( now_ms_override );
     const std::int64_t age = now - it.enqueue_ms;
     if ( it.deadline_ms > 0
          && age > static_cast<std::int64_t>( it.deadline_ms ) )
@@ -164,10 +164,10 @@ bool PeerSendQueue::drain_one( std::int64_t now_ms_override )
     return true;
 }
 
-std::size_t PeerSendQueue::drain_available( std::int64_t now_ms_override )
+std::size_t PeerSendQueue::drainAvailable( std::int64_t now_ms_override )
 {
     std::size_t n = 0;
-    while ( drain_one( now_ms_override ) )
+    while ( drainOne( now_ms_override ) )
     {
         ++n;
     }
@@ -199,7 +199,7 @@ void PeerSendQueue::start()
                     return;
                 }
                 lk.unlock();
-                drain_one();
+                drainOne();
             }
         } );
 }
@@ -228,7 +228,7 @@ std::size_t PeerSendQueue::size() const
     return total_;
 }
 
-PeerSendQueue::Stats PeerSendQueue::snapshot_stats() const
+PeerSendQueue::Stats PeerSendQueue::snapshotStats() const
 {
     Stats s;
     s.enqueued         = enqueued_.load();

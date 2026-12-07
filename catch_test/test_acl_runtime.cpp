@@ -33,7 +33,7 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     // =================================================================
     // Part 1：发布层 + 订阅层（本地创建、远端 SUB 拒绝登记）
     // =================================================================
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "acl-A";
     ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortA);
@@ -44,7 +44,7 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     auto A = std::make_unique<yymw::Middleware>(std::move(beA));
     CHECK(A->initialize(ca));
 
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "acl-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPortA);
@@ -52,20 +52,20 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     auto B = std::make_unique<yymw::Middleware>();
     CHECK(B->initialize(cb));
 
-    // 订阅层：本地命中 deny → create_subscriber 返回 nullptr
-    CHECK(A->create_subscriber("secret/**", [](const yymw::Message&) {}) == nullptr);
+    // 订阅层：本地命中 deny → createSubscriber 返回 nullptr
+    CHECK(A->createSubscriber("secret/**", [](const yymw::Message&) {}) == nullptr);
 
     std::atomic<int> open_recv{0}, secret_recv{0};
-    auto subB_open = B->create_subscriber("open/#", [&](const yymw::Message&) {
+    auto subB_open = B->createSubscriber("open/#", [&](const yymw::Message&) {
         open_recv.fetch_add(1);
     });
-    auto subB_secret = B->create_subscriber("secret/#", [&](const yymw::Message&) {
+    auto subB_secret = B->createSubscriber("secret/#", [&](const yymw::Message&) {
         secret_recv.fetch_add(1);
     });
     CHECK(subB_open != nullptr);
     CHECK(subB_secret != nullptr);
-    auto pubA = A->create_publisher("open/evt");
-    auto pubA_secret = A->create_publisher("secret/evt");
+    auto pubA = A->createPublisher("open/evt");
+    auto pubA_secret = A->createPublisher("secret/evt");
     CHECK(pubA != nullptr);
     CHECK(pubA_secret != nullptr);
 
@@ -79,8 +79,8 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     std::this_thread::sleep_for(200ms);
 
     // 订阅层：远端 SUB 命中 deny → 发布端不登记该订阅
-    CHECK(!ra->has_remote_subscriber("secret/x"));  // secret/# 的 SUB 被拒
-    CHECK(ra->has_remote_subscriber("open/x"));     // open/# 的 SUB 正常登记
+    CHECK(!ra->hasRemoteSubscriber("secret/x"));  // secret/# 的 SUB 被拒
+    CHECK(ra->hasRemoteSubscriber("open/x"));     // open/# 的 SUB 正常登记
 
     // 发布层：deny topic 发布返回 false，open 正常；远端仅收到 open
     CHECK(!pubA_secret->publish("s1"));
@@ -95,7 +95,7 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     // =================================================================
     // Part 2：连接层（deny 节点名 → 拒绝即关闭）
     // =================================================================
-    yymw::Config cc = yymw::Config::create_default();
+    yymw::Config cc = yymw::Config::createDefault();
     cc.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cc.node_name = "evil-1";  // 命中 A 的 deny_nodes
     cc.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortC);
@@ -106,7 +106,7 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     auto C = std::make_unique<yymw::Middleware>();
     CHECK(C->initialize(cc));
     std::atomic<int> c_recv{0};
-    auto subC = C->create_subscriber("open/#", [&](const yymw::Message&) {
+    auto subC = C->createSubscriber("open/#", [&](const yymw::Message&) {
         c_recv.fetch_add(1);
     });
     CHECK(subC != nullptr);
@@ -116,7 +116,7 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     A->shutdown();
     B->shutdown();
 
-    yymw::Config cd = yymw::Config::create_default();
+    yymw::Config cd = yymw::Config::createDefault();
     cd.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cd.node_name = "acl-D";
     cd.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortA);
@@ -133,12 +133,12 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     // Part 3：RPC（service 按 topic 规则校验）
     // =================================================================
     // D 的 topic 维度为空（仅 deny_nodes）→ service 注册不受限（语义正确性验证）。
-    auto srvD = D->create_rpc_server("rpc/denied", [](const std::string& r) { return r; });
+    auto srvD = D->createRpcServer("rpc/denied", [](const std::string& r) { return r; });
     CHECK(srvD != nullptr);
     srvD->shutdown();
     D->shutdown();
 
-    yymw::Config ce = yymw::Config::create_default();
+    yymw::Config ce = yymw::Config::createDefault();
     ce.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ce.node_name = "acl-E";
     ce.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortA);
@@ -146,20 +146,20 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     ce.acl.allow_topics = {"api/**"};  // topic 白名单：名单外全部拒绝
     auto E = std::make_unique<yymw::Middleware>();
     CHECK(E->initialize(ce));
-    CHECK(E->create_rpc_server("rpc/out-of-allow", [](const std::string& r) { return r; }) ==
+    CHECK(E->createRpcServer("rpc/out-of-allow", [](const std::string& r) { return r; }) ==
           nullptr);  // allow 非空且未命中 → 拒绝
-    auto srvE = E->create_rpc_server("api/echo", [](const std::string& r) { return "E:" + r; });
+    auto srvE = E->createRpcServer("api/echo", [](const std::string& r) { return "E:" + r; });
     CHECK(srvE != nullptr);
 
-    yymw::Config cf = yymw::Config::create_default();
+    yymw::Config cf = yymw::Config::createDefault();
     cf.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cf.node_name = "acl-F";
     cf.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPortA);
     cf.shm.mode = yymw::ShmMode::Disabled;
     auto F = std::make_unique<yymw::Middleware>();
     CHECK(F->initialize(cf));
-    auto cli = F->create_rpc_client("api/echo");
-    auto cli_bad = F->create_rpc_client("rpc/out-of-allow");
+    auto cli = F->createRpcClient("api/echo");
+    auto cli_bad = F->createRpcClient("rpc/out-of-allow");
     CHECK(cli != nullptr);
     CHECK(cli_bad != nullptr);
     std::this_thread::sleep_for(500ms);

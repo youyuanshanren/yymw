@@ -34,7 +34,7 @@ static constexpr std::uint16_t kPort = 17601;  // 固定端口，避免与其他
 int main()
 {
     // ---- A：监听端（发布者）----
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     ca.node_name = "net-A";
     ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
     ca.shm.mode = yymw::ShmMode::Disabled;  // 强制走网络面
@@ -42,7 +42,7 @@ int main()
     CHECK(A->initialize(ca));
 
     // ---- B：连接端（订阅者）----
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     cb.node_name = "net-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
     cb.shm.mode = yymw::ShmMode::Disabled;
@@ -53,14 +53,14 @@ int main()
     std::condition_variable cv;
     std::vector<std::string> got;
     std::vector<std::string> transports;
-    auto sub = B->create_subscriber("net/data", [&](const yymw::Message& msg) {
+    auto sub = B->createSubscriber("net/data", [&](const yymw::Message& msg) {
         std::lock_guard<std::mutex> lk(m);
         got.emplace_back(static_cast<const char*>(msg.data()), msg.size());
         transports.push_back(msg.transport());
         cv.notify_all();
     });
     CHECK(sub != nullptr);
-    auto pub = A->create_publisher("net/data");
+    auto pub = A->createPublisher("net/data");
     CHECK(pub != nullptr);
 
     // 等待建连完成（peers_connected 就绪即 HELLO 已交换、订阅重放已执行）；

@@ -62,7 +62,7 @@ QosConfig QosScheduler::resolve( const std::string& topic,
     return r;
 }
 
-void QosScheduler::attach_peer( const std::string& node_id, ITransport* t )
+void QosScheduler::attachPeer( const std::string& node_id, ITransport* t )
 {
     std::lock_guard<std::mutex> lk( mu_ );
     if ( peers_.count( node_id ) )
@@ -78,7 +78,7 @@ void QosScheduler::attach_peer( const std::string& node_id, ITransport* t )
     ITransport* transport    = t;
     std::string id           = node_id;
     PeerSendQueue::SendFn fn = [ transport, id ]( const std::string& bytes )
-    { return transport && transport->send_to_node( id, bytes ); };
+    { return transport && transport->sendToNode( id, bytes ); };
     auto q = std::make_unique<PeerSendQueue>( std::move( fn ), qc );
     if ( !manual_peers_ )
     {
@@ -87,7 +87,7 @@ void QosScheduler::attach_peer( const std::string& node_id, ITransport* t )
     peers_.emplace( node_id, Peer { std::move( q ) } );
 }
 
-void QosScheduler::detach_peer( const std::string& node_id )
+void QosScheduler::detachPeer( const std::string& node_id )
 {
     std::lock_guard<std::mutex> lk( mu_ );
     auto it = peers_.find( node_id );
@@ -102,13 +102,13 @@ void QosScheduler::detach_peer( const std::string& node_id )
     peers_.erase( it );
 }
 
-bool QosScheduler::has_peer( const std::string& node_id ) const
+bool QosScheduler::hasPeer( const std::string& node_id ) const
 {
     std::lock_guard<std::mutex> lk( mu_ );
     return peers_.count( node_id ) > 0;
 }
 
-std::size_t QosScheduler::pending_total() const
+std::size_t QosScheduler::pendingTotal() const
 {
     std::lock_guard<std::mutex> lk( mu_ );
     std::size_t n = 0;
@@ -143,7 +143,7 @@ bool QosScheduler::enqueue( const std::string& node_id,
         eff.priority, frame_bytes, eff.deadline_ms, eff.lifespan_ms );
 }
 
-bool QosScheduler::drain_peer_one( const std::string& node_id,
+bool QosScheduler::drainPeerOne( const std::string& node_id,
                                    std::int64_t now_override )
 {
     PeerSendQueue* q = nullptr;
@@ -156,7 +156,7 @@ bool QosScheduler::drain_peer_one( const std::string& node_id,
         }
         q = it->second.queue.get();
     }
-    return q->drain_one( now_override );
+    return q->drainOne( now_override );
 }
 
 void QosScheduler::shutdown()
@@ -172,7 +172,7 @@ void QosScheduler::shutdown()
     peers_.clear();
 }
 
-QosScheduler::Stats QosScheduler::snapshot_stats() const
+QosScheduler::Stats QosScheduler::snapshotStats() const
 {
     std::lock_guard<std::mutex> lk( mu_ );
     Stats s;
@@ -182,7 +182,7 @@ QosScheduler::Stats QosScheduler::snapshot_stats() const
         {
             continue;
         }
-        auto ps = kv.second.queue->snapshot_stats();
+        auto ps = kv.second.queue->snapshotStats();
         s.enqueued += ps.enqueued;
         s.sent += ps.sent;
         s.failed += ps.failed;

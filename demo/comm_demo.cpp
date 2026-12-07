@@ -36,7 +36,7 @@
 using namespace std::chrono_literals;
 
 namespace {
-bool is_dash(const std::string& s) { return s == "-" || s.empty(); }
+bool isDash(const std::string& s) { return s == "-" || s.empty(); }
 }  // namespace
 
 int main(int argc, char** argv)
@@ -52,12 +52,12 @@ int main(int argc, char** argv)
     const std::string connect = argv[4];
     const int seconds = std::atoi(argv[5]);
 
-    yymw::Config cfg = yymw::Config::create_default();
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.node_name = "demo-" + self_tag;
-    if (!is_dash(listen)) {
+    if (!isDash(listen)) {
         cfg.listen_endpoint = listen;
     }
-    if (!is_dash(connect)) {
+    if (!isDash(connect)) {
         cfg.connect_endpoint = connect;
     }
     // 跨机验证：关闭同机专属能力，纯走网络（TCP 可靠通道）。
@@ -80,7 +80,7 @@ int main(int argc, char** argv)
     // ---- 订阅：统计来自对端的 pub 消息 ----
     std::atomic<long> peer_pub_recv{0};
     std::atomic<long> total_recv{0};
-    auto sub = mw->create_subscriber(sub_topic, [&](const yymw::Message& m) {
+    auto sub = mw->createSubscriber(sub_topic, [&](const yymw::Message& m) {
         total_recv.fetch_add(1);
         if (m.topic() == peer_pub_topic) {
             long n = peer_pub_recv.fetch_add(1) + 1;
@@ -94,15 +94,15 @@ int main(int argc, char** argv)
 
     // ---- RPC 服务端：提供 echo-<self_tag> ----
     std::atomic<long> svc_calls{0};
-    auto server = mw->create_rpc_server(
+    auto server = mw->createRpcServer(
         svc_name, [&svc_calls, &svc_name](const std::string& req) {
             svc_calls.fetch_add(1);
             return svc_name + ":" + req;
         });
 
     // ---- 发布者 + RPC 客户端 ----
-    auto pub = mw->create_publisher(pub_topic);
-    auto client = mw->create_rpc_client(call_svc);
+    auto pub = mw->createPublisher(pub_topic);
+    auto client = mw->createRpcClient(call_svc);
 
     const auto t_end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
     std::atomic<long> rpc_ok{0};

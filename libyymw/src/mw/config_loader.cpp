@@ -85,12 +85,12 @@ public:
 
     bool parse( Json& out )
     {
-        skip_space();
-        if ( !parse_value( out ) )
+        skipSpace();
+        if ( !parseValue( out ) )
         {
             return false;
         }
-        skip_space();
+        skipSpace();
         if ( pos_ != text_.size() )
         {
             return fail( "trailing characters" );
@@ -110,7 +110,7 @@ private:
         return false;
     }
 
-    void skip_space()
+    void skipSpace()
     {
         while ( pos_ < text_.size() )
         {
@@ -148,9 +148,9 @@ private:
         }
     }
 
-    bool parse_value( Json& out )
+    bool parseValue( Json& out )
     {
-        skip_space();
+        skipSpace();
         if ( pos_ >= text_.size() )
         {
             return fail( "unexpected end of input" );
@@ -159,20 +159,20 @@ private:
         const char c = text_[ pos_ ];
         if ( c == '{' )
         {
-            return parse_object( out );
+            return parseObject( out );
         }
         if ( c == '[' )
         {
-            return parse_array( out );
+            return parseArray( out );
         }
         if ( c == '"' )
         {
             out.kind = Json::Kind::String;
-            return parse_string( out.str );
+            return parseString( out.str );
         }
         if ( c == 't' || c == 'f' )
         {
-            return parse_bool( out );
+            return parseBool( out );
         }
         if ( c == 'n' )
         {
@@ -184,10 +184,10 @@ private:
             }
             return fail( "invalid literal" );
         }
-        return parse_number( out );
+        return parseNumber( out );
     }
 
-    bool parse_bool( Json& out )
+    bool parseBool( Json& out )
     {
         if ( text_.compare( pos_, 4, "true" ) == 0 )
         {
@@ -206,7 +206,7 @@ private:
         return fail( "invalid boolean" );
     }
 
-    bool parse_number( Json& out )
+    bool parseNumber( Json& out )
     {
         const char* begin  = text_.c_str() + pos_;
         char* end          = nullptr;
@@ -221,7 +221,7 @@ private:
         return true;
     }
 
-    static void append_utf8( std::string& out, unsigned cp )
+    static void appendUtf8( std::string& out, unsigned cp )
     {
         if ( cp <= 0x7F )
         {
@@ -240,7 +240,7 @@ private:
         }
     }
 
-    bool parse_string( std::string& out )
+    bool parseString( std::string& out )
     {
         ++pos_;  // 跳过起始引号
         out.clear();
@@ -317,7 +317,7 @@ private:
                         }
                     }
                     pos_ += 4;
-                    append_utf8( out, cp );
+                    appendUtf8( out, cp );
                     break;
                 }
                 default :
@@ -327,11 +327,11 @@ private:
         return fail( "unterminated string" );
     }
 
-    bool parse_object( Json& out )
+    bool parseObject( Json& out )
     {
         out.kind = Json::Kind::Object;
         ++pos_;  // '{'
-        skip_space();
+        skipSpace();
         if ( pos_ < text_.size() && text_[ pos_ ] == '}' )
         {
             ++pos_;
@@ -339,30 +339,30 @@ private:
         }
         while ( pos_ < text_.size() )
         {
-            skip_space();
+            skipSpace();
             if ( pos_ >= text_.size() || text_[ pos_ ] != '"' )
             {
                 return fail( "object key expected" );
             }
             std::string key;
-            if ( !parse_string( key ) )
+            if ( !parseString( key ) )
             {
                 return false;
             }
-            skip_space();
+            skipSpace();
             if ( pos_ >= text_.size() || text_[ pos_ ] != ':' )
             {
                 return fail( "':' expected" );
             }
             ++pos_;
             Json value;
-            if ( !parse_value( value ) )
+            if ( !parseValue( value ) )
             {
                 return false;
             }
             out.object.emplace_back( std::move( key ), std::move( value ) );
 
-            skip_space();
+            skipSpace();
             if ( pos_ < text_.size() && text_[ pos_ ] == ',' )
             {
                 ++pos_;
@@ -378,11 +378,11 @@ private:
         return fail( "unterminated object" );
     }
 
-    bool parse_array( Json& out )
+    bool parseArray( Json& out )
     {
         out.kind = Json::Kind::Array;
         ++pos_;  // '['
-        skip_space();
+        skipSpace();
         if ( pos_ < text_.size() && text_[ pos_ ] == ']' )
         {
             ++pos_;
@@ -391,13 +391,13 @@ private:
         while ( pos_ < text_.size() )
         {
             Json value;
-            if ( !parse_value( value ) )
+            if ( !parseValue( value ) )
             {
                 return false;
             }
             out.array.push_back( std::move( value ) );
 
-            skip_space();
+            skipSpace();
             if ( pos_ < text_.size() && text_[ pos_ ] == ',' )
             {
                 ++pos_;
@@ -421,7 +421,7 @@ private:
 // ----------------------------------------------------------------------
 // 字段合并辅助：类型不匹配时忽略，保持配置容错
 // ----------------------------------------------------------------------
-bool read_string( const Json& obj, const char* key, std::string& out )
+bool readString( const Json& obj, const char* key, std::string& out )
 {
     const Json* v = obj.get( key );
     if ( v == nullptr || v->kind != Json::Kind::String )
@@ -432,7 +432,7 @@ bool read_string( const Json& obj, const char* key, std::string& out )
     return true;
 }
 
-bool read_bool( const Json& obj, const char* key, bool& out )
+bool readBool( const Json& obj, const char* key, bool& out )
 {
     const Json* v = obj.get( key );
     if ( v == nullptr || v->kind != Json::Kind::Bool )
@@ -443,7 +443,7 @@ bool read_bool( const Json& obj, const char* key, bool& out )
     return true;
 }
 
-bool read_size( const Json& obj, const char* key, std::size_t& out )
+bool readSize( const Json& obj, const char* key, std::size_t& out )
 {
     const Json* v = obj.get( key );
     if ( v == nullptr || v->kind != Json::Kind::Number || v->number < 0 )
@@ -454,10 +454,10 @@ bool read_size( const Json& obj, const char* key, std::size_t& out )
     return true;
 }
 
-bool read_u32( const Json& obj, const char* key, std::uint32_t& out )
+bool readU32( const Json& obj, const char* key, std::uint32_t& out )
 {
     std::size_t tmp = out;
-    if ( !read_size( obj, key, tmp ) )
+    if ( !readSize( obj, key, tmp ) )
     {
         return false;
     }
@@ -465,10 +465,10 @@ bool read_u32( const Json& obj, const char* key, std::uint32_t& out )
     return true;
 }
 
-bool read_u16( const Json& obj, const char* key, std::uint16_t& out )
+bool readU16( const Json& obj, const char* key, std::uint16_t& out )
 {
     std::size_t tmp = out;
-    if ( !read_size( obj, key, tmp ) )
+    if ( !readSize( obj, key, tmp ) )
     {
         return false;
     }
@@ -476,10 +476,10 @@ bool read_u16( const Json& obj, const char* key, std::uint16_t& out )
     return true;
 }
 
-bool read_u8( const Json& obj, const char* key, std::uint8_t& out )
+bool readU8( const Json& obj, const char* key, std::uint8_t& out )
 {
     std::size_t tmp = out;
-    if ( !read_size( obj, key, tmp ) || tmp > 255 )
+    if ( !readSize( obj, key, tmp ) || tmp > 255 )
     {
         return false;
     }
@@ -488,7 +488,7 @@ bool read_u8( const Json& obj, const char* key, std::uint8_t& out )
 }
 
 // 读取字符串数组；键缺失或非数组时返回 false（保留原值）。
-bool read_string_array( const Json& obj,
+bool readStringArray( const Json& obj,
                         const char* key,
                         std::vector<std::string>& out )
 {
@@ -508,7 +508,7 @@ bool read_string_array( const Json& obj,
     return true;
 }
 
-bool parse_reliability( const std::string& s, Reliability& out )
+bool parseReliability( const std::string& s, Reliability& out )
 {
     if ( s == "reliable" )
     {
@@ -523,7 +523,7 @@ bool parse_reliability( const std::string& s, Reliability& out )
     return false;
 }
 
-bool parse_history( const std::string& s, HistoryKind& out )
+bool parseHistory( const std::string& s, HistoryKind& out )
 {
     if ( s == "keep_last" || s == "keeplast" )
     {
@@ -538,7 +538,7 @@ bool parse_history( const std::string& s, HistoryKind& out )
     return false;
 }
 
-bool parse_transport( const std::string& s, TransportKind& out )
+bool parseTransport( const std::string& s, TransportKind& out )
 {
     if ( s == "tcp" )
     {
@@ -575,7 +575,7 @@ bool parse_transport( const std::string& s, TransportKind& out )
     return true;
 }
 
-void apply_shm( const Json& root, ShmConfig& shm )
+void applyShm( const Json& root, ShmConfig& shm )
 {
     const Json* obj = root.get( "shm" );
     if ( obj == nullptr || obj->kind != Json::Kind::Object )
@@ -584,7 +584,7 @@ void apply_shm( const Json& root, ShmConfig& shm )
     }
 
     std::string text;
-    if ( read_string( *obj, "mode", text ) )
+    if ( readString( *obj, "mode", text ) )
     {
         if ( text == "auto" )
         {
@@ -604,26 +604,26 @@ void apply_shm( const Json& root, ShmConfig& shm )
         }
     }
 
-    read_size( *obj, "threshold", shm.threshold );
-    read_size( *obj, "segment_size", shm.segment_size );
-    read_size( *obj, "max_chunk", shm.max_chunk );
-    read_size( *obj, "alignment", shm.alignment );
-    read_bool( *obj, "fallback_copy", shm.fallback_copy );
-    read_bool( *obj, "zero_copy_receive", shm.zero_copy_receive );
-    read_bool( *obj, "allow_native", shm.allow_native );
-    read_string( *obj, "device", shm.device );
-    read_string( *obj, "fd_channel", shm.fd_channel );
-    read_u32( *obj, "fd_timeout_ms", shm.fd_timeout_ms );
-    read_bool( *obj, "allow_any_peer_uid", shm.allow_any_peer_uid );
-    read_string( *obj, "name_prefix", shm.name_prefix );
-    read_size( *obj, "dedup_window", shm.dedup_window );
-    read_u32( *obj, "retire_grace_ms", shm.retire_grace_ms );
-    read_size( *obj, "pool_slot_size", shm.pool_slot_size );
-    read_size( *obj, "pool_slot_count", shm.pool_slot_count );
-    read_u32( *obj, "pool_wait_ms", shm.pool_wait_ms );
-    read_u32( *obj, "pool_retire_grace_ms", shm.pool_retire_grace_ms );
+    readSize( *obj, "threshold", shm.threshold );
+    readSize( *obj, "segment_size", shm.segment_size );
+    readSize( *obj, "max_chunk", shm.max_chunk );
+    readSize( *obj, "alignment", shm.alignment );
+    readBool( *obj, "fallback_copy", shm.fallback_copy );
+    readBool( *obj, "zero_copy_receive", shm.zero_copy_receive );
+    readBool( *obj, "allow_native", shm.allow_native );
+    readString( *obj, "device", shm.device );
+    readString( *obj, "fd_channel", shm.fd_channel );
+    readU32( *obj, "fd_timeout_ms", shm.fd_timeout_ms );
+    readBool( *obj, "allow_any_peer_uid", shm.allow_any_peer_uid );
+    readString( *obj, "name_prefix", shm.name_prefix );
+    readSize( *obj, "dedup_window", shm.dedup_window );
+    readU32( *obj, "retire_grace_ms", shm.retire_grace_ms );
+    readSize( *obj, "pool_slot_size", shm.pool_slot_size );
+    readSize( *obj, "pool_slot_count", shm.pool_slot_count );
+    readU32( *obj, "pool_wait_ms", shm.pool_wait_ms );
+    readU32( *obj, "pool_retire_grace_ms", shm.pool_retire_grace_ms );
 
-    if ( read_string( *obj, "alloc_mode", text ) )
+    if ( readString( *obj, "alloc_mode", text ) )
     {
         if ( text == "oneshot" )
         {
@@ -651,24 +651,24 @@ void apply_shm( const Json& root, ShmConfig& shm )
 
 // "discovery": { listen_endpoint, peers:[...], beacon_ms, lease_ms, host_id,
 // metadata }
-void apply_discovery( const Json& root, DiscoveryConfig& d )
+void applyDiscovery( const Json& root, DiscoveryConfig& d )
 {
     const Json* obj = root.get( "discovery" );
     if ( obj == nullptr || obj->kind != Json::Kind::Object )
     {
         return;
     }
-    read_string( *obj, "listen_endpoint", d.listen_endpoint );
-    read_string( *obj, "host_id", d.host_id );
-    read_string( *obj, "metadata", d.metadata );
-    read_u32( *obj, "beacon_ms", d.beacon_ms );
-    read_u32( *obj, "lease_ms", d.lease_ms );
+    readString( *obj, "listen_endpoint", d.listen_endpoint );
+    readString( *obj, "host_id", d.host_id );
+    readString( *obj, "metadata", d.metadata );
+    readU32( *obj, "beacon_ms", d.beacon_ms );
+    readU32( *obj, "lease_ms", d.lease_ms );
     // DESIGN §11.2 discovery 扩展
-    read_bool( *obj, "enabled", d.enabled );
-    read_string( *obj, "mcast_group", d.mcast_group );
-    read_u16( *obj, "mcast_port", d.mcast_port );
-    read_bool( *obj, "broadcast", d.broadcast );
-    read_string_array( *obj, "unicast_peers", d.unicast_peers );
+    readBool( *obj, "enabled", d.enabled );
+    readString( *obj, "mcast_group", d.mcast_group );
+    readU16( *obj, "mcast_port", d.mcast_port );
+    readBool( *obj, "broadcast", d.broadcast );
+    readStringArray( *obj, "unicast_peers", d.unicast_peers );
     if ( const Json* peers = obj->get( "peers" );
          peers != nullptr && peers->kind == Json::Kind::Array )
     {
@@ -683,48 +683,48 @@ void apply_discovery( const Json& root, DiscoveryConfig& d )
     }
 }
 
-void apply_chunked( const Json& root, ChunkedConfig& c )
+void applyChunked( const Json& root, ChunkedConfig& c )
 {
     const Json* obj = root.get( "chunked" );
     if ( obj == nullptr || obj->kind != Json::Kind::Object )
     {
         return;
     }
-    read_bool( *obj, "enabled", c.enabled );
-    read_size( *obj, "threshold", c.threshold );
-    read_size( *obj, "chunk_size", c.chunk_size );
+    readBool( *obj, "enabled", c.enabled );
+    readSize( *obj, "threshold", c.threshold );
+    readSize( *obj, "chunk_size", c.chunk_size );
 }
 
 // "net": { interfaces:[...], tcp_listen, enable_udp, enable_ws,
 //          connect_retry_ms, keepalive_ms, peer_timeout_ms, rcvbuf_bytes,
 //          max_frame_bytes, ipc_mode, ipc_path }
-void apply_net( const Json& root, NetConfig& n )
+void applyNet( const Json& root, NetConfig& n )
 {
     const Json* obj = root.get( "net" );
     if ( obj == nullptr || obj->kind != Json::Kind::Object )
     {
         return;
     }
-    read_string_array( *obj, "interfaces", n.interfaces );
-    read_string( *obj, "tcp_listen", n.tcp_listen );
-    read_bool( *obj, "enable_udp", n.enable_udp );
-    read_bool( *obj, "enable_ws", n.enable_ws );
-    read_u32( *obj, "connect_retry_ms", n.connect_retry_ms );
-    read_u32( *obj, "keepalive_ms", n.keepalive_ms );
-    read_u32( *obj, "peer_timeout_ms", n.peer_timeout_ms );
-    read_u32( *obj, "rcvbuf_bytes", n.rcvbuf_bytes );
-    read_u32( *obj, "max_frame_bytes", n.max_frame_bytes );
-    read_string( *obj, "ipc_mode", n.ipc_mode );
-    read_string( *obj, "ipc_path", n.ipc_path );
-    read_u32( *obj, "ipc_rcvbuf_bytes", n.ipc_rcvbuf_bytes );
-    read_u32( *obj, "ipc_sndbuf_bytes", n.ipc_sndbuf_bytes );
+    readStringArray( *obj, "interfaces", n.interfaces );
+    readString( *obj, "tcp_listen", n.tcp_listen );
+    readBool( *obj, "enable_udp", n.enable_udp );
+    readBool( *obj, "enable_ws", n.enable_ws );
+    readU32( *obj, "connect_retry_ms", n.connect_retry_ms );
+    readU32( *obj, "keepalive_ms", n.keepalive_ms );
+    readU32( *obj, "peer_timeout_ms", n.peer_timeout_ms );
+    readU32( *obj, "rcvbuf_bytes", n.rcvbuf_bytes );
+    readU32( *obj, "max_frame_bytes", n.max_frame_bytes );
+    readString( *obj, "ipc_mode", n.ipc_mode );
+    readString( *obj, "ipc_path", n.ipc_path );
+    readU32( *obj, "ipc_rcvbuf_bytes", n.ipc_rcvbuf_bytes );
+    readU32( *obj, "ipc_sndbuf_bytes", n.ipc_sndbuf_bytes );
     // "link_monitor": { enabled, interval_ms }   DESIGN LINK_MONITOR §5
     if ( const Json* lm = obj->get( "link_monitor" );
          lm != nullptr && lm->kind == Json::Kind::Object )
     {
-        read_bool( *lm, "enabled", n.link_monitor.enabled );
+        readBool( *lm, "enabled", n.link_monitor.enabled );
         std::uint32_t interval = 0;
-        if ( read_u32( *lm, "interval_ms", interval ) )
+        if ( readU32( *lm, "interval_ms", interval ) )
         {
             n.link_monitor.interval_ms = static_cast<int>( interval );
         }
@@ -733,23 +733,23 @@ void apply_net( const Json& root, NetConfig& n )
 
 // "registry": { enabled, segment_name, max_nodes, heartbeat_ms, dead_ms,
 // auto_connect }
-void apply_registry( const Json& root, RegistryConfig& r )
+void applyRegistry( const Json& root, RegistryConfig& r )
 {
     const Json* obj = root.get( "registry" );
     if ( obj == nullptr || obj->kind != Json::Kind::Object )
     {
         return;
     }
-    read_bool( *obj, "enabled", r.enabled );
-    read_string( *obj, "segment_name", r.segment_name );
-    read_u32( *obj, "max_nodes", r.max_nodes );
-    read_u32( *obj, "heartbeat_ms", r.heartbeat_ms );
-    read_u32( *obj, "dead_ms", r.dead_ms );
-    read_bool( *obj, "auto_connect", r.auto_connect );
+    readBool( *obj, "enabled", r.enabled );
+    readString( *obj, "segment_name", r.segment_name );
+    readU32( *obj, "max_nodes", r.max_nodes );
+    readU32( *obj, "heartbeat_ms", r.heartbeat_ms );
+    readU32( *obj, "dead_ms", r.dead_ms );
+    readBool( *obj, "auto_connect", r.auto_connect );
 }
 
 // "qos": { default: {...}, topics: [ {...}, ... ] }   DESIGN §5.5 / §11.2
-void apply_qos( const Json& root,
+void applyQos( const Json& root,
                 QosConfig& def,
                 std::vector<QosTopicRule>& topics )
 {
@@ -762,19 +762,19 @@ void apply_qos( const Json& root,
     if ( const Json* d = obj->get( "default" );
          d != nullptr && d->kind == Json::Kind::Object )
     {
-        if ( read_string( *d, "reliability", text ) )
+        if ( readString( *d, "reliability", text ) )
         {
-            parse_reliability( text, def.reliability );
+            parseReliability( text, def.reliability );
         }
-        if ( read_string( *d, "history", text ) )
+        if ( readString( *d, "history", text ) )
         {
-            parse_history( text, def.history );
+            parseHistory( text, def.history );
         }
-        read_u32( *d, "depth", def.depth );
-        read_u32( *d, "deadline_ms", def.deadline_ms );
-        read_u32( *d, "lifespan_ms", def.lifespan_ms );
-        read_u8( *d, "priority", def.priority );
-        read_bool( *d, "block_on_full", def.block_on_full );
+        readU32( *d, "depth", def.depth );
+        readU32( *d, "deadline_ms", def.deadline_ms );
+        readU32( *d, "lifespan_ms", def.lifespan_ms );
+        readU8( *d, "priority", def.priority );
+        readBool( *d, "block_on_full", def.block_on_full );
     }
     if ( const Json* arr = obj->get( "topics" );
          arr != nullptr && arr->kind == Json::Kind::Array )
@@ -787,28 +787,28 @@ void apply_qos( const Json& root,
                 continue;
             }
             QosTopicRule rule;
-            read_string( item, "pattern", rule.pattern );
-            if ( read_string( item, "reliability", text ) )
+            readString( item, "pattern", rule.pattern );
+            if ( readString( item, "reliability", text ) )
             {
-                if ( parse_reliability( text, rule.reliability ) )
+                if ( parseReliability( text, rule.reliability ) )
                 {
                     rule.has_reliability = true;
                 }
             }
-            if ( read_string( item, "transport", text ) )
+            if ( readString( item, "transport", text ) )
             {
-                if ( parse_transport( text, rule.transport ) )
+                if ( parseTransport( text, rule.transport ) )
                 {
                     rule.has_transport = true;
                 }
             }
             // mcast 组播组地址复用为 transport_endpoint（DESIGN 示例
             // mcast_group）
-            read_string( item, "mcast_group", rule.transport_endpoint );
-            read_string( item, "transport_endpoint", rule.transport_endpoint );
-            read_u32( item, "depth", rule.depth );
-            read_u32( item, "deadline_ms", rule.deadline_ms );
-            read_u8( item, "priority", rule.priority );
+            readString( item, "mcast_group", rule.transport_endpoint );
+            readString( item, "transport_endpoint", rule.transport_endpoint );
+            readU32( item, "depth", rule.depth );
+            readU32( item, "deadline_ms", rule.deadline_ms );
+            readU8( item, "priority", rule.priority );
             topics.push_back( std::move( rule ) );
         }
     }
@@ -816,22 +816,22 @@ void apply_qos( const Json& root,
 
 // "acl": { allow_nodes, deny_nodes, allow_cidrs, deny_cidrs, allow_topics,
 // deny_topics }
-void apply_acl( const Json& root, AclConfig& a )
+void applyAcl( const Json& root, AclConfig& a )
 {
     const Json* obj = root.get( "acl" );
     if ( obj == nullptr || obj->kind != Json::Kind::Object )
     {
         return;
     }
-    read_string_array( *obj, "allow_nodes", a.allow_nodes );
-    read_string_array( *obj, "deny_nodes", a.deny_nodes );
-    read_string_array( *obj, "allow_cidrs", a.allow_cidrs );
-    read_string_array( *obj, "deny_cidrs", a.deny_cidrs );
-    read_string_array( *obj, "allow_topics", a.allow_topics );
-    read_string_array( *obj, "deny_topics", a.deny_topics );
+    readStringArray( *obj, "allow_nodes", a.allow_nodes );
+    readStringArray( *obj, "deny_nodes", a.deny_nodes );
+    readStringArray( *obj, "allow_cidrs", a.allow_cidrs );
+    readStringArray( *obj, "deny_cidrs", a.deny_cidrs );
+    readStringArray( *obj, "allow_topics", a.allow_topics );
+    readStringArray( *obj, "deny_topics", a.deny_topics );
 }
 
-bool apply_root( const Json& root, Config& cfg, std::string* err )
+bool applyRoot( const Json& root, Config& cfg, std::string* err )
 {
     if ( root.kind != Json::Kind::Object )
     {
@@ -847,7 +847,7 @@ bool apply_root( const Json& root, Config& cfg, std::string* err )
     // 避免新配置在旧库上被静默按旧语义解析而走错路径。
     std::uint32_t version = 1;
     if ( root.get( "schema_version" ) != nullptr
-         && !read_u32( root, "schema_version", version ) )
+         && !readU32( root, "schema_version", version ) )
     {
         if ( err != nullptr )
         {
@@ -870,19 +870,19 @@ bool apply_root( const Json& root, Config& cfg, std::string* err )
     // backend。旧配置若残留 "backend" 键，忽略即可——不报错、不影响行为。
 
     std::string text;
-    read_string( root, "config_file", cfg.config_file );
+    readString( root, "config_file", cfg.config_file );
 
     // ---- 先读旧扁平键（最低优先级，保证向后兼容）----
-    read_string( root, "uuid", cfg.uuid );
-    read_string( root, "connect_endpoint", cfg.connect_endpoint );
-    read_string( root, "listen_endpoint", cfg.listen_endpoint );
-    read_string( root, "multicast_interface", cfg.multicast_interface );
-    read_string( root, "rpc_listen_endpoint", cfg.rpc_listen_endpoint );
-    read_string( root, "rpc_connect_endpoint", cfg.rpc_connect_endpoint );
-    read_bool( root, "peer_mode", cfg.peer_mode );
-    read_u16( root, "peer_listen_port", cfg.peer_listen_port );
-    read_u32( root, "connect_retry_ms", cfg.connect_retry_ms );
-    if ( read_string( root, "reliability", text ) )
+    readString( root, "uuid", cfg.uuid );
+    readString( root, "connect_endpoint", cfg.connect_endpoint );
+    readString( root, "listen_endpoint", cfg.listen_endpoint );
+    readString( root, "multicast_interface", cfg.multicast_interface );
+    readString( root, "rpc_listen_endpoint", cfg.rpc_listen_endpoint );
+    readString( root, "rpc_connect_endpoint", cfg.rpc_connect_endpoint );
+    readBool( root, "peer_mode", cfg.peer_mode );
+    readU16( root, "peer_listen_port", cfg.peer_listen_port );
+    readU32( root, "connect_retry_ms", cfg.connect_retry_ms );
+    if ( readString( root, "reliability", text ) )
     {
         if ( text == "reliable" )
         {
@@ -898,11 +898,11 @@ bool apply_root( const Json& root, Config& cfg, std::string* err )
     if ( const Json* node = root.get( "node" );
          node != nullptr && node->kind == Json::Kind::Object )
     {
-        read_string( *node, "uuid", cfg.uuid );
-        read_string( *node, "name", cfg.node_name );
-        read_string( *node, "host_id", cfg.discovery.host_id );
-        read_string( *node, "metadata", cfg.discovery.metadata );
-        if ( read_string( *node, "reliability", text ) )
+        readString( *node, "uuid", cfg.uuid );
+        readString( *node, "name", cfg.node_name );
+        readString( *node, "host_id", cfg.discovery.host_id );
+        readString( *node, "metadata", cfg.discovery.metadata );
+        if ( readString( *node, "reliability", text ) )
         {
             if ( text == "reliable" )
             {
@@ -918,42 +918,42 @@ bool apply_root( const Json& root, Config& cfg, std::string* err )
     if ( const Json* tr = root.get( "transport" );
          tr != nullptr && tr->kind == Json::Kind::Object )
     {
-        read_string( *tr, "connect_endpoint", cfg.connect_endpoint );
-        read_string( *tr, "listen_endpoint", cfg.listen_endpoint );
-        read_string( *tr, "multicast_interface", cfg.multicast_interface );
-        read_bool( *tr, "peer_mode", cfg.peer_mode );
-        read_u16( *tr, "peer_listen_port", cfg.peer_listen_port );
-        read_u32( *tr, "connect_retry_ms", cfg.connect_retry_ms );
+        readString( *tr, "connect_endpoint", cfg.connect_endpoint );
+        readString( *tr, "listen_endpoint", cfg.listen_endpoint );
+        readString( *tr, "multicast_interface", cfg.multicast_interface );
+        readBool( *tr, "peer_mode", cfg.peer_mode );
+        readU16( *tr, "peer_listen_port", cfg.peer_listen_port );
+        readU32( *tr, "connect_retry_ms", cfg.connect_retry_ms );
 
         // rpc：标准放 transport.rpc{}；同时兼容 transport 下的扁平
         // rpc_*_endpoint
         if ( const Json* rpc = tr->get( "rpc" );
              rpc != nullptr && rpc->kind == Json::Kind::Object )
         {
-            read_string( *rpc, "listen_endpoint", cfg.rpc_listen_endpoint );
-            read_string( *rpc, "connect_endpoint", cfg.rpc_connect_endpoint );
+            readString( *rpc, "listen_endpoint", cfg.rpc_listen_endpoint );
+            readString( *rpc, "connect_endpoint", cfg.rpc_connect_endpoint );
         }
         else
         {
-            read_string( *tr, "rpc_listen_endpoint", cfg.rpc_listen_endpoint );
-            read_string(
+            readString( *tr, "rpc_listen_endpoint", cfg.rpc_listen_endpoint );
+            readString(
                 *tr, "rpc_connect_endpoint", cfg.rpc_connect_endpoint );
         }
     }
 
-    apply_shm( root, cfg.shm );
-    apply_chunked( root, cfg.chunked );
-    apply_discovery( root, cfg.discovery );
-    apply_net( root, cfg.net );
-    apply_registry( root, cfg.registry );
-    apply_qos( root, cfg.qos_default, cfg.qos_topics );
-    apply_acl( root, cfg.acl );
+    applyShm( root, cfg.shm );
+    applyChunked( root, cfg.chunked );
+    applyDiscovery( root, cfg.discovery );
+    applyNet( root, cfg.net );
+    applyRegistry( root, cfg.registry );
+    applyQos( root, cfg.qos_default, cfg.qos_topics );
+    applyAcl( root, cfg.acl );
     return true;
 }
 
 }  // namespace
 
-bool load_config_file( const std::string& path, Config& out, std::string* err )
+bool loadConfigFile( const std::string& path, Config& out, std::string* err )
 {
     std::ifstream in( path );
     if ( !in )
@@ -981,7 +981,7 @@ bool load_config_file( const std::string& path, Config& out, std::string* err )
         return false;
     }
 
-    return apply_root( root, out, err );
+    return applyRoot( root, out, err );
 }
 
 }  // namespace yymw

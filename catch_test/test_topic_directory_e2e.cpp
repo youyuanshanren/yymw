@@ -62,10 +62,10 @@ bool wait_until(const std::function<bool()>& pred, int timeout_ms)
 
 // 零 IP 节点：显式临时监听口（beacon 通告 ctrl_port）、独立 beacon 单播口、
 // 全互发 unicast_peers；关同机自动建连以专测 beacon 匹配路径。
-yymw::Config make_node(const char* name, std::uint16_t beacon_port,
+yymw::Config makeNode(const char* name, std::uint16_t beacon_port,
                        const std::vector<std::string>& peers)
 {
-    yymw::Config c = yymw::Config::create_default();
+    yymw::Config c = yymw::Config::createDefault();
     c.node_name = name;
     c.net.ipc_mode = "tcp";
     c.registry.enabled = false;                 // 关注册表 → 专测 beacon 路径
@@ -84,7 +84,7 @@ yymw::Config make_node(const char* name, std::uint16_t beacon_port,
 TEST_CASE( "topic directory e2e: zero-config cross-host auto-connect + restart recovery" )
 {
     // ---- B（订阅者 cam/#）与 C（无关节点 other/x）先启动 ----
-    yymw::Config cb = make_node("dir-B", 47702, {"127.0.0.1:47701", "127.0.0.1:47703"});
+    yymw::Config cb = makeNode("dir-B", 47702, {"127.0.0.1:47701", "127.0.0.1:47703"});
     auto beB = std::make_unique<yymw::CoreBackend>(cb);
     yymw::CoreBackend* rb = beB.get();
     yymw::Middleware B(std::move(beB));
@@ -93,7 +93,7 @@ TEST_CASE( "topic directory e2e: zero-config cross-host auto-connect + restart r
     std::atomic<int> deadOther{0};
     std::mutex otherM;
     std::string deadOtherReason;
-    CHECK(B.enable_discovery(
+    CHECK(B.enableDiscovery(
         "metaB", [&](const yymw::PeerInfo&) {},
         [&](const yymw::PeerInfo& p) {
             if (p.reason == "bye") {
@@ -106,33 +106,33 @@ TEST_CASE( "topic directory e2e: zero-config cross-host auto-connect + restart r
         }));
 
     Collector colC;
-    yymw::Config cc = make_node("dir-C", 47703, {"127.0.0.1:47701", "127.0.0.1:47702"});
+    yymw::Config cc = makeNode("dir-C", 47703, {"127.0.0.1:47701", "127.0.0.1:47702"});
     auto beC = std::make_unique<yymw::CoreBackend>(cc);
     yymw::CoreBackend* rc = beC.get();
     yymw::Middleware C(std::move(beC));
     CHECK(C.initialize(cc));
-    CHECK(C.enable_discovery(
+    CHECK(C.enableDiscovery(
         "metaC", [&](const yymw::PeerInfo&) {}, [&](const yymw::PeerInfo&) {}));
-    auto subC = C.create_subscriber("other/x", [&colC](const yymw::Message& m) { colC(m); });
+    auto subC = C.createSubscriber("other/x", [&colC](const yymw::Message& m) { colC(m); });
     CHECK(subC != nullptr);
 
     Collector colB;
-    auto subB = B.create_subscriber("cam/#", [&colB](const yymw::Message& m) { colB(m); });
+    auto subB = B.createSubscriber("cam/#", [&colB](const yymw::Message& m) { colB(m); });
     CHECK(subB != nullptr);
 
     // ---- A（发布者 cam/front）后启动：零 IP，仅靠 beacon 主题通告 ----
-    yymw::Config ca = make_node("dir-A", 47701, {"127.0.0.1:47702", "127.0.0.1:47703"});
+    yymw::Config ca = makeNode("dir-A", 47701, {"127.0.0.1:47702", "127.0.0.1:47703"});
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    CHECK(A.enable_discovery(
+    CHECK(A.enableDiscovery(
         "metaA", [&](const yymw::PeerInfo&) {}, [&](const yymw::PeerInfo&) {}));
-    auto pubA = A.create_publisher("cam/front");
+    auto pubA = A.createPublisher("cam/front");
     CHECK(pubA != nullptr);
 
     // 1) A↔B 按 key 自动建连（A 侧看到 B 的订阅通告）
-    CHECK(wait_until([&] { return ra->has_remote_subscriber("cam/front"); }, 8000));
+    CHECK(wait_until([&] { return ra->hasRemoteSubscriber("cam/front"); }, 8000));
 
     const int N = 20;
     for (int i = 0; i < N; ++i) {
@@ -158,17 +158,17 @@ TEST_CASE( "topic directory e2e: zero-config cross-host auto-connect + restart r
     CHECK(wait_until([&] { return deadReasonBye.load() + deadOther.load() > 0; }, 3000));
 
     // 4) A2 重启（全新 uuid/端口）→ 首拍 beacon 匹配 → 自动重建 → 数据恢复
-    yymw::Config ca2 = make_node("dir-A2", 47701, {"127.0.0.1:47702", "127.0.0.1:47703"});
+    yymw::Config ca2 = makeNode("dir-A2", 47701, {"127.0.0.1:47702", "127.0.0.1:47703"});
     auto beA2 = std::make_unique<yymw::CoreBackend>(ca2);
     yymw::CoreBackend* ra2 = beA2.get();
     yymw::Middleware A2(std::move(beA2));
     CHECK(A2.initialize(ca2));
-    CHECK(A2.enable_discovery(
+    CHECK(A2.enableDiscovery(
         "metaA2", [&](const yymw::PeerInfo&) {}, [&](const yymw::PeerInfo&) {}));
-    auto pubA2 = A2.create_publisher("cam/front");
+    auto pubA2 = A2.createPublisher("cam/front");
     CHECK(pubA2 != nullptr);
 
-    CHECK(wait_until([&] { return ra2->has_remote_subscriber("cam/front"); }, 8000));
+    CHECK(wait_until([&] { return ra2->hasRemoteSubscriber("cam/front"); }, 8000));
     for (int i = 0; i < N; ++i) {
         CHECK(pubA2->publish("cam2-" + std::to_string(i)));
     }
@@ -188,8 +188,8 @@ TEST_CASE( "topic directory e2e: zero-config cross-host auto-connect + restart r
     pubA->shutdown();
     pubA2->shutdown();
     A2.shutdown();
-    C.disable_discovery();
-    B.disable_discovery();
+    C.disableDiscovery();
+    B.disableDiscovery();
     C.shutdown();
     B.shutdown();
 }

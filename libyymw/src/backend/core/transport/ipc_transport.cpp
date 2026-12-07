@@ -37,7 +37,7 @@ IpcTransport::~IpcTransport()
     shutdown();
 }
 
-void IpcTransport::set_frame_sink( FrameSink s )
+void IpcTransport::setFrameSink( FrameSink s )
 {
     sink_ = std::move( s );
 }
@@ -48,11 +48,11 @@ bool IpcTransport::open( const std::string& path, std::string* bound_path )
     int fd = -1;
     if ( path.empty() )
     {
-        fd = pal::ipc_bind_auto( actual );
+        fd = pal::ipcBindAuto( actual );
     }
     else
     {
-        fd     = pal::ipc_bind( path );
+        fd     = pal::ipcBind( path );
         actual = path;
     }
     if ( fd < 0 )
@@ -69,11 +69,11 @@ bool IpcTransport::open( const std::string& path, std::string* bound_path )
                                           : ( 4u << 20 );
     if ( rcv > 0 )
     {
-        pal::set_recv_buffer( fd_, rcv );
+        pal::setRecvBuffer( fd_, rcv );
     }
     if ( snd > 0 )
     {
-        pal::set_send_buffer( fd_, snd );
+        pal::setSendBuffer( fd_, snd );
     }
     {
         std::lock_guard<std::mutex> lk( path_m_ );
@@ -83,29 +83,29 @@ bool IpcTransport::open( const std::string& path, std::string* bound_path )
     {
         *bound_path = actual;
     }
-    recv_thread_ = std::thread( &IpcTransport::recv_loop, this );
+    recv_thread_ = std::thread( &IpcTransport::recvLoop, this );
     return true;
 }
 
-void IpcTransport::add_peer( const std::string& node_id, const std::string& p )
+void IpcTransport::addPeer( const std::string& node_id, const std::string& p )
 {
     std::lock_guard<std::mutex> lk( m_ );
     peers_[ node_id ] = p;
 }
 
-void IpcTransport::remove_peer( const std::string& node_id )
+void IpcTransport::removePeer( const std::string& node_id )
 {
     std::lock_guard<std::mutex> lk( m_ );
     peers_.erase( node_id );
 }
 
-std::string IpcTransport::bound_path() const
+std::string IpcTransport::boundPath() const
 {
     std::lock_guard<std::mutex> lk( path_m_ );
     return bound_path_;
 }
 
-bool IpcTransport::send_to_node( const std::string& node_id,
+bool IpcTransport::sendToNode( const std::string& node_id,
                                  const std::string& bytes )
 {
     if ( fd_ < 0 )
@@ -130,7 +130,7 @@ bool IpcTransport::send_to_node( const std::string& node_id,
     bool all_ok = true;
     for ( auto& d : dgrams )
     {
-        if ( !pal::ipc_sendto( fd_, dst, d.data(), d.size() ) )
+        if ( !pal::ipcSendto( fd_, dst, d.data(), d.size() ) )
         {
             all_ok = false;
         }
@@ -142,21 +142,21 @@ bool IpcTransport::send_to_node( const std::string& node_id,
     return all_ok;
 }
 
-void IpcTransport::recv_loop()
+void IpcTransport::recvLoop()
 {
     std::vector<char> buf( kIpcDatagram + 64 );
     std::string out;
     while ( !stop_.load() )
     {
         std::string from;
-        int n = pal::ipc_recvfrom( fd_, buf.data(), buf.size(), from, 100 );
+        int n = pal::ipcRecvfrom( fd_, buf.data(), buf.size(), from, 100 );
         if ( n <= 0 )
         {
             continue;
         }
         int rc =
             reassembler_.feed( buf.data(), static_cast<std::size_t>( n ), out );
-        reassembler_.purge_expired();
+        reassembler_.purgeExpired();
         if ( rc != 1 )
         {
             continue;
@@ -166,7 +166,7 @@ void IpcTransport::recv_loop()
         std::size_t max_frame = ctx_.config ? ctx_.config->net.max_frame_bytes
                                             : ( 64u << 20 );
         auto st =
-            decode_frame( out.data(), out.size(), max_frame, f, consumed );
+            decodeFrame( out.data(), out.size(), max_frame, f, consumed );
         if ( st != DecodeStatus::Ok )
         {
             continue;
@@ -174,7 +174,7 @@ void IpcTransport::recv_loop()
         recv_frames_.fetch_add( 1, std::memory_order_relaxed );
         if ( sink_ )
         {
-            sink_( reassembler_.last_src(), f );
+            sink_( reassembler_.lastSrc(), f );
         }
     }
 }
@@ -189,7 +189,7 @@ void IpcTransport::shutdown()
     }
     if ( fd_ >= 0 )
     {
-        pal::close_fd( fd_ );
+        pal::closeFd( fd_ );
     }
     if ( recv_thread_.joinable() )
     {

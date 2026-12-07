@@ -66,7 +66,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t add_local( const std::string& pattern,
+    std::uint64_t addLocal( const std::string& pattern,
                              const SubInfo& qos,
                              std::function<void( const Message& )> handler,
                              std::shared_ptr<Lane> lane );
@@ -77,7 +77,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void remove_local( std::uint64_t id );
+    void removeLocal( std::uint64_t id );
 
     /************************************************************************
      * @brief   匹配某精确主题的全部本机订阅
@@ -87,7 +87,7 @@ public:
      * @remarks
      * 返回 shared_ptr 副本，迭代期保活
      ************************************************************************/
-    std::vector<std::shared_ptr<LocalSub>> match_local(
+    std::vector<std::shared_ptr<LocalSub>> matchLocal(
         const std::string& topic );
 
     /************************************************************************
@@ -96,7 +96,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::vector<std::shared_ptr<LocalSub>> all_local();
+    std::vector<std::shared_ptr<LocalSub>> allLocal();
 
     // ---- 本机发布表（零配置同机建连用，DESIGN_OPT §3.5）----
 
@@ -107,7 +107,7 @@ public:
      * @remarks
      * 按 topic 引用计数，同一 topic 允许多个 publisher
      ************************************************************************/
-    void add_local_pub( const std::string& topic );
+    void addLocalPub( const std::string& topic );
 
     /************************************************************************
      * @brief   注销本机发布的精确 topic
@@ -116,7 +116,7 @@ public:
      * @remarks
      * 引用计数递减，同 topic 多 publisher 时取最后一个注销才移除
      ************************************************************************/
-    void remove_local_pub( const std::string& topic );
+    void removeLocalPub( const std::string& topic );
 
     /************************************************************************
      * @brief   获取本机全部发布 topic（去重）
@@ -124,7 +124,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::vector<std::string> all_local_pubs();
+    std::vector<std::string> allLocalPubs();
 
     // ---- 远端订阅表（node_id → 声明的 pattern 集合）----
 
@@ -135,7 +135,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void add_remote( const std::string& node_id, const SubInfo& info );
+    void addRemote( const std::string& node_id, const SubInfo& info );
 
     /************************************************************************
      * @brief   移除远端节点的一条订阅声明
@@ -144,7 +144,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void remove_remote( const std::string& node_id,
+    void removeRemote( const std::string& node_id,
                         const std::string& pattern );
 
     /************************************************************************
@@ -153,7 +153,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void clear_remote( const std::string& node_id );
+    void clearRemote( const std::string& node_id );
 
     /************************************************************************
      * @brief   查询订阅了某精确主题的远端节点
@@ -162,14 +162,14 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::vector<std::string> peers_matching( const std::string& topic );
+    std::vector<std::string> peersMatching( const std::string& topic );
 
     /************************************************************************
      * @brief   清空全部本机与远端订阅数据
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void clear_all();
+    void clearAll();
 
 private:
     struct RemoteEntry

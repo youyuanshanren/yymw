@@ -27,7 +27,7 @@
 namespace yymw {
 namespace core {
 namespace {
-std::string local_endpoint( const std::string& ip, std::uint16_t port )
+std::string localEndpoint( const std::string& ip, std::uint16_t port )
 {
     return "tcp/" + ( ip.empty() ? std::string( "0.0.0.0" ) : ip ) + ":"
            + std::to_string( port );
@@ -35,7 +35,7 @@ std::string local_endpoint( const std::string& ip, std::uint16_t port )
 
 // UDP 通告端点：未绑定（port=0）时为空串（不通告）；ip 取监听地址，0.0.0.0
 // 由上层用 TCP 连接远端 IP 兜底替换。DESIGN §6.2/§9.1。
-std::string udp_endpoint_of( const NodeContext& ctx )
+std::string udpEndpointOf( const NodeContext& ctx )
 {
     if ( ctx.udp_port == 0 )
     {
@@ -49,7 +49,7 @@ std::string udp_endpoint_of( const NodeContext& ctx )
 
 // UDS 通告端点：未启用（ipc_path 空）时为空串（不通告）。'@' 前缀 =
 // 抽象套接字。
-std::string ipc_endpoint_of( const NodeContext& ctx )
+std::string ipcEndpointOf( const NodeContext& ctx )
 {
     if ( ctx.ipc_path.empty() )
     {
@@ -59,7 +59,7 @@ std::string ipc_endpoint_of( const NodeContext& ctx )
 }
 
 // 发送失败 errno → 掉线原因/错误码（DESIGN LINK_MONITOR §4.3 路径 C）。
-void map_send_error( int err, std::string& reason, ErrorCode& code )
+void mapSendError( int err, std::string& reason, ErrorCode& code )
 {
     switch ( err )
     {
@@ -88,7 +88,7 @@ void map_send_error( int err, std::string& reason, ErrorCode& code )
 
 // 内核级 TCP keepalive（DESIGN LINK_MONITOR §4.3 路径 A）：参数由既有配置推导
 // （keepalive_ms=0 且 peer_timeout_ms=0 → 不启用）。失败静默忽略——应用层心跳兜底。
-void apply_tcp_keepalive( const Config* cfg, int fd )
+void applyTcpKeepalive( const Config* cfg, int fd )
 {
     if ( cfg == nullptr )
     {
@@ -104,7 +104,7 @@ void apply_tcp_keepalive( const Config* cfg, int fd )
     const int intvl_s = static_cast<int>( std::max<std::uint32_t>( ka / 1000, 1 ) );
     const int cnt_s =
         ( ka > 0 && pt > ka ) ? static_cast<int>( pt / ka ) : 5;
-    pal::set_tcp_keepalive( fd, idle_s, intvl_s, cnt_s );
+    pal::setTcpKeepalive( fd, idle_s, intvl_s, cnt_s );
 }
 }  // namespace
 
@@ -118,14 +118,14 @@ TcpTransport::~TcpTransport()
     shutdown();
 }
 
-void TcpTransport::set_handlers( FrameSink sink, PeerUp up, PeerDown down )
+void TcpTransport::setHandlers( FrameSink sink, PeerUp up, PeerDown down )
 {
     sink_ = std::move( sink );
     up_   = std::move( up );
     down_ = std::move( down );
 }
 
-void TcpTransport::add_thread( std::thread t )
+void TcpTransport::addThread( std::thread t )
 {
     std::lock_guard<std::mutex> lk( threads_m_ );
     if ( stop_.load() )
@@ -142,12 +142,12 @@ void TcpTransport::add_thread( std::thread t )
     threads_.push_back( std::move( t ) );
 }
 
-bool TcpTransport::start_listen( const std::string& bind_ip,
+bool TcpTransport::startListen( const std::string& bind_ip,
                                  std::uint16_t port,
                                  std::uint16_t* actual )
 {
     std::uint16_t got = 0;
-    int fd            = pal::tcp_listen( bind_ip, port, &got );
+    int fd            = pal::tcpListen( bind_ip, port, &got );
     if ( fd < 0 )
     {
         YYMW_CORE_LOG( 1, "tcp listen %s:%u failed", bind_ip.c_str(), port );
@@ -161,17 +161,17 @@ bool TcpTransport::start_listen( const std::string& bind_ip,
     }
     ctx_.tcp_port  = got;
     ctx_.listen_ip = bind_ip;
-    accept_thread_ = std::thread( &TcpTransport::accept_loop, this );
+    accept_thread_ = std::thread( &TcpTransport::acceptLoop, this );
     return true;
 }
 
-void TcpTransport::accept_loop()
+void TcpTransport::acceptLoop()
 {
     while ( !stop_.load() )
     {
         std::string ip;
         std::uint16_t port = 0;
-        int fd             = pal::tcp_accept( listen_fd_, ip, port, 200 );
+        int fd             = pal::tcpAccept( listen_fd_, ip, port, 200 );
         if ( fd < 0 )
         {
             continue;
@@ -181,7 +181,7 @@ void TcpTransport::accept_loop()
         p->remote_ip   = ip;
         p->remote_port = port;
         p->alive.store( true );
-        apply_tcp_keepalive( ctx_.config, fd );
+        applyTcpKeepalive( ctx_.config, fd );
         {
             std::lock_guard<std::mutex> lk( peers_m_ );
             all_peers_.push_back( p );
@@ -190,19 +190,19 @@ void TcpTransport::accept_loop()
         Frame h;
         h.type = MSG_HELLO;
         h.payload =
-            encode_hello( ctx_.name,
+            encodeHello( ctx_.name,
                           ctx_.uuid_hex,
                           ctx_.host_id,
                           ctx_.caps,
-                          local_endpoint( ctx_.listen_ip, listen_port_ ),
-                          udp_endpoint_of( ctx_ ),
-                          ipc_endpoint_of( ctx_ ) );
-        p->hello_sent = send_frame( p, h );
-        add_thread( std::thread( &TcpTransport::reader_loop, this, p ) );
+                          localEndpoint( ctx_.listen_ip, listen_port_ ),
+                          udpEndpointOf( ctx_ ),
+                          ipcEndpointOf( ctx_ ) );
+        p->hello_sent = sendFrame( p, h );
+        addThread( std::thread( &TcpTransport::readerLoop, this, p ) );
     }
 }
 
-bool TcpTransport::is_persistent_target( const std::string& ip,
+bool TcpTransport::isPersistentTarget( const std::string& ip,
                                          std::uint16_t port )
 {
     std::lock_guard<std::mutex> lk( targets_m_ );
@@ -232,7 +232,7 @@ void TcpTransport::connect( const std::string& ip,
         }
         connecting_.insert( key );
     }
-    add_thread( std::thread(
+    addThread( std::thread(
         [ this, ip, port, persistent ]
         {
             ConnectingGuard guard {
@@ -240,18 +240,18 @@ void TcpTransport::connect( const std::string& ip,
             };
             const std::uint32_t retry_ms =
                 ctx_.config ? ctx_.config->net.connect_retry_ms : 30000;
-            auto deadline         = pal::now_ms() + retry_ms;
+            auto deadline         = pal::nowMs() + retry_ms;
             std::uint32_t backoff = 200;
             while ( !stop_.load() )
             {
                 // 链路 down 暂停（DESIGN LINK_MONITOR §4.5）：挂起拨号直至
-                // resume（redial_persistent），避免恢复前空转连接尝试。
+                // resume（redialPersistent），避免恢复前空转连接尝试。
                 if ( dial_paused_.load() )
                 {
-                    pal::sleep_ms( 200 );
+                    pal::sleepMs( 200 );
                     continue;
                 }
-                int fd = pal::tcp_connect( ip, port, 1000 );
+                int fd = pal::tcpConnect( ip, port, 1000 );
                 if ( fd >= 0 )
                 {
                     auto p         = std::make_shared<Peer>();
@@ -260,44 +260,44 @@ void TcpTransport::connect( const std::string& ip,
                     p->remote_port = port;
                     p->outbound    = true;
                     p->alive.store( true );
-                    apply_tcp_keepalive( ctx_.config, fd );
+                    applyTcpKeepalive( ctx_.config, fd );
                     {
                         std::lock_guard<std::mutex> lk( peers_m_ );
                         all_peers_.push_back( p );
                     }
                     Frame h;
                     h.type    = MSG_HELLO;
-                    h.payload = encode_hello(
+                    h.payload = encodeHello(
                         ctx_.name,
                         ctx_.uuid_hex,
                         ctx_.host_id,
                         ctx_.caps,
-                        local_endpoint( ctx_.listen_ip, listen_port_ ),
-                        udp_endpoint_of( ctx_ ),
-                        ipc_endpoint_of( ctx_ ) );
-                    send_frame( p, h );
-                    add_thread(
-                        std::thread( &TcpTransport::reader_loop, this, p ) );
+                        localEndpoint( ctx_.listen_ip, listen_port_ ),
+                        udpEndpointOf( ctx_ ),
+                        ipcEndpointOf( ctx_ ) );
+                    sendFrame( p, h );
+                    addThread(
+                        std::thread( &TcpTransport::readerLoop, this, p ) );
                     return;
                 }
                 // 持久目标不设重试上限（断线重连直至
                 // shutdown）；普通目标按配置窗口放弃
                 if ( !persistent
-                     && ( retry_ms == 0 || pal::now_ms() >= deadline ) )
+                     && ( retry_ms == 0 || pal::nowMs() >= deadline ) )
                 {
                     YYMW_CORE_LOG(
                         1, "connect %s:%u give up", ip.c_str(), port );
                     return;
                 }
-                pal::sleep_ms( backoff );
+                pal::sleepMs( backoff );
                 backoff = std::min<std::uint32_t>( backoff * 2, 2000 );
             }
         } ) );
 }
 
-bool TcpTransport::send_frame( std::shared_ptr<Peer>& p, const Frame& f )
+bool TcpTransport::sendFrame( std::shared_ptr<Peer>& p, const Frame& f )
 {
-    std::string bytes = encode_frame( f );
+    std::string bytes = encodeFrame( f );
     std::lock_guard<std::mutex> lk( p->send_m );
     int fd = p->fd.load();
     if ( fd < 0 )
@@ -305,16 +305,16 @@ bool TcpTransport::send_frame( std::shared_ptr<Peer>& p, const Frame& f )
         return false;
     }
     int err = 0;
-    bool ok = pal::send_all( fd, bytes.data(), bytes.size(), &err );
+    bool ok = pal::sendAll( fd, bytes.data(), bytes.size(), &err );
     if ( ok )
     {
         tcp_sent_.fetch_add( 1 );
-        p->last_send_ms.store( pal::now_ms() );
+        p->last_send_ms.store( pal::nowMs() );
     }
     return ok;
 }
 
-bool TcpTransport::send_to_node( const std::string& node_id,
+bool TcpTransport::sendToNode( const std::string& node_id,
                                  const std::string& bytes )
 {
     std::shared_ptr<Peer> p;
@@ -334,11 +334,11 @@ bool TcpTransport::send_to_node( const std::string& node_id,
         return false;
     }
     int err = 0;
-    bool ok = pal::send_all( fd, bytes.data(), bytes.size(), &err );
+    bool ok = pal::sendAll( fd, bytes.data(), bytes.size(), &err );
     if ( ok )
     {
         tcp_sent_.fetch_add( 1 );
-        p->last_send_ms.store( pal::now_ms() );
+        p->last_send_ms.store( pal::nowMs() );
         return true;
     }
     // 发送失败即链路异常（DESIGN LINK_MONITOR §4.3 路径 C）：errno 映射
@@ -346,17 +346,17 @@ bool TcpTransport::send_to_node( const std::string& node_id,
     // ETIMEDOUT/ENETUNREACH 立即报错，不再"假成功"。
     std::string reason;
     ErrorCode code = ErrorCode::TransportSendFailed;
-    map_send_error( err, reason, code );
+    mapSendError( err, reason, code );
     YYMW_CORE_LOG( 1,
                    "tcp send to %s failed (errno=%d), dropping: %s",
                    node_id.c_str(),
                    err,
                    reason.c_str() );
-    drop_peer( p, reason, code );
+    dropPeer( p, reason, code );
     return false;
 }
 
-void TcpTransport::reader_loop( std::shared_ptr<Peer> p )
+void TcpTransport::readerLoop( std::shared_ptr<Peer> p )
 {
     std::string acc;
     const std::size_t max_frame = ctx_.config ? ctx_.config->net.max_frame_bytes
@@ -372,11 +372,11 @@ void TcpTransport::reader_loop( std::shared_ptr<Peer> p )
     ErrorCode code     = ErrorCode::TransportDisconnected;
     bool corrupt       = false;
     bool send_failed   = false;
-    p->last_recv_ms.store( pal::now_ms() );
+    p->last_recv_ms.store( pal::nowMs() );
     while ( !stop_.load() && p->alive.load() )
     {
-        int r = pal::recv_some( p->fd.load(), acc, 200 );
-        const std::uint64_t now = pal::now_ms();
+        int r = pal::recvSome( p->fd.load(), acc, 200 );
+        const std::uint64_t now = pal::nowMs();
         if ( r == 1 )
         {
             p->last_recv_ms.store( now );
@@ -389,7 +389,7 @@ void TcpTransport::reader_loop( std::shared_ptr<Peer> p )
                     break;
                 }
                 Frame f;
-                auto st = decode_frame( acc.data() + consumed,
+                auto st = decodeFrame( acc.data() + consumed,
                                         acc.size() - consumed,
                                         max_frame,
                                         f,
@@ -407,7 +407,7 @@ void TcpTransport::reader_loop( std::shared_ptr<Peer> p )
                 if ( f.type == MSG_HELLO )
                 {
                     HelloInfo hi;
-                    if ( decode_hello( f.payload, hi ) && !hi.uuid_hex.empty()
+                    if ( decodeHello( f.payload, hi ) && !hi.uuid_hex.empty()
                          && hi.uuid_hex != ctx_.uuid_hex )
                     {
                         bool promote = false;
@@ -444,16 +444,16 @@ void TcpTransport::reader_loop( std::shared_ptr<Peer> p )
                             {
                                 Frame h;
                                 h.type    = MSG_HELLO;
-                                h.payload = encode_hello(
+                                h.payload = encodeHello(
                                     ctx_.name,
                                     ctx_.uuid_hex,
                                     ctx_.host_id,
                                     ctx_.caps,
-                                    local_endpoint( ctx_.listen_ip,
+                                    localEndpoint( ctx_.listen_ip,
                                                     listen_port_ ),
-                                    udp_endpoint_of( ctx_ ),
-                                    ipc_endpoint_of( ctx_ ) );
-                                send_frame( p, h );
+                                    udpEndpointOf( ctx_ ),
+                                    ipcEndpointOf( ctx_ ) );
+                                sendFrame( p, h );
                                 p->hello_sent = true;
                             }
                             if ( up_ )
@@ -473,7 +473,7 @@ void TcpTransport::reader_loop( std::shared_ptr<Peer> p )
                             int dead = p->fd.exchange( -1 );
                             if ( dead >= 0 )
                             {
-                                pal::close_fd( dead );
+                                pal::closeFd( dead );
                             }
                             return;
                         }
@@ -486,7 +486,7 @@ void TcpTransport::reader_loop( std::shared_ptr<Peer> p )
                     {
                         Frame pong;
                         pong.type = MSG_PONG;
-                        if ( !send_frame( p, pong ) )
+                        if ( !sendFrame( p, pong ) )
                         {
                             reason      = "disconnect";
                             send_failed = true;
@@ -526,7 +526,7 @@ void TcpTransport::reader_loop( std::shared_ptr<Peer> p )
                 {
                     Frame ping;
                     ping.type = MSG_PING;
-                    if ( !send_frame( p, ping ) )
+                    if ( !sendFrame( p, ping ) )
                     {
                         reason      = "disconnect";
                         send_failed = true;
@@ -553,10 +553,10 @@ void TcpTransport::reader_loop( std::shared_ptr<Peer> p )
             break;  // 连接关闭/错误
         }
     }
-    drop_peer( p, reason, code );
+    dropPeer( p, reason, code );
 }
 
-void TcpTransport::on_established( std::shared_ptr<Peer> p )
+void TcpTransport::onEstablished( std::shared_ptr<Peer> p )
 {
     if ( up_ && p->counted )
     {
@@ -564,24 +564,24 @@ void TcpTransport::on_established( std::shared_ptr<Peer> p )
              p->name,
              p->host_id,
              p->caps,
-             local_endpoint( "0.0.0.0", listen_port_ ),
+             localEndpoint( "0.0.0.0", listen_port_ ),
              p->remote_ip,
              p->udp_endpoint,
              p->ipc_endpoint );
     }
 }
 
-void TcpTransport::close_node( const std::string& node_id )
+void TcpTransport::closeNode( const std::string& node_id )
 {
-    close_node_impl( node_id, true );
+    closeNodeImpl( node_id, true );
 }
 
-void TcpTransport::graceful_close( const std::string& node_id )
+void TcpTransport::gracefulClose( const std::string& node_id )
 {
-    close_node_impl( node_id, false );
+    closeNodeImpl( node_id, false );
 }
 
-void TcpTransport::close_node_impl( const std::string& node_id, bool deny )
+void TcpTransport::closeNodeImpl( const std::string& node_id, bool deny )
 {
     std::shared_ptr<Peer> p;
     {
@@ -598,16 +598,16 @@ void TcpTransport::close_node_impl( const std::string& node_id, bool deny )
     p->deny = deny;  // ACL 拒绝：不参与静态重连，避免拒绝节点重拨循环
     if ( deny )
     {
-        drop_peer( p, "acl_denied", ErrorCode::AclDenied );
+        dropPeer( p, "acl_denied", ErrorCode::AclDenied );
     }
     else
     {
         // 对端发来 MSG_BYE 的优雅关闭：reason="bye" 上报
-        drop_peer( p, "bye", ErrorCode::TransportDisconnected );
+        dropPeer( p, "bye", ErrorCode::TransportDisconnected );
     }
 }
 
-void TcpTransport::drop_peer( const std::shared_ptr<Peer>& p,
+void TcpTransport::dropPeer( const std::shared_ptr<Peer>& p,
                               const std::string& reason,
                               ErrorCode code )
 {
@@ -617,7 +617,7 @@ void TcpTransport::drop_peer( const std::shared_ptr<Peer>& p,
     if ( fd >= 0 )
     {
         ::shutdown( fd, SHUT_RDWR );
-        pal::close_fd( fd );
+        pal::closeFd( fd );
     }
     if ( was_counted )
     {
@@ -635,21 +635,21 @@ void TcpTransport::drop_peer( const std::shared_ptr<Peer>& p,
     // 静态持久目标断线重连（DESIGN §6.2）：outbound 持久目标且非 ACL 拒绝 →
     // 带退避重新发起连接（直至 shutdown），重连后 HELLO 握手自动重放订阅/服务。
     // 先清理后重拨：on_peer_down 已摘除该节点全部状态，重连视为全新 peer。
-    // 链路 down 暂停期间跳过（link-up 后 redial_persistent 统一重拨）。
+    // 链路 down 暂停期间跳过（link-up 后 redialPersistent 统一重拨）。
     if ( !stop_.load() && !dial_paused_.load() && p->outbound && !p->deny
          && p->remote_port != 0
-         && is_persistent_target( p->remote_ip, p->remote_port ) )
+         && isPersistentTarget( p->remote_ip, p->remote_port ) )
     {
         connect( p->remote_ip, p->remote_port, true );
     }
 }
 
-void TcpTransport::set_dial_paused( bool paused )
+void TcpTransport::setDialPaused( bool paused )
 {
     dial_paused_.store( paused );
 }
 
-void TcpTransport::redial_persistent()
+void TcpTransport::redialPersistent()
 {
     std::vector<std::pair<std::string, std::uint16_t>> targets;
     {
@@ -681,7 +681,7 @@ void TcpTransport::redial_persistent()
     }
 }
 
-void TcpTransport::drop_all( const std::string& reason, ErrorCode code )
+void TcpTransport::dropAll( const std::string& reason, ErrorCode code )
 {
     std::vector<std::shared_ptr<Peer>> snapshot;
     {
@@ -692,12 +692,12 @@ void TcpTransport::drop_all( const std::string& reason, ErrorCode code )
     {
         if ( p->alive.load() )
         {
-            drop_peer( p, reason, code );
+            dropPeer( p, reason, code );
         }
     }
 }
 
-void TcpTransport::drop_node( const std::string& node_id,
+void TcpTransport::dropNode( const std::string& node_id,
                               const std::string& reason,
                               ErrorCode code )
 {
@@ -712,10 +712,10 @@ void TcpTransport::drop_node( const std::string& node_id,
         p = it->second;
     }
     p->alive.store( false );
-    drop_peer( p, reason, code );
+    dropPeer( p, reason, code );
 }
 
-std::vector<std::string> TcpTransport::connected_nodes() const
+std::vector<std::string> TcpTransport::connectedNodes() const
 {
     std::lock_guard<std::mutex> lk( peers_m_ );
     std::vector<std::string> out;
@@ -730,7 +730,7 @@ std::vector<std::string> TcpTransport::connected_nodes() const
     return out;
 }
 
-bool TcpTransport::is_node_connected( const std::string& node_id ) const
+bool TcpTransport::isNodeConnected( const std::string& node_id ) const
 {
     std::lock_guard<std::mutex> lk( peers_m_ );
     auto it = by_node_.find( node_id );
@@ -746,7 +746,7 @@ void TcpTransport::shutdown()
     if ( listen_fd_ >= 0 )
     {
         ::shutdown( listen_fd_, SHUT_RDWR );
-        pal::close_fd( listen_fd_ );
+        pal::closeFd( listen_fd_ );
     }
     // 关闭所有连接 fd，唤醒阻塞在 poll/recv 的 reader 线程
     {
@@ -758,7 +758,7 @@ void TcpTransport::shutdown()
             if ( fd >= 0 )
             {
                 ::shutdown( fd, SHUT_RDWR );
-                pal::close_fd( fd );
+                pal::closeFd( fd );
             }
         }
     }

@@ -28,7 +28,7 @@ using namespace std::chrono_literals;
 
 static constexpr std::uint16_t kPort = 17605;
 
-static std::string make_payload(std::size_t n, std::uint8_t seed)
+static std::string makePayload(std::size_t n, std::uint8_t seed)
 {
     std::string s(n, '\0');
     for (std::size_t i = 0; i < n; ++i) {
@@ -39,7 +39,7 @@ static std::string make_payload(std::size_t n, std::uint8_t seed)
 
 int main()
 {
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     ca.node_name = "chunk-A";
     ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
     ca.shm.mode = yymw::ShmMode::Disabled;
@@ -60,21 +60,21 @@ int main()
     constexpr std::size_t kSize = 100u << 10;  // 100KB → 约 128 块/帧
     std::atomic<int> recv{0};
     std::atomic<bool> all_ok{true};
-    auto sub = B->create_subscriber("chunk/topic", [&](const yymw::Message& m) {
+    auto sub = B->createSubscriber("chunk/topic", [&](const yymw::Message& m) {
         int idx = recv.fetch_add(1);
-        std::string want = make_payload(kSize, static_cast<std::uint8_t>(idx));
+        std::string want = makePayload(kSize, static_cast<std::uint8_t>(idx));
         if (m.size() != kSize ||
             std::memcmp(m.data(), want.data(), kSize) != 0) {
             all_ok.store(false);
         }
     });
     CHECK(sub != nullptr);
-    auto pub = A->create_publisher("chunk/topic");
+    auto pub = A->createPublisher("chunk/topic");
     CHECK(pub != nullptr);
     std::this_thread::sleep_for(500ms);
 
     for (int i = 0; i < N; ++i) {
-        CHECK(pub->publish(make_payload(kSize, static_cast<std::uint8_t>(i))));
+        CHECK(pub->publish(makePayload(kSize, static_cast<std::uint8_t>(i))));
     }
     for (int i = 0; i < 500 && recv.load() < N; ++i) {
         std::this_thread::sleep_for(10ms);
@@ -83,17 +83,17 @@ int main()
     CHECK(all_ok.load());         // 内容逐字节一致（重组正确）
 
     // 双端 chunked 统计：发布端分块、订阅端重组
-    CHECK(pub->chunked_frames_published() == static_cast<std::uint64_t>(N));
-    CHECK(pub->chunked_chunks_published() >= static_cast<std::uint64_t>(N) * 100);
-    CHECK(pub->chunked_failures() == 0);
-    CHECK(sub->chunked_frames() == static_cast<std::uint64_t>(N));
-    CHECK(sub->chunked_chunks() >= static_cast<std::uint64_t>(N) * 100);
-    CHECK(sub->chunked_dropped_frames() == 0);
-    CHECK(sub->chunked_malformed_chunks() == 0);
+    CHECK(pub->chunkedFramesPublished() == static_cast<std::uint64_t>(N));
+    CHECK(pub->chunkedChunksPublished() >= static_cast<std::uint64_t>(N) * 100);
+    CHECK(pub->chunkedFailures() == 0);
+    CHECK(sub->chunkedFrames() == static_cast<std::uint64_t>(N));
+    CHECK(sub->chunkedChunks() >= static_cast<std::uint64_t>(N) * 100);
+    CHECK(sub->chunkedDroppedFrames() == 0);
+    CHECK(sub->chunkedMalformedChunks() == 0);
     std::printf("chunked: %llu frames, %llu chunks (per-frame ~%llu), reassembled OK\n",
-                (unsigned long long)pub->chunked_frames_published(),
-                (unsigned long long)pub->chunked_chunks_published(),
-                (unsigned long long)(pub->chunked_chunks_published() / N));
+                (unsigned long long)pub->chunkedFramesPublished(),
+                (unsigned long long)pub->chunkedChunksPublished(),
+                (unsigned long long)(pub->chunkedChunksPublished() / N));
 
     sub->shutdown();
     pub->shutdown();

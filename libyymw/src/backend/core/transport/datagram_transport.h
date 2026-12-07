@@ -12,7 +12,7 @@
  * 不可靠通道，大帧在传输内部经 DatagramSplitter 切成 ≤MTU 数据报，接收端
  * DatagramReassembler 重组；帧身份取数据报头内嵌 src uuid
  * （node_id = uuid_hex），无需 HELLO 即可识别。单播需上层显式登记对端地址
- * （add_peer）——M2 由 TCP HELLO 通告 udp 端点获得，M4 发现完善。
+ * （addPeer）——M2 由 TCP HELLO 通告 udp 端点获得，M4 发现完善。
  ************************************************************************/
 
 #pragma once
@@ -79,7 +79,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_frame_sink( FrameSink s );
+    void setFrameSink( FrameSink s );
 
     /************************************************************************
      * @brief   单播/广播模式绑定接收端口
@@ -90,7 +90,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool open_bind( const std::string& bind_ip,
+    bool openBind( const std::string& bind_ip,
                     std::uint16_t port,
                     std::uint16_t* actual );
 
@@ -104,7 +104,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool open_multicast( std::uint16_t port,
+    bool openMulticast( std::uint16_t port,
                          const std::string& group,
                          const std::string& itf,
                          std::uint16_t* actual );
@@ -116,7 +116,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_send_target( const std::string& ip, std::uint16_t port );
+    void setSendTarget( const std::string& ip, std::uint16_t port );
 
     /************************************************************************
      * @brief   登记单播对端地址
@@ -126,7 +126,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void add_peer( const std::string& node_id,
+    void addPeer( const std::string& node_id,
                    const std::string& ip,
                    std::uint16_t port );
 
@@ -136,7 +136,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void remove_peer( const std::string& node_id );
+    void removePeer( const std::string& node_id );
 
     /************************************************************************
      * @brief   向已登记的对端节点发送一帧
@@ -146,7 +146,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool send_to_node( const std::string& node_id,
+    bool sendToNode( const std::string& node_id,
                        const std::string& bytes ) override;
 
     /************************************************************************
@@ -163,7 +163,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool is_reliable() const override { return false; }
+    bool isReliable() const override { return false; }
 
     /************************************************************************
      * @brief   关闭传输并释放 socket 资源
@@ -178,7 +178,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint16_t bound_port() const { return bound_port_; }
+    [[nodiscard]] std::uint16_t boundPort() const { return bound_port_; }
 
     /************************************************************************
      * @brief   获取已发送帧累计数
@@ -186,7 +186,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t sent_frames() const
+    [[nodiscard]] std::uint64_t sentFrames() const
     {
         return sent_frames_.load();
     }
@@ -197,7 +197,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t recv_frames() const
+    [[nodiscard]] std::uint64_t recvFrames() const
     {
         return recv_frames_.load();
     }
@@ -208,9 +208,9 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t dropped_frames() const
+    [[nodiscard]] std::uint64_t droppedFrames() const
     {
-        return reassembler_.dropped_frames();
+        return reassembler_.droppedFrames();
     }
 
     /************************************************************************
@@ -230,7 +230,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void recv_loop();
+    void recvLoop();
 
     NodeContext& ctx_;
     Mode mode_;

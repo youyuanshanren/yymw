@@ -56,7 +56,7 @@ bool ShmPlane::init( const ShmConfig& cfg )
     {
         slot_count = kMaxPoolSlots;
     }
-    const std::size_t total = pool_total_size( slot_size, slot_count );
+    const std::size_t total = poolTotalSize( slot_size, slot_count );
 
     // 内层 one-shot Provider：段需容纳整个池 + 段头。
     //   Linux/QNX：shm_open 按名 attach；Android：memfd + FdChannel 传 fd
@@ -85,11 +85,11 @@ bool ShmPlane::init( const ShmConfig& cfg )
     icfg.name_prefix        = cfg.name_prefix;
     icfg.pooled             = false;
 #if YYMW_PLATFORM_QNX
-    inner_ = make_qnx_posix_provider();
+    inner_ = makeQnxPosixProvider();
 #elif defined( __ANDROID__ )
-    inner_ = make_ashmem_provider();
+    inner_ = makeAshmemProvider();
 #else
-    inner_ = make_posix_provider();
+    inner_ = makePosixProvider();
 #endif
     std::string err;
     if ( !inner_ || !inner_->init( icfg, &err ) )
@@ -114,11 +114,11 @@ bool ShmPlane::init( const ShmConfig& cfg )
 
     inner_att_ =
 #if YYMW_PLATFORM_QNX
-        make_qnx_posix_attacher();
+        makeQnxPosixAttacher();
 #elif defined( __ANDROID__ )
-        make_ashmem_attacher();
+        makeAshmemAttacher();
 #else
-        make_posix_attacher();
+        makePosixAttacher();
 #endif
     pooled_att_ = std::make_shared<PooledAttacher>( inner_att_ );
     return true;
@@ -141,7 +141,7 @@ yyshm::SegmentPtr ShmPlane::attach( const yyshm::Descriptor& desc )
 {
     if ( !pooled_att_ )
     {
-        note_attach_fail();
+        noteAttachFail();
         return nullptr;
     }
     yyshm::AttachOptions opts;
@@ -155,38 +155,38 @@ yyshm::SegmentPtr ShmPlane::attach( const yyshm::Descriptor& desc )
     auto seg = pooled_att_->attach( desc, opts, &err );
     if ( !seg )
     {
-        note_attach_fail();
+        noteAttachFail();
     }
     return seg;
 }
 
-std::string ShmPlane::serialize_desc( const yyshm::Descriptor& d )
+std::string ShmPlane::serializeDesc( const yyshm::Descriptor& d )
 {
     std::string s;
-    put_u16le( s, d.magic & 0xFFFF );
-    put_u16le( s, static_cast<std::uint16_t>( d.magic >> 16 ) );
-    put_u16le( s, d.version );
-    put_u16le( s, d.flags );
-    put_u32le( s, d.protocol );
-    put_u32le( s, d.header_size );
-    put_u64le( s, d.segment_lo );
-    put_u64le( s, d.segment_hi );
-    put_u64le( s, d.generation );
-    put_u64le( s, d.offset );
-    put_u64le( s, d.length );
-    put_u32le( s, d.chunk_index );
-    put_u32le( s, static_cast<std::uint32_t>( d.owner_pid ) );
-    put_u64le( s, d.chunk_generation );
-    put_u64le( s, d.address );
-    put_u64le( s, d.event_id );
-    put_u32le( s, d.payload_crc32 );
-    put_u32le( s, d.name_len );
+    putU16le( s, d.magic & 0xFFFF );
+    putU16le( s, static_cast<std::uint16_t>( d.magic >> 16 ) );
+    putU16le( s, d.version );
+    putU16le( s, d.flags );
+    putU32le( s, d.protocol );
+    putU32le( s, d.header_size );
+    putU64le( s, d.segment_lo );
+    putU64le( s, d.segment_hi );
+    putU64le( s, d.generation );
+    putU64le( s, d.offset );
+    putU64le( s, d.length );
+    putU32le( s, d.chunk_index );
+    putU32le( s, static_cast<std::uint32_t>( d.owner_pid ) );
+    putU64le( s, d.chunk_generation );
+    putU64le( s, d.address );
+    putU64le( s, d.event_id );
+    putU32le( s, d.payload_crc32 );
+    putU32le( s, d.name_len );
     s.append( d.name,
               d.name_len <= yyshm::Descriptor::kNameMax ? d.name_len : 0 );
     return s;
 }
 
-bool ShmPlane::deserialize_desc( const std::string& s, yyshm::Descriptor& out )
+bool ShmPlane::deserializeDesc( const std::string& s, yyshm::Descriptor& out )
 {
     // 头部固定字节数：magic(2+2) + version(2) + flags(2) + protocol(4) +
     // header_size(4)
@@ -203,40 +203,40 @@ bool ShmPlane::deserialize_desc( const std::string& s, yyshm::Descriptor& out )
     std::size_t o = 0;
     const char* p = s.data();
     out.magic =
-        static_cast<std::uint32_t>( get_u16le( p + o ) )
-        | ( static_cast<std::uint32_t>( get_u16le( p + o + 2 ) ) << 16 );
+        static_cast<std::uint32_t>( getU16le( p + o ) )
+        | ( static_cast<std::uint32_t>( getU16le( p + o + 2 ) ) << 16 );
     o += 4;
-    out.version = get_u16le( p + o );
+    out.version = getU16le( p + o );
     o += 2;
-    out.flags = get_u16le( p + o );
+    out.flags = getU16le( p + o );
     o += 2;
-    out.protocol = get_u32le( p + o );
+    out.protocol = getU32le( p + o );
     o += 4;
-    out.header_size = get_u32le( p + o );
+    out.header_size = getU32le( p + o );
     o += 4;
-    out.segment_lo = get_u64le( p + o );
+    out.segment_lo = getU64le( p + o );
     o += 8;
-    out.segment_hi = get_u64le( p + o );
+    out.segment_hi = getU64le( p + o );
     o += 8;
-    out.generation = get_u64le( p + o );
+    out.generation = getU64le( p + o );
     o += 8;
-    out.offset = get_u64le( p + o );
+    out.offset = getU64le( p + o );
     o += 8;
-    out.length = get_u64le( p + o );
+    out.length = getU64le( p + o );
     o += 8;
-    out.chunk_index = get_u32le( p + o );
+    out.chunk_index = getU32le( p + o );
     o += 4;
-    out.owner_pid = static_cast<std::int32_t>( get_u32le( p + o ) );
+    out.owner_pid = static_cast<std::int32_t>( getU32le( p + o ) );
     o += 4;
-    out.chunk_generation = get_u64le( p + o );
+    out.chunk_generation = getU64le( p + o );
     o += 8;
-    out.address = get_u64le( p + o );
+    out.address = getU64le( p + o );
     o += 8;
-    out.event_id = get_u64le( p + o );
+    out.event_id = getU64le( p + o );
     o += 8;
-    out.payload_crc32 = get_u32le( p + o );
+    out.payload_crc32 = getU32le( p + o );
     o += 4;
-    out.name_len = get_u32le( p + o );
+    out.name_len = getU32le( p + o );
     o += 4;
     if ( out.name_len > yyshm::Descriptor::kNameMax
          || o + out.name_len > s.size() )

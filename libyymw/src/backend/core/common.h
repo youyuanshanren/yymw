@@ -65,7 +65,7 @@ struct Uuid
      * @remarks
      * 长度不足 16 字节时剩余字节为 0，非法字符按 0 处理
      ************************************************************************/
-    static Uuid from_hex( const std::string& hex )
+    static Uuid fromHex( const std::string& hex )
     {
         Uuid u;
         std::size_t n = 0;
@@ -137,7 +137,7 @@ struct Uuid
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline int log_level()
+inline int logLevel()
 {
     static int lvl = []
     {
@@ -150,7 +150,7 @@ inline int log_level()
 #define YYMW_CORE_LOG( level, ... )                        \
     do                                                     \
     {                                                      \
-        if ( ::yymw::core::log_level() >= ( level ) )      \
+        if ( ::yymw::core::logLevel() >= ( level ) )      \
         {                                                  \
             std::fprintf( stderr, "[yymw] " __VA_ARGS__ ); \
             std::fprintf( stderr, "\n" );                  \
@@ -166,7 +166,7 @@ inline int log_level()
  * @remarks
  * 解析顺序：显式配置 → YYMW_HOST_ID 环境变量 → boot_id → machine-id
  ************************************************************************/
-std::string resolve_host_id( std::string configured );
+std::string resolveHostId( std::string configured );
 
 /************************************************************************
  * @brief   向字符串尾部追加一个 16 位小端整数
@@ -176,7 +176,7 @@ std::string resolve_host_id( std::string configured );
  * @remarks
  * 线协议统一小端（DESIGN §10）
  ************************************************************************/
-inline void put_u16le( std::string& s, std::uint16_t v )
+inline void putU16le( std::string& s, std::uint16_t v )
 {
     s.push_back( static_cast<char>( v & 0xff ) );
     s.push_back( static_cast<char>( ( v >> 8 ) & 0xff ) );
@@ -189,7 +189,7 @@ inline void put_u16le( std::string& s, std::uint16_t v )
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline void put_u32le( std::string& s, std::uint32_t v )
+inline void putU32le( std::string& s, std::uint32_t v )
 {
     for ( int i = 0; i < 4; ++i )
     {
@@ -204,7 +204,7 @@ inline void put_u32le( std::string& s, std::uint32_t v )
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline void put_u64le( std::string& s, std::uint64_t v )
+inline void putU64le( std::string& s, std::uint64_t v )
 {
     for ( int i = 0; i < 8; ++i )
     {
@@ -219,7 +219,7 @@ inline void put_u64le( std::string& s, std::uint64_t v )
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline std::uint16_t get_u16le( const char* p )
+inline std::uint16_t getU16le( const char* p )
 {
     return static_cast<std::uint16_t>( (std::uint8_t)p[ 0 ]
                                        | ( (std::uint8_t)p[ 1 ] << 8 ) );
@@ -232,7 +232,7 @@ inline std::uint16_t get_u16le( const char* p )
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline std::uint32_t get_u32le( const char* p )
+inline std::uint32_t getU32le( const char* p )
 {
     return static_cast<std::uint32_t>( std::uint8_t( p[ 0 ] ) )
            | ( static_cast<std::uint32_t>( std::uint8_t( p[ 1 ] ) ) << 8 )
@@ -247,7 +247,7 @@ inline std::uint32_t get_u32le( const char* p )
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline std::uint64_t get_u64le( const char* p )
+inline std::uint64_t getU64le( const char* p )
 {
     std::uint64_t v = 0;
     for ( int i = 0; i < 8; ++i )

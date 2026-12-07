@@ -37,7 +37,7 @@
 namespace yyshm {
 namespace {
 
-std::uint64_t next_generation()
+std::uint64_t nextGeneration()
 {
     static std::atomic<std::uint64_t> gen { 1 };
     return gen.fetch_add( 1, std::memory_order_relaxed );
@@ -94,7 +94,7 @@ public:
         return static_cast<std::size_t>( desc_.length );
     }
 
-    [[nodiscard]] std::size_t segment_size() const override { return size_; }
+    [[nodiscard]] std::size_t segmentSize() const override { return size_; }
 
     [[nodiscard]] bool writable() const override { return true; }
 
@@ -136,7 +136,7 @@ public:
             // 与 POSIX 段一致：只有最后一个持有者才标记死亡
             if ( yyshm::release( h ) == 0 )
             {
-                mark_dead( h );
+                markDead( h );
             }
         }
         if ( base_ != nullptr )
@@ -167,11 +167,11 @@ public:
         return Protocol::Ashmem;
     }
 
-    [[nodiscard]] bool supports_fd_passing() const override { return true; }
+    [[nodiscard]] bool supportsFdPassing() const override { return true; }
 
-    [[nodiscard]] bool supports_name_attach() const override { return false; }
+    [[nodiscard]] bool supportsNameAttach() const override { return false; }
 
-    [[nodiscard]] bool is_pooled() const override { return false; }
+    [[nodiscard]] bool isPooled() const override { return false; }
 
     bool init( const ProviderConfig& cfg, std::string* err ) override
     {
@@ -187,7 +187,7 @@ public:
         // 必须由 provider 显式放开，否则对端 attach 会拿到 Denied
         opts.verify_peer = !cfg.allow_any_peer_uid;
         std::string actual;
-        fd_channel_ = FdChannel::create_server( opts, &actual, err );
+        fd_channel_ = FdChannel::createServer( opts, &actual, err );
         if ( !fd_channel_ )
         {
             return false;
@@ -251,10 +251,10 @@ public:
         }
 
         auto* header = static_cast<ShmHeader*>( base );
-        init_header( header,
+        initHeader( header,
                      Protocol::Ashmem,
                      total,
-                     next_generation(),
+                     nextGeneration(),
                      name,
                      static_cast<std::uint64_t>( ::getpid() ),
                      0 );
@@ -269,12 +269,12 @@ public:
         desc.chunk_index = kInvalidChunk;
         desc.owner_pid   = static_cast<std::int32_t>( ::getpid() );
         // ashmem 没有跨进程名字，把 fd 通道地址放在 name 里带给订阅端
-        desc.set_name( fd_address_ );
+        desc.setName( fd_address_ );
         desc.segment_lo = static_cast<std::uint64_t>( fd );
         desc.segment_hi = static_cast<std::uint64_t>( ::getpid() ) << 32;
 
         auto seg = std::make_shared<AshmemSegment>( fd, base, total, desc );
-        fd_channel_->register_segment(
+        fd_channel_->registerSegment(
             desc.segment_lo, desc.segment_hi, desc.generation, fd );
 
         {
@@ -360,7 +360,7 @@ private:
             if ( fd_channel_ && it->seg )
             {
                 const auto& d = it->seg->descriptor();
-                fd_channel_->unregister_segment(
+                fd_channel_->unregisterSegment(
                     d.segment_lo, d.segment_hi, d.generation );
             }
             it = retired_.erase( it );
@@ -389,9 +389,9 @@ public:
         return Protocol::Ashmem;
     }
 
-    [[nodiscard]] bool can_attach( const Descriptor& desc ) const override
+    [[nodiscard]] bool canAttach( const Descriptor& desc ) const override
     {
-        return desc.protocol_enum() == Protocol::Ashmem
+        return desc.protocolEnum() == Protocol::Ashmem
                && desc.has( desc_flags::kFdRequired );
     }
 
@@ -399,7 +399,7 @@ public:
                        const AttachOptions& opts,
                        std::string* err ) override
     {
-        if ( !can_attach( desc ) )
+        if ( !canAttach( desc ) )
         {
             if ( err )
             {
@@ -409,7 +409,7 @@ public:
         }
         // 描述符的 name 携带发布端的 fd 通道地址（抽象 socket 可能以 '\0'
         // 开头）
-        std::string address = desc.name_string();
+        std::string address = desc.nameString();
         if ( address.empty() )
         {
             address = opts.fd_channel_address;
@@ -424,7 +424,7 @@ public:
         }
 
         const int fd =
-            FdChannel::request_fd( address, desc, opts.fd_timeout_ms, err );
+            FdChannel::requestFd( address, desc, opts.fd_timeout_ms, err );
         if ( fd < 0 )
         {
             return nullptr;
@@ -461,8 +461,8 @@ public:
         }
 
         auto* header = static_cast<ShmHeader*>( base );
-        if ( !validate_header( header, Protocol::Ashmem, err )
-             || desc.offset + desc.length > data_area_size( *header )
+        if ( !validateHeader( header, Protocol::Ashmem, err )
+             || desc.offset + desc.length > dataAreaSize( *header )
              || yyshm::retain( header ) == 0 )
         {
             ::munmap( base, total );
@@ -476,12 +476,12 @@ public:
 
 }  // namespace
 
-ProviderPtr make_ashmem_provider()
+ProviderPtr makeAshmemProvider()
 {
     return std::make_shared<AshmemProvider>();
 }
 
-AttacherPtr make_ashmem_attacher()
+AttacherPtr makeAshmemAttacher()
 {
     return std::make_shared<AshmemAttacher>();
 }

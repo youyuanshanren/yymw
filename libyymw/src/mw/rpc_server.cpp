@@ -36,7 +36,7 @@ void RpcServer::shutdown()
     }
 }
 
-bool RpcServer::is_initialized() const
+bool RpcServer::isInitialized() const
 {
     return impl_ != nullptr;
 }

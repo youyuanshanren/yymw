@@ -43,12 +43,12 @@ namespace {
 
 using SegmentKey = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>;
 
-SegmentKey key_of( const Descriptor& d )
+SegmentKey keyOf( const Descriptor& d )
 {
     return { d.segment_lo, d.segment_hi, d.generation };
 }
 
-std::string auto_address( const std::string& uuid )
+std::string autoAddress( const std::string& uuid )
 {
 #if defined( __linux__ ) || defined( __ANDROID__ )
     // 抽象命名空间：首字节为 '\0'，无需文件清理
@@ -62,7 +62,7 @@ std::string auto_address( const std::string& uuid )
 #endif
 }
 
-socklen_t fill_addr( const std::string& address, sockaddr_un& addr )
+socklen_t fillAddr( const std::string& address, sockaddr_un& addr )
 {
     std::memset( &addr, 0, sizeof( addr ) );
     addr.sun_family = AF_UNIX;
@@ -83,7 +83,7 @@ socklen_t fill_addr( const std::string& address, sockaddr_un& addr )
                                    + address.size() + 1 );
 }
 
-bool send_fd( int sock, const void* data, std::size_t len, int fd )
+bool sendFd( int sock, const void* data, std::size_t len, int fd )
 {
     iovec iov {};
     iov.iov_base = const_cast<void*>( data );
@@ -105,7 +105,7 @@ bool send_fd( int sock, const void* data, std::size_t len, int fd )
     return ::sendmsg( sock, &msg, 0 ) == static_cast<ssize_t>( len );
 }
 
-int recv_fd( int sock, void* data, std::size_t len )
+int recvFd( int sock, void* data, std::size_t len )
 {
     iovec iov {};
     iov.iov_base = data;
@@ -144,7 +144,7 @@ public:
     bool start( const FdChannelOptions& opts, std::string* err )
     {
         opts_    = opts;
-        address_ = opts.address.empty() ? auto_address( opts.uuid )
+        address_ = opts.address.empty() ? autoAddress( opts.uuid )
                                         : opts.address;
 
         listen_fd_ = ::socket( AF_UNIX, SOCK_SEQPACKET, 0 );
@@ -158,7 +158,7 @@ public:
         }
 
         sockaddr_un addr {};
-        const socklen_t len = fill_addr( address_, addr );
+        const socklen_t len = fillAddr( address_, addr );
 
         if ( !address_.empty() && address_[ 0 ] != '\0' )
         {
@@ -197,7 +197,7 @@ public:
         return address_;
     }
 
-    bool register_segment( std::uint64_t lo,
+    bool registerSegment( std::uint64_t lo,
                            std::uint64_t hi,
                            std::uint64_t generation,
                            int fd ) override
@@ -209,7 +209,7 @@ public:
         return true;
     }
 
-    void unregister_segment( std::uint64_t lo,
+    void unregisterSegment( std::uint64_t lo,
                              std::uint64_t hi,
                              std::uint64_t generation ) override
     {
@@ -243,7 +243,7 @@ public:
         }
     }
 
-    [[nodiscard]] const std::string& last_error() const override
+    [[nodiscard]] const std::string& lastError() const override
     {
         return last_error_;
     }
@@ -328,7 +328,7 @@ private:
         FdResponse resp;
         resp.status   = static_cast<std::uint32_t>( FdStatus::Ok );
         resp.fd_count = 1;
-        if ( !send_fd( client, &resp, sizeof( resp ), fd ) )
+        if ( !sendFd( client, &resp, sizeof( resp ), fd ) )
         {
             last_error_ = "fd_channel: sendmsg failed";
         }
@@ -348,7 +348,7 @@ private:
 
 }  // namespace
 
-FdChannel::Ptr FdChannel::create_server( const FdChannelOptions& opts,
+FdChannel::Ptr FdChannel::createServer( const FdChannelOptions& opts,
                                          std::string* actual_address,
                                          std::string* err )
 {
@@ -364,7 +364,7 @@ FdChannel::Ptr FdChannel::create_server( const FdChannelOptions& opts,
     return impl;
 }
 
-int FdChannel::request_fd( const std::string& address,
+int FdChannel::requestFd( const std::string& address,
                            const Descriptor& desc,
                            std::uint32_t timeout_ms,
                            std::string* err )
@@ -380,7 +380,7 @@ int FdChannel::request_fd( const std::string& address,
     }
 
     sockaddr_un addr {};
-    const socklen_t len = fill_addr( address, addr );
+    const socklen_t len = fillAddr( address, addr );
 
     // 对端 accept 队列短暂繁忙时重试，避免 burst 场景下瞬时失败
     bool connected = false;
@@ -428,7 +428,7 @@ int FdChannel::request_fd( const std::string& address,
     }
 
     FdResponse resp {};
-    const int fd = recv_fd( sock, &resp, sizeof( resp ) );
+    const int fd = recvFd( sock, &resp, sizeof( resp ) );
     ::close( sock );
 
     if ( fd < 0 )

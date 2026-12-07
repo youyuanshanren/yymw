@@ -70,11 +70,11 @@ public:
      * @param   qos QoS 调度器；空表示全部按可靠处理
      * **********************************************************************
      * @remarks
-     * 设置后，route_publish 依据生效 QoS 的 reliability 选择通道：
+     * 设置后，routePublish 依据生效 QoS 的 reliability 选择通道：
      * BestEffort 优先走 dgram，不可达（对端未登记地址/发送失败）则回退到
      * 可靠通道 net。DESIGN §5.4/§5.5。
      ************************************************************************/
-    void set_besteffort_channel( ITransport* dgram, QosScheduler* qos ) noexcept
+    void setBesteffortChannel( ITransport* dgram, QosScheduler* qos ) noexcept
     {
         dgram_ = dgram;
         qos_   = qos;
@@ -89,7 +89,7 @@ public:
      * pick(node_id) 返回 true 的对端，DATA 帧优先走 local 通道，
      * 发送失败回退可靠通道 net。
      ************************************************************************/
-    void set_local_channel( ITransport* local,
+    void setLocalChannel( ITransport* local,
                             std::function<bool( const std::string& )> pick )
     {
         local_      = local;
@@ -106,7 +106,7 @@ public:
      * @remarks
      * 本机无订阅且无远端时返回 true，视为正常静默
      ************************************************************************/
-    bool route_publish( const std::string& topic,
+    bool routePublish( const std::string& topic,
                         const void* data,
                         std::size_t size );
 
@@ -118,7 +118,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void on_data( const std::string& from_node,
+    void onData( const std::string& from_node,
                   const Frame& f,
                   const char* transport_tag = "tcp" );
 
@@ -132,7 +132,7 @@ public:
      * @remarks
      * DESIGN §7
      ************************************************************************/
-    void deliver_shm( const std::string& src,
+    void deliverShm( const std::string& src,
                       yyshm::SegmentPtr seg,
                       const std::string& topic,
                       std::uint64_t seq );
@@ -146,7 +146,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void deliver_shm_local( const std::string& topic,
+    void deliverShmLocal( const std::string& topic,
                             const yyshm::SegmentPtr& seg,
                             const std::string& src_uuid,
                             std::uint64_t seq );
@@ -157,7 +157,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t next_seq();
+    [[nodiscard]] std::uint64_t nextSeq();
 
     /************************************************************************
      * @brief   获取本机投递消息累计数
@@ -165,7 +165,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t delivered_local() const
+    [[nodiscard]] std::uint64_t deliveredLocal() const
     {
         return delivered_.load();
     }
@@ -176,7 +176,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t sent_remote() const
+    [[nodiscard]] std::uint64_t sentRemote() const
     {
         return sent_remote_.load();
     }
@@ -187,7 +187,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t sent_dgram() const
+    [[nodiscard]] std::uint64_t sentDgram() const
     {
         return sent_dgram_.load();
     }
@@ -198,7 +198,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t dup_dropped() const
+    [[nodiscard]] std::uint64_t dupDropped() const
     {
         return dup_dropped_.load();
     }
@@ -212,7 +212,7 @@ public:
      * @remarks
      * route_publish_shm 调用，Router 外的发送侧
      ************************************************************************/
-    void note_shm_published( const std::string& topic );
+    void noteShmPublished( const std::string& topic );
 
     /************************************************************************
      * @brief   累计发布层 ACL 拒绝等外部丢弃的逐主题计数
@@ -222,7 +222,7 @@ public:
      * @remarks
      * Router 外的发送侧
      ************************************************************************/
-    void note_dropped( const std::string& topic, std::size_t n );
+    void noteDropped( const std::string& topic, std::size_t n );
 
     /************************************************************************
      * @brief   获取主题级指标快照
@@ -231,7 +231,7 @@ public:
      * @remarks
      * CoreBackend::stats() 填充 NodeStats::topics
      ************************************************************************/
-    [[nodiscard]] std::vector<TopicStats> topic_stats() const;
+    [[nodiscard]] std::vector<TopicStats> topicStats() const;
 
 private:
     NodeContext& ctx_;
@@ -257,7 +257,7 @@ private:
      * @remarks
      * 主题级计数属低频路径，锁保护即可
      ************************************************************************/
-    void note_published( const std::string& topic );
+    void notePublished( const std::string& topic );
 
     /************************************************************************
      * @brief   累计接收侧的逐主题计数
@@ -267,7 +267,7 @@ private:
      * @remarks
      * 主题级计数属低频路径，锁保护即可
      ************************************************************************/
-    void note_received( const std::string& topic, std::size_t n );
+    void noteReceived( const std::string& topic, std::size_t n );
 
     /************************************************************************
      * @brief   累计去重丢弃的逐主题计数
@@ -276,7 +276,7 @@ private:
      * @remarks
      * 主题级计数属低频路径，锁保护即可
      ************************************************************************/
-    void note_dedup( const std::string& topic );
+    void noteDedup( const std::string& topic );
 
     mutable std::mutex ts_m_;
     std::unordered_map<std::string, TopicStats> ts_;

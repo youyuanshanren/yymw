@@ -29,7 +29,7 @@ void append( std::vector<std::uint8_t>& out, const T& value )
 
 }  // namespace
 
-std::vector<std::uint8_t> encode_descriptor( const Descriptor& desc,
+std::vector<std::uint8_t> encodeDescriptor( const Descriptor& desc,
                                              MsgType type,
                                              std::uint64_t msg_id )
 {
@@ -49,7 +49,7 @@ std::vector<std::uint8_t> encode_descriptor( const Descriptor& desc,
     return out;
 }
 
-std::vector<std::uint8_t> encode_inline( const void* data,
+std::vector<std::uint8_t> encodeInline( const void* data,
                                          std::size_t size,
                                          std::uint64_t msg_id )
 {
@@ -70,7 +70,7 @@ std::vector<std::uint8_t> encode_inline( const void* data,
     return out;
 }
 
-bool decode_header( const std::uint8_t* data,
+bool decodeHeader( const std::uint8_t* data,
                     std::size_t size,
                     EnvelopeHeader& out_header,
                     std::size_t& out_body_offset )
@@ -94,7 +94,7 @@ bool decode_header( const std::uint8_t* data,
     return true;
 }
 
-bool decode_descriptor( const std::uint8_t* data,
+bool decodeDescriptor( const std::uint8_t* data,
                         std::size_t size,
                         Descriptor& out_desc,
                         std::uint64_t& out_msg_id,
@@ -102,7 +102,7 @@ bool decode_descriptor( const std::uint8_t* data,
 {
     EnvelopeHeader header;
     std::size_t offset = 0;
-    if ( !decode_header( data, size, header, offset ) )
+    if ( !decodeHeader( data, size, header, offset ) )
     {
         if ( err )
         {

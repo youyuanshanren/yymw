@@ -97,7 +97,7 @@ enum class ShmMode : std::uint8_t
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline const char* shm_mode_name( ShmMode m ) noexcept
+inline const char* shmModeName( ShmMode m ) noexcept
 {
     switch ( m )
     {
@@ -134,7 +134,7 @@ enum class ShmAllocMode : std::uint8_t
  * **********************************************************************
  * @remarks
  ************************************************************************/
-inline const char* shm_alloc_mode_name( ShmAllocMode m ) noexcept
+inline const char* shmAllocModeName( ShmAllocMode m ) noexcept
 {
     switch ( m )
     {

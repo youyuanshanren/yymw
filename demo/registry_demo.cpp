@@ -1,6 +1,6 @@
 // =============================================================================
 // registry_demo — ShmGlobalRegistry / LocalNodeInfo（DESIGN §9.2）：本机全局
-// 注册表自动登记节点，Middleware::local_nodes() 只读枚举本机全部存活节点
+// 注册表自动登记节点，Middleware::localNodes() 只读枚举本机全部存活节点
 // 及其发布/订阅主题摘要。
 // Android：ShmGlobalRegistry 依赖 shm_open（bionic 不提供），当前为空实现桩，
 // 本 demo 在 Android 上打印 SKIP。
@@ -41,29 +41,29 @@ int main()
     };
 
     // ---- 节点 A 启动并登记发布主题 ----
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     setup(ca, "reg-A");
     auto A = std::make_unique<yymw::Middleware>();
     CHECK(A->initialize(ca));
-    auto pubA = A->create_publisher("reg/topicA");
+    auto pubA = A->createPublisher("reg/topicA");
     CHECK(pubA != nullptr);
     std::this_thread::sleep_for(100ms);  // 等注册表登记 + 主题摘要更新
 
-    // 注：list_alive() 按设计排除自身槽位（DESIGN §9.2 遍历"其他节点"）。
+    // 注：listAlive() 按设计排除自身槽位（DESIGN §9.2 遍历"其他节点"）。
     // A 单独存在时返回空列表属正常；B 启动后 A 应能看到 B。
-    auto nodes0 = A->local_nodes();
+    auto nodes0 = A->localNodes();
 
-    // ---- 节点 B 启动：A 的 local_nodes() 应看到 B 及其订阅主题 ----
-    yymw::Config cb = yymw::Config::create_default();
+    // ---- 节点 B 启动：A 的 localNodes() 应看到 B 及其订阅主题 ----
+    yymw::Config cb = yymw::Config::createDefault();
     setup(cb, "reg-B");
     auto B = std::make_unique<yymw::Middleware>();
     CHECK(B->initialize(cb));
-    auto subB = B->create_subscriber("reg/topicA", [](const yymw::Message&) {});
-    auto pubB = B->create_publisher("reg/topicB");
+    auto subB = B->createSubscriber("reg/topicA", [](const yymw::Message&) {});
+    auto pubB = B->createPublisher("reg/topicB");
     CHECK(subB != nullptr && pubB != nullptr);
     std::this_thread::sleep_for(200ms);  // 等 B 登记与主题变更传播
 
-    auto nodes1 = A->local_nodes();
+    auto nodes1 = A->localNodes();
     bool found_b = false;
     for (auto& n : nodes1) {
         if (n.name == "reg-B") {

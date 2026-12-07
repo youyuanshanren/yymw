@@ -20,18 +20,18 @@
 namespace yymw {
 namespace core {
 namespace {
-bool is_multiseg( const std::string& s )
+bool isMultiseg( const std::string& s )
 {
     return s == "**" || s == "#";
 }
 
-bool is_wild1( const std::string& s )
+bool isWild1( const std::string& s )
 {
     return s == "*";
 }
 
 // 与 TopicMatcher::split 同构的文件内版本，供自由函数 is_valid_pattern 使用。
-std::vector<std::string> split_local( const std::string& s )
+std::vector<std::string> splitLocal( const std::string& s )
 {
     std::vector<std::string> out;
     std::size_t i = 0;
@@ -93,7 +93,7 @@ void TopicMatcher::compile( const std::string& pattern )
     has_multiseg_ = false;
     for ( const auto& s : segs_ )
     {
-        if ( is_multiseg( s ) )
+        if ( isMultiseg( s ) )
         {
             has_multiseg_ = true;
         }
@@ -113,7 +113,7 @@ bool TopicMatcher::match( const std::string& topic ) const
     {
         std::fill( cur.begin(), cur.end(), 0 );
         const std::string& p = segs_[ i - 1 ];
-        if ( is_multiseg( p ) )
+        if ( isMultiseg( p ) )
         {
             // ** 匹配零或多层：cur[0] = prev[0]（零层）
             cur[ 0 ] = prev[ 0 ];
@@ -130,7 +130,7 @@ bool TopicMatcher::match( const std::string& topic ) const
                 {
                     continue;
                 }
-                if ( is_wild1( p ) )
+                if ( isWild1( p ) )
                 {
                     cur[ j ] = 1;  // * 恰好一层
                 }
@@ -151,7 +151,7 @@ bool TopicMatcher::matches( const std::string& pattern,
     return TopicMatcher( pattern ).match( topic );
 }
 
-bool is_valid_exact_topic( const std::string& topic )
+bool isValidExactTopic( const std::string& topic )
 {
     if ( topic.empty() )
     {
@@ -186,13 +186,13 @@ bool is_valid_exact_topic( const std::string& topic )
     return !prev_slash;  // 不允许尾部 '/'
 }
 
-bool is_valid_pattern( const std::string& pattern )
+bool isValidPattern( const std::string& pattern )
 {
     if ( pattern.empty() )
     {
         return false;
     }
-    for ( const auto& seg : split_local( pattern ) )
+    for ( const auto& seg : splitLocal( pattern ) )
     {
         if ( seg == "*" || seg == "**" || seg == "#" )
         {

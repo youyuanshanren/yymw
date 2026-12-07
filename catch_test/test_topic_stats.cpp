@@ -24,7 +24,7 @@ static constexpr std::uint16_t kPort = 17612;
 
 using yymw::TopicStats;
 
-static const TopicStats* find_topic(const std::vector<TopicStats>& v, const std::string& t)
+static const TopicStats* findTopic(const std::vector<TopicStats>& v, const std::string& t)
 {
     for (auto& s : v) {
         if (s.topic == t) {
@@ -36,7 +36,7 @@ static const TopicStats* find_topic(const std::vector<TopicStats>& v, const std:
 
 TEST_CASE( "topic stats: per-topic published/received counters" )
 {
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "ts-A";
     ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
@@ -44,7 +44,7 @@ TEST_CASE( "topic stats: per-topic published/received counters" )
     auto A = std::make_unique<yymw::Middleware>();
     CHECK(A->initialize(ca));
 
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "ts-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
@@ -53,17 +53,17 @@ TEST_CASE( "topic stats: per-topic published/received counters" )
     CHECK(B->initialize(cb));
 
     std::atomic<int> recv_a{0}, recv_b{0};
-    auto subA = B->create_subscriber("ts/a", [&](const yymw::Message&) {
+    auto subA = B->createSubscriber("ts/a", [&](const yymw::Message&) {
         recv_a.fetch_add(1);
     });
-    auto subB = B->create_subscriber("ts/b", [&](const yymw::Message&) {
+    auto subB = B->createSubscriber("ts/b", [&](const yymw::Message&) {
         recv_b.fetch_add(1);
     });
     CHECK(subA != nullptr);
     CHECK(subB != nullptr);
-    auto pubA = A->create_publisher("ts/a");
-    auto pubB = A->create_publisher("ts/b");
-    auto pubC = A->create_publisher("ts/c");  // B 未订阅：仅发布计数
+    auto pubA = A->createPublisher("ts/a");
+    auto pubB = A->createPublisher("ts/b");
+    auto pubC = A->createPublisher("ts/c");  // B 未订阅：仅发布计数
     CHECK(pubA != nullptr);
     CHECK(pubB != nullptr);
     CHECK(pubC != nullptr);
@@ -96,9 +96,9 @@ TEST_CASE( "topic stats: per-topic published/received counters" )
     // 发布端逐主题计数
     auto sa = A->stats();
     CHECK(sa.topics.size() >= 3);
-    const TopicStats* ta = find_topic(sa.topics, "ts/a");
-    const TopicStats* tb = find_topic(sa.topics, "ts/b");
-    const TopicStats* tc = find_topic(sa.topics, "ts/c");
+    const TopicStats* ta = findTopic(sa.topics, "ts/a");
+    const TopicStats* tb = findTopic(sa.topics, "ts/b");
+    const TopicStats* tc = findTopic(sa.topics, "ts/c");
     CHECK(ta != nullptr);
     CHECK(ta->published == 10);
     CHECK(ta->received == 0);
@@ -111,8 +111,8 @@ TEST_CASE( "topic stats: per-topic published/received counters" )
 
     // 订阅端逐主题计数
     auto sb = B->stats();
-    const TopicStats* ba = find_topic(sb.topics, "ts/a");
-    const TopicStats* bb = find_topic(sb.topics, "ts/b");
+    const TopicStats* ba = findTopic(sb.topics, "ts/a");
+    const TopicStats* bb = findTopic(sb.topics, "ts/b");
     CHECK(ba != nullptr);
     CHECK(ba->received == 10);
     CHECK(bb != nullptr);

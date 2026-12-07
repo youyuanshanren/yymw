@@ -18,7 +18,7 @@ using yymw::Reachability;
 TEST_CASE( "network information: pal iface enumeration" )
 {
     std::vector<yymw::pal::IfaceState> ifaces;
-    CHECK( yymw::pal::list_iface_states( ifaces ) );
+    CHECK( yymw::pal::listIfaceStates( ifaces ) );
     CHECK( !ifaces.empty() );  // 至少有回环接口
     // 字段健全性：每个网卡名非空、up/running/loopback 互不矛盾
     bool has_loopback = false;
@@ -51,7 +51,7 @@ TEST_CASE( "network information: immediate update and snapshot" )
         CHECK( s.reachability == Reachability::Disconnected );
     }
     CHECK( net.reachability() == s.reachability );
-    CHECK( net.is_link_up() == s.link_up );
+    CHECK( net.isLinkUp() == s.link_up );
     CHECK( net.status().detail.empty() == false );
 }
 
@@ -59,12 +59,12 @@ TEST_CASE( "network information: start/stop and change-only callback" )
 {
     std::atomic<int> cb_count { 0 };
     NetworkInformation net;
-    net.set_callback(
+    net.setCallback(
         [&cb_count]( Reachability, const NetworkStatus& )
         { cb_count.fetch_add( 1 ); } );
 
     CHECK( net.start( 100 ) );
-    CHECK( net.is_running() );
+    CHECK( net.isRunning() );
     CHECK( net.start( 100 ) );  // 幂等
 
     // 链路不变（CI 环境不会插拔网线）→ 周期内最多 1 次回调（首拍变化）
@@ -72,7 +72,7 @@ TEST_CASE( "network information: start/stop and change-only callback" )
     CHECK( cb_count.load() <= 1 );
 
     net.stop();
-    CHECK( !net.is_running() );
+    CHECK( !net.isRunning() );
     net.stop();  // 幂等
     const int after_stop = cb_count.load();
     std::this_thread::sleep_for( std::chrono::milliseconds( 150 ) );
@@ -87,8 +87,8 @@ TEST_CASE( "network information: probe mode none caps at Local" )
 {
     // ProbeMode::None（默认）不做外网探测：即使有默认路由也不会到 Site/Online
     NetworkInformation net;
-    net.set_probe_mode( ProbeMode::None );
-    net.set_probe_targets( { "203.0.113.1:9" } );  // TEST-NET 不可达地址
+    net.setProbeMode( ProbeMode::None );
+    net.setProbeTargets( { "203.0.113.1:9" } );  // TEST-NET 不可达地址
     NetworkStatus s = net.update();
     CHECK( ( s.reachability == Reachability::Disconnected
              || s.reachability == Reachability::Local ) );

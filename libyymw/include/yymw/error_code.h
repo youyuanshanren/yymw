@@ -135,7 +135,7 @@ enum class ErrorCode : std::uint32_t
  * **********************************************************************
  * @remarks
  ************************************************************************/
-YYMW_API const char* error_name( ErrorCode code ) noexcept;
+YYMW_API const char* errorName( ErrorCode code ) noexcept;
 
 /************************************************************************
  * @brief   返回错误码的文字描述
@@ -144,7 +144,7 @@ YYMW_API const char* error_name( ErrorCode code ) noexcept;
  * **********************************************************************
  * @remarks
  ************************************************************************/
-YYMW_API const char* error_message( ErrorCode code ) noexcept;
+YYMW_API const char* errorMessage( ErrorCode code ) noexcept;
 
 /************************************************************************
  * @brief   判断错误码是否为已登记的错误码
@@ -154,7 +154,7 @@ YYMW_API const char* error_message( ErrorCode code ) noexcept;
  * **********************************************************************
  * @remarks
  ************************************************************************/
-YYMW_API bool is_known_error( ErrorCode code ) noexcept;
+YYMW_API bool isKnownError( ErrorCode code ) noexcept;
 
 /************************************************************************
  * @brief   将错误码格式化为可打印的错误描述
@@ -164,7 +164,7 @@ YYMW_API bool is_known_error( ErrorCode code ) noexcept;
  * **********************************************************************
  * @remarks
  ************************************************************************/
-YYMW_API std::string format_error( ErrorCode code,
+YYMW_API std::string formatError( ErrorCode code,
                                    const std::string& detail = {} );
 
 /************************************************************************
@@ -194,7 +194,7 @@ struct YYMW_API ErrorInfo
      ************************************************************************/
     [[nodiscard]] std::string message() const
     {
-        return format_error( code, detail );
+        return formatError( code, detail );
     }
 };
 
@@ -205,7 +205,7 @@ struct YYMW_API ErrorInfo
  * **********************************************************************
  * @remarks
  ************************************************************************/
-YYMW_API ErrorCode to_error_code( RpcStatus status ) noexcept;
+YYMW_API ErrorCode toErrorCode( RpcStatus status ) noexcept;
 
 /************************************************************************
  * @brief   将 fd 状态码桥接为全局错误码
@@ -214,7 +214,7 @@ YYMW_API ErrorCode to_error_code( RpcStatus status ) noexcept;
  * **********************************************************************
  * @remarks
  ************************************************************************/
-YYMW_API ErrorCode to_error_code( yyshm::FdStatus status ) noexcept;
+YYMW_API ErrorCode toErrorCode( yyshm::FdStatus status ) noexcept;
 
 /************************************************************************
  * @brief   支持 std::cout / 日志流直接打印 ErrorCode（ADL 自动找到）
@@ -226,9 +226,9 @@ inline std::ostream& operator<<( std::ostream& os, ErrorCode code )
 {
     return os
            << '[' << static_cast<std::uint32_t>( code ) << ' '
-           << error_name( code )
+           << errorName( code )
            << "] "
-           << error_message( code );
+           << errorMessage( code );
 }
 
 }  // namespace yymw

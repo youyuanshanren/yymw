@@ -29,18 +29,18 @@ using namespace std::chrono_literals;
 
 int main()
 {
-    yymw::Config cfg = yymw::Config::create_default();
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.node_name = "hello-node";
     auto mw = std::make_unique<yymw::Middleware>();
     CHECK(mw->initialize(cfg));
-    CHECK(mw->is_initialized());
-    CHECK(std::string(mw->backend_name()) == "core");
+    CHECK(mw->isInitialized());
+    CHECK(std::string(mw->backendName()) == "core");
 
     // ---- 精确 topic：50 条有序送达，无重复 ----
     std::atomic<int> exact_recv{0};
     std::string first_topic, first_transport;
     std::uint64_t first_seq = 0, last_seq = 0;
-    auto sub = mw->create_subscriber("hello/topic", [&](const yymw::Message& m) {
+    auto sub = mw->createSubscriber("hello/topic", [&](const yymw::Message& m) {
         if (exact_recv.load() == 0) {
             first_topic = m.topic();
             first_transport = m.transport();
@@ -50,7 +50,7 @@ int main()
         exact_recv.fetch_add(1);
     });
     CHECK(sub != nullptr);
-    auto pub = mw->create_publisher("hello/topic");
+    auto pub = mw->createPublisher("hello/topic");
     CHECK(pub != nullptr);
     for (int i = 0; i < 50; ++i) {
         CHECK(pub->publish("m" + std::to_string(i)));
@@ -67,19 +67,19 @@ int main()
     // 注意：回调内不要使用含 return 的 CHECK 宏（会改变 lambda 返回类型推导）。
     std::atomic<int> wc_star{0}, wc_multi{0};
     std::atomic<bool> wc_topic_ok{true};
-    auto sub_star = mw->create_subscriber("veh/*/speed", [&](const yymw::Message& m) {
+    auto sub_star = mw->createSubscriber("veh/*/speed", [&](const yymw::Message& m) {
         wc_star.fetch_add(1);
         if (m.topic() != "veh/front/speed" && m.topic() != "veh/rear/speed") {
             wc_topic_ok.store(false);
         }
     });
-    auto sub_multi = mw->create_subscriber("veh/**", [&](const yymw::Message&) {
+    auto sub_multi = mw->createSubscriber("veh/**", [&](const yymw::Message&) {
         wc_multi.fetch_add(1);
     });
     CHECK(sub_star != nullptr && sub_multi != nullptr);
-    auto pub_f = mw->create_publisher("veh/front/speed");
-    auto pub_r = mw->create_publisher("veh/rear/speed");
-    auto pub_d = mw->create_publisher("veh/front/camera/depth");  // 只有 ** 能命中
+    auto pub_f = mw->createPublisher("veh/front/speed");
+    auto pub_r = mw->createPublisher("veh/rear/speed");
+    auto pub_d = mw->createPublisher("veh/front/camera/depth");  // 只有 ** 能命中
     CHECK(pub_f && pub_r && pub_d);
     pub_f->publish("1.0");
     pub_r->publish("2.0");
@@ -94,12 +94,12 @@ int main()
     // ---- Message 拷贝语义：拷贝后共享底层缓冲，仍可读 ----
     yymw::Message kept;
     std::atomic<bool> captured{false};
-    auto sub_keep = mw->create_subscriber("keep/topic", [&](const yymw::Message& m) {
+    auto sub_keep = mw->createSubscriber("keep/topic", [&](const yymw::Message& m) {
         kept = m;  // 拷贝
         captured.store(true);
     });
     CHECK(sub_keep != nullptr);
-    auto pub_keep = mw->create_publisher("keep/topic");
+    auto pub_keep = mw->createPublisher("keep/topic");
     CHECK(pub_keep != nullptr);
     pub_keep->publish("payload-42");
     for (int i = 0; i < 100 && !captured.load(); ++i) {
@@ -123,11 +123,11 @@ int main()
         }
     }
     CHECK(ts_found);
-    CHECK(pub->published_count() == 50);
-    CHECK(sub->received_count() >= 50);
+    CHECK(pub->publishedCount() == 50);
+    CHECK(sub->receivedCount() >= 50);
     std::printf("stats: node=%s topics=%zu published=%llu received=%llu\n", st.node_id.c_str(),
-                st.topics.size(), (unsigned long long)pub->published_count(),
-                (unsigned long long)sub->received_count());
+                st.topics.size(), (unsigned long long)pub->publishedCount(),
+                (unsigned long long)sub->receivedCount());
 
     // ---- 收尾顺序：先组件 shutdown，再 Middleware shutdown（DESIGN §4.1）----
     sub->shutdown();

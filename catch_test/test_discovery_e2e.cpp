@@ -3,7 +3,7 @@
 //   2) 静态单播 peer 双向发现（迟加入自动组网）、字段/metadata 透传、snapshot 排除自身；
 //   3) 优雅下线 leave → on_lost("leave")；
 //   4) 对端静默 → 租约超时 on_lost("lease_timeout")。
-// 全程用单播（mcast_group 非组播地址 → udp_open）以规避 CI 组播路由依赖，确定性强。
+// 全程用单播（mcast_group 非组播地址 → udpOpen）以规避 CI 组播路由依赖，确定性强。
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -29,12 +29,12 @@ static const char* kUuidD32 = "deadbeefdeadbeefdeadbeefdeadbeef";
 
 TEST_CASE( "discovery: beacon encode/decode round-trip and magic validation" )
 {
-    Config cfg = Config::create_default();
+    Config cfg = Config::createDefault();
 
     std::string s =
-        DiscoveryManager::encode_beacon(kUuidA32, "node-1", "hostX", 7001, 7002, 7, "meta=1", false);
+        DiscoveryManager::encodeBeacon(kUuidA32, "node-1", "hostX", 7001, 7002, 7, "meta=1", false);
     DiscoveryManager::Beacon b;
-    CHECK(DiscoveryManager::decode_beacon(s.data(), s.size(), b));
+    CHECK(DiscoveryManager::decodeBeacon(s.data(), s.size(), b));
     CHECK(b.uuid_hex == kUuidA32);
     CHECK(b.name == "node-1");
     CHECK(b.host_id == "hostX");
@@ -44,20 +44,20 @@ TEST_CASE( "discovery: beacon encode/decode round-trip and magic validation" )
     CHECK(b.metadata == "meta=1");
     CHECK(!b.leave);
 
-    std::string s2 = DiscoveryManager::encode_beacon(kUuidA32, "n", "h", 1, 2, 0, "", true);
+    std::string s2 = DiscoveryManager::encodeBeacon(kUuidA32, "n", "h", 1, 2, 0, "", true);
     DiscoveryManager::Beacon b2;
-    CHECK(DiscoveryManager::decode_beacon(s2.data(), s2.size(), b2));
+    CHECK(DiscoveryManager::decodeBeacon(s2.data(), s2.size(), b2));
     CHECK(b2.leave);
 
     // 坏 magic / 太短 → 拒绝
     DiscoveryManager::Beacon b3;
-    CHECK(!DiscoveryManager::decode_beacon("XYZ12345", 8, b3));
-    CHECK(!DiscoveryManager::decode_beacon("YM", 2, b3));
+    CHECK(!DiscoveryManager::decodeBeacon("XYZ12345", 8, b3));
+    CHECK(!DiscoveryManager::decodeBeacon("YM", 2, b3));
 }
 
 TEST_CASE( "discovery: static unicast peer bidirectional discovery" )
 {
-    Config cfg = Config::create_default();
+    Config cfg = Config::createDefault();
 
     NodeContext ctxA, ctxB;
     ctxA.init(cfg);
@@ -92,7 +92,7 @@ TEST_CASE( "discovery: static unicast peer bidirectional discovery" )
     ob.lease_ms = 800;
     ob.unicast_peers = {"127.0.0.1:47601"};
 
-    A.set_callbacks(
+    A.setCallbacks(
         [&](const DiscoveredNode& n) {
             if (n.uuid_hex == ctxB.uuid_hex) {
                 aSawB_meta = n.metadata;
@@ -102,15 +102,15 @@ TEST_CASE( "discovery: static unicast peer bidirectional discovery" )
             }
         },
         nullptr);
-    B.set_callbacks(
+    B.setCallbacks(
         [&](const DiscoveredNode& n) {
             if (n.uuid_hex == ctxA.uuid_hex) {
                 bSawA.fetch_add(1);
             }
         },
         nullptr);
-    A.set_self_metadata("A-meta");
-    B.set_self_metadata("B-meta");
+    A.setSelfMetadata("A-meta");
+    B.setSelfMetadata("B-meta");
 
     CHECK(A.start(oa));
     CHECK(B.start(ob));
@@ -143,7 +143,7 @@ TEST_CASE( "discovery: static unicast peer bidirectional discovery" )
 
     // 优雅下线 → leave 通知
     std::atomic<int> bLostLeave{0};
-    B.set_callbacks(
+    B.setCallbacks(
         [](const DiscoveredNode&) {},
         [&](const std::string& u, const std::string& r) {
             if (u == ctxA.uuid_hex && r == "leave") {
@@ -162,7 +162,7 @@ TEST_CASE( "discovery: static unicast peer bidirectional discovery" )
 
 TEST_CASE( "discovery: silent peer lease timeout detection" )
 {
-    Config cfg = Config::create_default();
+    Config cfg = Config::createDefault();
 
     NodeContext ctxC;
     ctxC.init(cfg);
@@ -176,7 +176,7 @@ TEST_CASE( "discovery: silent peer lease timeout detection" )
     oc.mcast_port = 47603;
     oc.beacon_ms = 60;
     oc.lease_ms = 300;
-    C.set_callbacks(
+    C.setCallbacks(
         [&](const DiscoveredNode& n) {
             if (n.uuid_hex == kUuidD32) {
                 cDisc.fetch_add(1);
@@ -191,11 +191,11 @@ TEST_CASE( "discovery: silent peer lease timeout detection" )
     CHECK(C.start(oc));
 
     // 一次性 raw socket 模拟对端 D：发一条 announce 后彻底静默（不触发 leave 分支）。
-    int sfd = pal::udp_open("127.0.0.1", 0, false, nullptr);
+    int sfd = pal::udpOpen("127.0.0.1", 0, false, nullptr);
     CHECK(sfd >= 0);
     std::string fake =
-        DiscoveryManager::encode_beacon(kUuidD32, "D", "hostD", 5000, 5001, 0, "", false);
-    CHECK(pal::udp_sendto(sfd, "127.0.0.1", 47603, fake.data(), fake.size()));
+        DiscoveryManager::encodeBeacon(kUuidD32, "D", "hostD", 5000, 5001, 0, "", false);
+    CHECK(pal::udpSendto(sfd, "127.0.0.1", 47603, fake.data(), fake.size()));
 
     bool ok = false;
     for (int i = 0; i < 100 && !ok; ++i) {
@@ -212,6 +212,6 @@ TEST_CASE( "discovery: silent peer lease timeout detection" )
     CHECK(ok);
     CHECK(cReason == "lease_timeout");  // 超租约判死（非 leave）
 
-    pal::close_fd(sfd);
+    pal::closeFd(sfd);
     C.stop();
 }

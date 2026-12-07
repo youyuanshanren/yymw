@@ -18,8 +18,8 @@ class FakeTransport : public ITransport
 {
 public:
     TransportKind kind() const override { return TransportKind::Tcp; }
-    bool is_reliable() const override { return true; }
-    bool send_to_node(const std::string&, const std::string& bytes) override
+    bool isReliable() const override { return true; }
+    bool sendToNode(const std::string&, const std::string& bytes) override
     {
         sent.push_back(bytes);
         return ok;
@@ -44,7 +44,7 @@ TEST_CASE( "qos: priority + same-level FIFO ordering" )
     q.push(5, "b5b", 0, 0, 1000);
     q.push(9, "lo9", 0, 0, 1000);
     q.push(1, "hi2", 0, 0, 1000);
-    while (q.drain_one(1000)) {}
+    while (q.drainOne(1000)) {}
     // 期望：priority 1 先(FIFO hi1,hi2)，再 5(b5a,b5b)，再 9
     CHECK(order.size() == 5);
     CHECK(order[0] == "hi1");
@@ -52,7 +52,7 @@ TEST_CASE( "qos: priority + same-level FIFO ordering" )
     CHECK(order[2] == "b5a");
     CHECK(order[3] == "b5b");
     CHECK(order[4] == "lo9");
-    CHECK(q.snapshot_stats().sent == 5);
+    CHECK(q.snapshotStats().sent == 5);
 }
 
 TEST_CASE( "qos: depth KeepLast drops oldest keeps newest" )
@@ -70,8 +70,8 @@ TEST_CASE( "qos: depth KeepLast drops oldest keeps newest" )
         q.push(5, std::to_string(i), 0, 0, 1000 + i);  // 递增时间戳
     }
     CHECK(q.size() == 3);
-    CHECK(q.snapshot_stats().dropped_depth == 2);
-    while (q.drain_one(1000)) {}
+    CHECK(q.snapshotStats().dropped_depth == 2);
+    while (q.drainOne(1000)) {}
     std::vector<std::string> expected{"3", "4", "5"};
     CHECK(order == expected);
 }
@@ -88,7 +88,7 @@ TEST_CASE( "qos: depth KeepAll drops new when full" )
     CHECK(q.push(5, "b", 0, 0, 1000));
     CHECK(!q.push(5, "c", 0, 0, 1000));  // 满，丢新帧
     CHECK(q.size() == 2);
-    CHECK(q.snapshot_stats().dropped_depth == 1);
+    CHECK(q.snapshotStats().dropped_depth == 1);
 }
 
 TEST_CASE( "qos: deadline drop and lifespan expiry" )
@@ -105,11 +105,11 @@ TEST_CASE( "qos: deadline drop and lifespan expiry" )
         }, c);
         q.push(5, "late", 50, 0, 1000);   // deadline 50ms
         q.push(5, "ok", 0, 0, 1000);
-        CHECK(q.drain_one(1100));          // 处理 late → 丢弃
-        CHECK(q.drain_one(1100));          // 处理 ok → 发送
+        CHECK(q.drainOne(1100));          // 处理 late → 丢弃
+        CHECK(q.drainOne(1100));          // 处理 ok → 发送
         CHECK(order.size() == 1);
         CHECK(order[0] == "ok");
-        CHECK(q.snapshot_stats().dropped_deadline == 1);
+        CHECK(q.snapshotStats().dropped_deadline == 1);
     }
 
     // lifespan：存活期过期不再投递
@@ -123,9 +123,9 @@ TEST_CASE( "qos: deadline drop and lifespan expiry" )
             return true;
         }, c);
         q.push(5, "gone", 0, 100, 1000);   // lifespan 100ms，无 deadline
-        CHECK(q.drain_one(1200));           // 过期
+        CHECK(q.drainOne(1200));           // 过期
         CHECK(order.empty());
-        CHECK(q.snapshot_stats().dropped_lifespan == 1);
+        CHECK(q.snapshotStats().dropped_lifespan == 1);
     }
 }
 
@@ -136,8 +136,8 @@ TEST_CASE( "qos: send failure counted as failed" )
     c.depth = 10;
     PeerSendQueue q([](const std::string&) { return false; }, c);
     q.push(5, "x", 0, 0, 1000);
-    q.drain_one(1000);
-    CHECK(q.snapshot_stats().failed == 1);
+    q.drainOne(1000);
+    CHECK(q.snapshotStats().failed == 1);
 }
 
 TEST_CASE( "qos: three-level merge and enqueue via scheduler" )
@@ -168,7 +168,7 @@ TEST_CASE( "qos: three-level merge and enqueue via scheduler" )
         CHECK(b.reliability == yymw::Reliability::BestEffort);
 
         yymw::QosOverride ov;
-        ov.set_priority(9).set_deadline(500);       // 覆盖优先于规则
+        ov.setPriority(9).setDeadline(500);       // 覆盖优先于规则
         auto cc = sched.resolve("ctrl/move", &ov);
         CHECK(cc.priority == 9);
         CHECK(cc.deadline_ms == 500);
@@ -181,14 +181,14 @@ TEST_CASE( "qos: three-level merge and enqueue via scheduler" )
         def.depth = 8;
         FakeTransport t;
         QosScheduler sched(def, {});
-        sched.use_manual_peers(true);
-        sched.attach_peer("nodeA", &t);
-        CHECK(sched.has_peer("nodeA"));
+        sched.useManualPeers(true);
+        sched.attachPeer("nodeA", &t);
+        CHECK(sched.hasPeer("nodeA"));
         CHECK(sched.enqueue("nodeA", "sensor/temp", "payload1"));
         CHECK(sched.enqueue("nodeA", "sensor/temp", "payload2"));
         CHECK(!sched.enqueue("nodeB", "x", "orphan"));  // 未绑定对端 → 丢弃计数
-        CHECK(sched.snapshot_stats().dropped_no_peer == 1);
-        while (sched.drain_peer_one("nodeA")) {}
+        CHECK(sched.snapshotStats().dropped_no_peer == 1);
+        while (sched.drainPeerOne("nodeA")) {}
         CHECK(t.sent.size() == 2);
         CHECK(t.sent[0] == "payload1");
         CHECK(t.sent[1] == "payload2");

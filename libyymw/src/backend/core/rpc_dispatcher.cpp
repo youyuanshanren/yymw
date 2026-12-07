@@ -24,13 +24,13 @@ void RpcDispatcher::run()
     {
         for ( std::uint32_t s = 0; s < scan_ms_ && !stop_.load(); s += 10 )
         {
-            pal::sleep_ms( 10 );
+            pal::sleepMs( 10 );
         }
         if ( stop_.load() )
         {
             break;
         }
-        const std::uint64_t now = pal::now_ms();
+        const std::uint64_t now = pal::nowMs();
         std::vector<Pending> expired;
         {
             std::lock_guard<std::mutex> lk( m_ );

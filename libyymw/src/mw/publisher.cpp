@@ -84,9 +84,9 @@ bool Publisher::publish( const void* data, std::size_t size )
     // 使单条大 put 静默丢失；切成远小于 batch 的块后每块一条普通 put，
     // 接收端 Subscriber 自动重组。已带分块头的消息不再二次分块。
     if ( chunked_enabled_ && size > chunked_threshold_
-         && !chunked::is_chunk_header( data, size ) )
+         && !chunked::isChunkHeader( data, size ) )
     {
-        return publish_chunked( data, size );
+        return publishChunked( data, size );
     }
     return impl_->publish( data, size );
 }
@@ -100,19 +100,19 @@ ShmBuffer Publisher::borrow( std::size_t size )
 {
     if ( !impl_ || size == 0 )
     {
-        return detail::ShmBufferAccess::make_heap( size );
+        return detail::ShmBufferAccess::makeHeap( size );
     }
 
-    if ( size >= impl_->shm_threshold() )
+    if ( size >= impl_->shmThreshold() )
     {
         std::string err;
         ShmBuffer buffer;
-        if ( impl_->allocate_shm( size, buffer, &err ) && buffer.valid() )
+        if ( impl_->allocateShm( size, buffer, &err ) && buffer.valid() )
         {
             return buffer;
         }
     }
-    return detail::ShmBufferAccess::make_heap( size );
+    return detail::ShmBufferAccess::makeHeap( size );
 }
 
 bool Publisher::publish( ShmBuffer&& buffer )
@@ -123,16 +123,16 @@ bool Publisher::publish( ShmBuffer&& buffer )
     }
 
     // SHM 段（描述符路径）保持原语义；堆缓冲大消息走自动分块。
-    if ( !buffer.is_shm() && chunked_enabled_
+    if ( !buffer.isShm() && chunked_enabled_
          && buffer.size() > chunked_threshold_
-         && !chunked::is_chunk_header( buffer.data(), buffer.size() ) )
+         && !chunked::isChunkHeader( buffer.data(), buffer.size() ) )
     {
-        return publish_chunked( buffer.data(), buffer.size() );
+        return publishChunked( buffer.data(), buffer.size() );
     }
     return impl_->publish( std::move( buffer ) );
 }
 
-bool Publisher::publish_chunked( const void* data, std::size_t size )
+bool Publisher::publishChunked( const void* data, std::size_t size )
 {
     const std::size_t chunk_size  = chunk_size_;
     const std::size_t chunk_count = ( size + chunk_size - 1 ) / chunk_size;
@@ -190,42 +190,42 @@ void Publisher::shutdown()
     }
 }
 
-bool Publisher::is_initialized() const
+bool Publisher::isInitialized() const
 {
     return impl_ != nullptr;
 }
 
-std::uint64_t Publisher::published_count() const
+std::uint64_t Publisher::publishedCount() const
 {
-    return impl_ ? impl_->published_count() : 0;
+    return impl_ ? impl_->publishedCount() : 0;
 }
 
-ErrorCode Publisher::last_error() const
+ErrorCode Publisher::lastError() const
 {
-    return impl_ ? impl_->last_error() : ErrorCode::Ok;
+    return impl_ ? impl_->lastError() : ErrorCode::Ok;
 }
 
-std::uint64_t Publisher::shm_published_count() const
+std::uint64_t Publisher::shmPublishedCount() const
 {
-    return impl_ ? impl_->shm_published_count() : 0;
+    return impl_ ? impl_->shmPublishedCount() : 0;
 }
 
-std::uint64_t Publisher::alloc_failures() const
+std::uint64_t Publisher::allocFailures() const
 {
-    return impl_ ? impl_->alloc_failures() : 0;
+    return impl_ ? impl_->allocFailures() : 0;
 }
 
-std::uint64_t Publisher::chunked_frames_published() const
+std::uint64_t Publisher::chunkedFramesPublished() const
 {
     return chunked_frames_.load( std::memory_order_relaxed );
 }
 
-std::uint64_t Publisher::chunked_chunks_published() const
+std::uint64_t Publisher::chunkedChunksPublished() const
 {
     return chunked_chunks_.load( std::memory_order_relaxed );
 }
 
-std::uint64_t Publisher::chunked_failures() const
+std::uint64_t Publisher::chunkedFailures() const
 {
     return chunked_failures_.load( std::memory_order_relaxed );
 }

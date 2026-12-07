@@ -119,7 +119,7 @@ constexpr Entry kEntries[] = {
     { ErrorCode::TopicNotFound,            "TopicNotFound",         "主题不存在或未注册"          },
 };
 
-const Entry* find_entry( ErrorCode code ) noexcept
+const Entry* findEntry( ErrorCode code ) noexcept
 {
     for ( const Entry& e : kEntries )
     {
@@ -133,33 +133,33 @@ const Entry* find_entry( ErrorCode code ) noexcept
 
 }  // namespace
 
-const char* error_name( ErrorCode code ) noexcept
+const char* errorName( ErrorCode code ) noexcept
 {
-    const Entry* e = find_entry( code );
+    const Entry* e = findEntry( code );
     return e ? e->name : "Unknown";
 }
 
-const char* error_message( ErrorCode code ) noexcept
+const char* errorMessage( ErrorCode code ) noexcept
 {
-    const Entry* e = find_entry( code );
+    const Entry* e = findEntry( code );
     return e ? e->message : "未知错误";
 }
 
-bool is_known_error( ErrorCode code ) noexcept
+bool isKnownError( ErrorCode code ) noexcept
 {
-    return find_entry( code ) != nullptr;
+    return findEntry( code ) != nullptr;
 }
 
-std::string format_error( ErrorCode code, const std::string& detail )
+std::string formatError( ErrorCode code, const std::string& detail )
 {
     std::string out;
     out.reserve( 64 + detail.size() );
     out += '[';
     out += std::to_string( static_cast<std::uint32_t>( code ) );
     out += ' ';
-    out += error_name( code );
+    out += errorName( code );
     out += "] ";
-    out += error_message( code );
+    out += errorMessage( code );
     if ( !detail.empty() )
     {
         out += ": ";
@@ -168,7 +168,7 @@ std::string format_error( ErrorCode code, const std::string& detail )
     return out;
 }
 
-ErrorCode to_error_code( RpcStatus status ) noexcept
+ErrorCode toErrorCode( RpcStatus status ) noexcept
 {
     switch ( status )
     {
@@ -188,7 +188,7 @@ ErrorCode to_error_code( RpcStatus status ) noexcept
     return ErrorCode::RpcError;
 }
 
-ErrorCode to_error_code( yyshm::FdStatus status ) noexcept
+ErrorCode toErrorCode( yyshm::FdStatus status ) noexcept
 {
     switch ( status )
     {

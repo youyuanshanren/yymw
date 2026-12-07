@@ -27,7 +27,7 @@
 namespace yymw {
 namespace {
 
-NetworkStatus probe_once( ProbeMode mode,
+NetworkStatus probeOnce( ProbeMode mode,
                           const std::vector<std::string>& targets,
                           int probe_timeout_ms )
 {
@@ -35,7 +35,7 @@ NetworkStatus probe_once( ProbeMode mode,
 
     // 1) 网卡链路（getifaddrs 聚合；平台不支持 → 未知态）
     std::vector<pal::IfaceState> ifaces;
-    if ( !pal::list_iface_states( ifaces ) )
+    if ( !pal::listIfaceStates( ifaces ) )
     {
         s.reachability = Reachability::Unknown;
         s.detail       = "无法枚举网卡状态";
@@ -89,7 +89,7 @@ NetworkStatus probe_once( ProbeMode mode,
         return s;
     }
     std::string gw_iface, gw;
-    s.has_default_route = pal::default_route( gw_iface, gw );
+    s.has_default_route = pal::defaultRoute( gw_iface, gw );
     s.gateway           = gw;
     if ( !s.has_default_route )
     {
@@ -111,12 +111,12 @@ NetworkStatus probe_once( ProbeMode mode,
         {
             continue;
         }
-        int fd = pal::tcp_connect( host,
+        int fd = pal::tcpConnect( host,
                                    static_cast<std::uint16_t>( port ),
                                    probe_timeout_ms );
         if ( fd >= 0 )
         {
-            pal::close_fd( fd );
+            pal::closeFd( fd );
             s.internet_reachable = true;
             s.reachability       = Reachability::Online;
             s.detail             = "外网可达";
@@ -128,7 +128,7 @@ NetworkStatus probe_once( ProbeMode mode,
     return s;
 }
 
-bool same_state( const NetworkStatus& a, const NetworkStatus& b )
+bool sameState( const NetworkStatus& a, const NetworkStatus& b )
 {
     return a.reachability == b.reachability && a.link_up == b.link_up
            && a.has_address == b.has_address
@@ -172,7 +172,7 @@ void NetworkInformation::stop()
     }
 }
 
-bool NetworkInformation::is_running() const
+bool NetworkInformation::isRunning() const
 {
     return run_.load();
 }
@@ -181,7 +181,7 @@ void NetworkInformation::loop()
 {
     while ( run_.load() )
     {
-        NetworkStatus s = probe_once( probe_mode_, probe_targets_, probe_timeout_ms_ );
+        NetworkStatus s = probeOnce( probe_mode_, probe_targets_, probe_timeout_ms_ );
         NetworkStatus prev;
         Callback cb;
         {
@@ -203,14 +203,14 @@ void NetworkInformation::loop()
               waited < total && run_.load() && !poke_.exchange( false );
               waited += 20 )
         {
-            pal::sleep_ms( 20 );
+            pal::sleepMs( 20 );
         }
     }
 }
 
 NetworkStatus NetworkInformation::update()
 {
-    NetworkStatus s = probe_once( probe_mode_, probe_targets_, probe_timeout_ms_ );
+    NetworkStatus s = probeOnce( probe_mode_, probe_targets_, probe_timeout_ms_ );
     Callback cb;
     {
         NetworkStatus prev;
@@ -245,34 +245,34 @@ NetworkStatus NetworkInformation::status() const
     return last_;
 }
 
-bool NetworkInformation::is_link_up() const
+bool NetworkInformation::isLinkUp() const
 {
     std::lock_guard<std::mutex> lk( st_m_ );
     return last_.link_up;
 }
 
-void NetworkInformation::set_callback( Callback cb )
+void NetworkInformation::setCallback( Callback cb )
 {
     std::lock_guard<std::mutex> lk( cb_m_ );
     cb_ = std::move( cb );
 }
 
-void NetworkInformation::set_probe_mode( ProbeMode mode )
+void NetworkInformation::setProbeMode( ProbeMode mode )
 {
     probe_mode_ = mode;
 }
 
-void NetworkInformation::set_probe_targets( std::vector<std::string> targets )
+void NetworkInformation::setProbeTargets( std::vector<std::string> targets )
 {
     probe_targets_ = std::move( targets );
 }
 
-void NetworkInformation::set_probe_timeout_ms( int timeout_ms )
+void NetworkInformation::setProbeTimeoutMs( int timeout_ms )
 {
     probe_timeout_ms_ = std::max( 50, timeout_ms );
 }
 
-void NetworkInformation::set_interval_ms( int interval_ms )
+void NetworkInformation::setIntervalMs( int interval_ms )
 {
     interval_ms_.store( std::max( 100, interval_ms ) );
     poke_.store( true );

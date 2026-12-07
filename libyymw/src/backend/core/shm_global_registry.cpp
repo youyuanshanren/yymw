@@ -47,7 +47,7 @@
 #include <cstdlib>
 
 // 段文件路径：名字以 '/' 开头 → 直接作绝对路径；否则 <dir>/<name>。
-static std::string registry_segment_path( const std::string& name )
+static std::string registrySegmentPath( const std::string& name )
 {
     if ( !name.empty() && name[ 0 ] == '/' )
     {
@@ -129,34 +129,34 @@ static_assert( std::atomic<std::uint32_t>::is_always_lock_free,
 static_assert( std::atomic<std::uint64_t>::is_always_lock_free,
                "registry needs lock-free atomics" );
 
-std::size_t align_up( std::size_t v, std::size_t a )
+std::size_t alignUp( std::size_t v, std::size_t a )
 {
     return ( v + a - 1 ) / a * a;
 }
 
-std::size_t header_area()
+std::size_t headerArea()
 {
-    return align_up( sizeof( SegHeader ), 8 );
+    return alignUp( sizeof( SegHeader ), 8 );
 }
 
-char* slot_area( void* base )
+char* slotArea( void* base )
 {
-    return static_cast<char*>( base ) + header_area();
+    return static_cast<char*>( base ) + headerArea();
 }
 
-RegSlot* slot_at( void* base, std::uint32_t i )
+RegSlot* slotAt( void* base, std::uint32_t i )
 {
-    return reinterpret_cast<RegSlot*>( slot_area( base ) ) + i;
+    return reinterpret_cast<RegSlot*>( slotArea( base ) ) + i;
 }
 
-void copy_str( char* dst, std::size_t cap, const std::string& src )
+void copyStr( char* dst, std::size_t cap, const std::string& src )
 {
     std::size_t n = src.size() < cap - 1 ? src.size() : cap - 1;
     std::memcpy( dst, src.data(), n );
     dst[ n ] = '\0';
 }
 
-void reset_slot( RegSlot& s )
+void resetSlot( RegSlot& s )
 {
     s.last_heartbeat.store( 0, std::memory_order_relaxed );
     s.topics_version.store( 0, std::memory_order_relaxed );
@@ -175,7 +175,7 @@ void reset_slot( RegSlot& s )
 }
 
 // '\0' 分隔字符串序列 → vector（最多 count 条，防御脏数据）。
-void parse_blob( const char* blob,
+void parseBlob( const char* blob,
                  std::uint16_t count,
                  std::vector<std::string>& out )
 {
@@ -193,7 +193,7 @@ void parse_blob( const char* blob,
 }
 
 // vector → '\0' 分隔 blob（容量截断，条目超长/超容丢弃）。返回实际条目数。
-std::uint16_t build_blob( const std::vector<std::string>& items,
+std::uint16_t buildBlob( const std::vector<std::string>& items,
                           char* blob,
                           std::size_t cap )
 {
@@ -218,7 +218,7 @@ std::uint16_t build_blob( const std::vector<std::string>& items,
 }
 
 // 读取 /proc/<pid>/stat 的 starttime（第 22 字段，')' 后 token 索引 19）。
-bool read_starttime( std::uint64_t pid, std::uint64_t& out )
+bool readStarttime( std::uint64_t pid, std::uint64_t& out )
 {
     char path[ 64 ];
     std::snprintf( path,
@@ -271,7 +271,7 @@ bool read_starttime( std::uint64_t pid, std::uint64_t& out )
 }
 
 // 进程存活判定：pid 存在且 starttime 与登记值一致（防 pid 复用）。
-bool process_alive( std::uint64_t pid, std::uint64_t expected_start )
+bool processAlive( std::uint64_t pid, std::uint64_t expected_start )
 {
     if ( pid == 0 )
     {
@@ -284,36 +284,36 @@ bool process_alive( std::uint64_t pid, std::uint64_t expected_start )
     }
     // r==0 或 EPERM（存在但非本用户）→ 进一步校验 starttime
     std::uint64_t st = 0;
-    if ( !read_starttime( pid, st ) )
+    if ( !readStarttime( pid, st ) )
     {
         return false;  // /proc 读不到 → 视为已消失
     }
     return st == expected_start;
 }
 
-std::uint64_t self_starttime()
+std::uint64_t selfStarttime()
 {
     std::uint64_t st = 0;
-    read_starttime( static_cast<std::uint64_t>( ::getpid() ), st );
+    readStarttime( static_cast<std::uint64_t>( ::getpid() ), st );
     return st;
 }
 
 // 占用一个 Free 槽：CAS Free→Init → 填信息 → Alive。返回槽索引，满则 -1。
-int claim_slot( void* base,
+int claimSlot( void* base,
                 std::uint32_t n,
                 const LocalNodeReg& self,
                 std::uint64_t now )
 {
     for ( std::uint32_t i = 0; i < n; ++i )
     {
-        RegSlot& s           = *slot_at( base, i );
+        RegSlot& s           = *slotAt( base, i );
         std::uint32_t expect = kFree;
         if ( s.state.compare_exchange_strong(
                  expect, kInit, std::memory_order_acq_rel ) )
         {
-            copy_str( s.node_id, sizeof( s.node_id ), self.node_id );
-            copy_str( s.host_id, sizeof( s.host_id ), self.host_id );
-            copy_str( s.name, sizeof( s.name ), self.name );
+            copyStr( s.node_id, sizeof( s.node_id ), self.node_id );
+            copyStr( s.host_id, sizeof( s.host_id ), self.host_id );
+            copyStr( s.name, sizeof( s.name ), self.name );
             s.pid           = self.pid;
             s.start_time    = self.start_time;
             s.caps          = self.caps;
@@ -358,7 +358,7 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
 #ifdef __ANDROID__
     // Android：普通文件路径（见文件头注释）；seg_name_ 存放完整路径供 close
     // 回收。
-    seg_name_ = registry_segment_path( seg_name_ );
+    seg_name_ = registrySegmentPath( seg_name_ );
 #else
     if ( seg_name_.empty() || seg_name_[ 0 ] != '/' )
     {
@@ -370,7 +370,7 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
     dead_ms_      = opt.dead_ms ? opt.dead_ms : 2000u;
 
     const std::size_t want =
-        header_area()
+        headerArea()
         + static_cast<std::size_t>( slot_count_ ) * sizeof( RegSlot );
     bool created = false;
     int fd       = -1;
@@ -415,7 +415,7 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
 
         struct stat st {};
         if ( ::fstat( fd, &st ) != 0
-             || static_cast<std::size_t>( st.st_size ) < header_area() )
+             || static_cast<std::size_t>( st.st_size ) < headerArea() )
         {
             ::close( fd );
             if ( created )
@@ -453,7 +453,7 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
             h->version     = kRegVersion;
             h->slot_count  = slot_count_;
             h->slot_size   = sizeof( RegSlot );
-            h->generation  = pal::now_ms();
+            h->generation  = pal::nowMs();
             h->creator_pid = static_cast<std::uint64_t>( ::getpid() );
             break;
         }
@@ -489,9 +489,9 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
     }
     if ( me.start_time == 0 )
     {
-        me.start_time = self_starttime();
+        me.start_time = selfStarttime();
     }
-    my_slot_ = claim_slot( base, slot_count_, me, pal::now_ms() );
+    my_slot_ = claimSlot( base, slot_count_, me, pal::nowMs() );
     if ( my_slot_ < 0 )
     {
         // 容量满 → 关闭并退化到网络发现（§9.2 运行规则 7）。
@@ -522,9 +522,9 @@ void ShmGlobalRegistry::close()
     const std::uint32_t n = h->slot_count;
     if ( my_slot_ >= 0 && static_cast<std::uint32_t>( my_slot_ ) < n )
     {
-        RegSlot& s = *slot_at( base, static_cast<std::uint32_t>( my_slot_ ) );
+        RegSlot& s = *slotAt( base, static_cast<std::uint32_t>( my_slot_ ) );
         s.state.store( kLeaving, std::memory_order_release );
-        reset_slot( s );
+        resetSlot( s );
         s.state.store( kFree, std::memory_order_release );
     }
     // 最后一个存活/初始化节点退出 → 回收段（尽力而为，非正确性依赖）。
@@ -532,7 +532,7 @@ void ShmGlobalRegistry::close()
     for ( std::uint32_t i = 0; i < n; ++i )
     {
         std::uint32_t st =
-            slot_at( base, i )->state.load( std::memory_order_acquire );
+            slotAt( base, i )->state.load( std::memory_order_acquire );
         if ( st == kAlive || st == kInit )
         {
             any_alive = true;
@@ -559,7 +559,7 @@ void ShmGlobalRegistry::close()
 #endif
 }
 
-std::vector<LocalNodeInfo> ShmGlobalRegistry::list_alive() const
+std::vector<LocalNodeInfo> ShmGlobalRegistry::listAlive() const
 {
     std::vector<LocalNodeInfo> out;
 #if YYMW_POSIX_REG
@@ -575,7 +575,7 @@ std::vector<LocalNodeInfo> ShmGlobalRegistry::list_alive() const
         {
             continue;  // 排除自身
         }
-        RegSlot& s = *slot_at( base, i );
+        RegSlot& s = *slotAt( base, i );
         if ( s.state.load( std::memory_order_acquire ) != kAlive )
         {
             continue;
@@ -589,15 +589,15 @@ std::vector<LocalNodeInfo> ShmGlobalRegistry::list_alive() const
             s.last_heartbeat.load( std::memory_order_acquire );
         n.has_shm   = ( s.caps & kCapShm ) != 0;
         n.ctrl_port = s.ctrl_port;
-        parse_blob( s.pub_blob, s.pub_count, n.publish_topics );
-        parse_blob( s.sub_blob, s.sub_count, n.subscribe_topics );
+        parseBlob( s.pub_blob, s.pub_count, n.publish_topics );
+        parseBlob( s.sub_blob, s.sub_count, n.subscribe_topics );
         out.push_back( std::move( n ) );
     }
 #endif
     return out;
 }
 
-void ShmGlobalRegistry::update_topics( const std::vector<std::string>& pubs,
+void ShmGlobalRegistry::updateTopics( const std::vector<std::string>& pubs,
                                        const std::vector<std::string>& subs )
 {
 #if YYMW_POSIX_REG
@@ -606,7 +606,7 @@ void ShmGlobalRegistry::update_topics( const std::vector<std::string>& pubs,
         return;
     }
     void* base = mapped_;
-    RegSlot& s = *slot_at( base, static_cast<std::uint32_t>( my_slot_ ) );
+    RegSlot& s = *slotAt( base, static_cast<std::uint32_t>( my_slot_ ) );
     // Alive→Init→写→Alive 状态瞬断协议：读者只在 state==Alive 时读，无撕裂读。
     // 心跳线程只写 last_heartbeat，与本更新无冲突。
     std::uint32_t expect = kAlive;
@@ -615,8 +615,8 @@ void ShmGlobalRegistry::update_topics( const std::vector<std::string>& pubs,
     {
         return;  // 非存活态（正在回收/关闭）→ 放弃本次更新
     }
-    s.pub_count = build_blob( pubs, s.pub_blob, sizeof( s.pub_blob ) );
-    s.sub_count = build_blob( subs, s.sub_blob, sizeof( s.sub_blob ) );
+    s.pub_count = buildBlob( pubs, s.pub_blob, sizeof( s.pub_blob ) );
+    s.sub_count = buildBlob( subs, s.sub_blob, sizeof( s.sub_blob ) );
     s.topics_version.fetch_add( 1, std::memory_order_acq_rel );
     s.state.store( kAlive, std::memory_order_release );
 #else
@@ -635,11 +635,11 @@ std::vector<std::string> ShmGlobalRegistry::tick()
     }
     void* base              = mapped_;
     auto* h                 = static_cast<SegHeader*>( base );
-    const std::uint64_t now = pal::now_ms();
+    const std::uint64_t now = pal::nowMs();
     if ( my_slot_ >= 0
          && static_cast<std::uint32_t>( my_slot_ ) < h->slot_count )
     {
-        slot_at( base, static_cast<std::uint32_t>( my_slot_ ) )
+        slotAt( base, static_cast<std::uint32_t>( my_slot_ ) )
             ->last_heartbeat.store( now, std::memory_order_release );
     }
     for ( std::uint32_t i = 0; i < h->slot_count; ++i )
@@ -648,7 +648,7 @@ std::vector<std::string> ShmGlobalRegistry::tick()
         {
             continue;
         }
-        RegSlot& s = *slot_at( base, i );
+        RegSlot& s = *slotAt( base, i );
         if ( s.state.load( std::memory_order_acquire ) != kAlive )
         {
             continue;
@@ -659,7 +659,7 @@ std::vector<std::string> ShmGlobalRegistry::tick()
         {
             continue;  // 心跳尚在有效期内
         }
-        if ( process_alive( s.pid, s.start_time ) )
+        if ( processAlive( s.pid, s.start_time ) )
         {
             continue;  // pid 存活且 starttime 相符 → 不误杀（进程可能被暂停）
         }
@@ -670,7 +670,7 @@ std::vector<std::string> ShmGlobalRegistry::tick()
                  expect, kFree, std::memory_order_acq_rel ) )
         {
             reaped.emplace_back( s.node_id );
-            reset_slot( s );
+            resetSlot( s );
         }
     }
 #endif
@@ -685,7 +685,7 @@ void ShmGlobalRegistry::run()
     {
         for ( std::uint32_t s = 0; s < period && !stop_.load(); s += 20 )
         {
-            pal::sleep_ms( 20 );
+            pal::sleepMs( 20 );
         }
         if ( stop_.load() )
         {

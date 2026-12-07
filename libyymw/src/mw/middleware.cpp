@@ -84,9 +84,9 @@ bool Middleware::initialize( const Config& config )
     {
         // 默认后端：自研网络层（DESIGN 取代 zenoh/nng）。
 #if defined( YYMW_TRANSPORT_NNG )
-        pimpl_->backend = create_nng_backend( config );
+        pimpl_->backend = createNngBackend( config );
 #else
-        pimpl_->backend = create_core_backend( config );
+        pimpl_->backend = createCoreBackend( config );
 #endif
     }
     if ( !pimpl_->backend || !pimpl_->backend->initialize() )
@@ -101,9 +101,9 @@ bool Middleware::initialize( const Config& config )
 
 bool Middleware::initialize( const std::string& config_file )
 {
-    Config config = Config::create_default();
+    Config config = Config::createDefault();
     std::string err;
-    if ( !load_config_file( config_file, config, &err ) )
+    if ( !loadConfigFile( config_file, config, &err ) )
     {
         return false;
     }
@@ -124,43 +124,43 @@ void Middleware::shutdown()
     pimpl_->initialized = false;
 }
 
-bool Middleware::is_initialized() const
+bool Middleware::isInitialized() const
 {
     std::lock_guard<std::mutex> lk( pimpl_->mutex );
     return pimpl_->initialized && pimpl_->backend
-           && pimpl_->backend->is_initialized();
+           && pimpl_->backend->isInitialized();
 }
 
-const Config& Middleware::get_config() const
+const Config& Middleware::getConfig() const
 {
     return pimpl_->config;
 }
 
-ShmMode Middleware::effective_shm_mode() const
+ShmMode Middleware::effectiveShmMode() const
 {
-    return pimpl_->backend ? pimpl_->backend->effective_shm_mode()
+    return pimpl_->backend ? pimpl_->backend->effectiveShmMode()
                            : ShmMode::Disabled;
 }
 
-yyshm::ShmCapability Middleware::shm_capability() const
+yyshm::ShmCapability Middleware::shmCapability() const
 {
-    return pimpl_->backend ? pimpl_->backend->shm_capability()
+    return pimpl_->backend ? pimpl_->backend->shmCapability()
                            : yyshm::ShmCapability {};
 }
 
-const char* Middleware::backend_name() const
+const char* Middleware::backendName() const
 {
-    return pimpl_->backend ? pimpl_->backend->backend_name() : "none";
+    return pimpl_->backend ? pimpl_->backend->backendName() : "none";
 }
 
-std::unique_ptr<Publisher> Middleware::create_publisher(
+std::unique_ptr<Publisher> Middleware::createPublisher(
     const std::string& topic )
 {
-    if ( !is_initialized() )
+    if ( !isInitialized() )
     {
         return nullptr;
     }
-    auto backend = pimpl_->backend->create_publisher( topic );
+    auto backend = pimpl_->backend->createPublisher( topic );
     if ( !backend )
     {
         return nullptr;
@@ -169,12 +169,12 @@ std::unique_ptr<Publisher> Middleware::create_publisher(
         new Publisher( std::move( backend ), pimpl_->config.chunked ) );
 }
 
-std::unique_ptr<Subscriber> Middleware::create_subscriber(
+std::unique_ptr<Subscriber> Middleware::createSubscriber(
     const std::string& topic,
     Subscriber::MessageHandler handler,
     const std::string& connect_endpoint )
 {
-    if ( !is_initialized() )
+    if ( !isInitialized() )
     {
         return nullptr;
     }
@@ -183,20 +183,20 @@ std::unique_ptr<Subscriber> Middleware::create_subscriber(
     // 回调业务，普通消息直接透传。
     auto sub = std::unique_ptr<Subscriber>(
         new Subscriber( pimpl_->config.chunked, std::move( handler ) ) );
-    auto backend = pimpl_->backend->create_subscriber(
+    auto backend = pimpl_->backend->createSubscriber(
         topic,
         [ raw = sub.get() ]( const Message& m )
-        { raw->on_backend_message( m ); },
+        { raw->onBackendMessage( m ); },
         connect_endpoint );
     if ( !backend )
     {
         return nullptr;
     }
-    sub->set_backend( std::move( backend ) );
+    sub->setBackend( std::move( backend ) );
     return sub;
 }
 
-std::unique_ptr<Subscriber> Middleware::create_subscriber(
+std::unique_ptr<Subscriber> Middleware::createSubscriber(
     const std::string& topic,
     Subscriber::LegacyHandler handler,
     const std::string& connect_endpoint )
@@ -210,19 +210,19 @@ std::unique_ptr<Subscriber> Middleware::create_subscriber(
                msg.sender() );
         }
     };
-    return create_subscriber( topic, std::move( wrapped ), connect_endpoint );
+    return createSubscriber( topic, std::move( wrapped ), connect_endpoint );
 }
 
-std::unique_ptr<RpcServer> Middleware::create_rpc_server(
+std::unique_ptr<RpcServer> Middleware::createRpcServer(
     const std::string& service,
     std::function<std::string( const std::string& )> handler )
 {
-    if ( !is_initialized() )
+    if ( !isInitialized() )
     {
         return nullptr;
     }
     auto backend =
-        pimpl_->backend->create_rpc_server( service, std::move( handler ) );
+        pimpl_->backend->createRpcServer( service, std::move( handler ) );
     if ( !backend )
     {
         return nullptr;
@@ -230,14 +230,14 @@ std::unique_ptr<RpcServer> Middleware::create_rpc_server(
     return std::unique_ptr<RpcServer>( new RpcServer( std::move( backend ) ) );
 }
 
-std::unique_ptr<RpcClient> Middleware::create_rpc_client(
+std::unique_ptr<RpcClient> Middleware::createRpcClient(
     const std::string& service )
 {
-    if ( !is_initialized() )
+    if ( !isInitialized() )
     {
         return nullptr;
     }
-    auto backend = pimpl_->backend->create_rpc_client( service );
+    auto backend = pimpl_->backend->createRpcClient( service );
     if ( !backend )
     {
         return nullptr;
@@ -245,22 +245,22 @@ std::unique_ptr<RpcClient> Middleware::create_rpc_client(
     return std::unique_ptr<RpcClient>( new RpcClient( std::move( backend ) ) );
 }
 
-bool Middleware::enable_discovery( const std::string& metadata,
+bool Middleware::enableDiscovery( const std::string& metadata,
                                    PeerAliveHandler on_alive,
                                    PeerDeadHandler on_dead )
 {
     // 发现/握手/掉线判定属于传输层职责，整体委托给后端；后端不支持则返回 false
     // （zenoh：TODO(P2) 接入 LivelinessToken + LivelinessSubscriber）。
-    return is_initialized()
-           && pimpl_->backend->enable_discovery(
+    return isInitialized()
+           && pimpl_->backend->enableDiscovery(
                metadata, std::move( on_alive ), std::move( on_dead ) );
 }
 
-bool Middleware::enable_discovery(
+bool Middleware::enableDiscovery(
     std::function<void( const std::string& )> on_alive,
     std::function<void( const std::string& )> on_dead )
 {
-    return enable_discovery(
+    return enableDiscovery(
         std::string(),
         [ on_alive ]( const PeerInfo& p )
         {
@@ -278,27 +278,27 @@ bool Middleware::enable_discovery(
         } );
 }
 
-bool Middleware::update_discovery_metadata( const std::string& metadata )
+bool Middleware::updateDiscoveryMetadata( const std::string& metadata )
 {
-    return is_initialized()
-           && pimpl_->backend->update_discovery_metadata( metadata );
+    return isInitialized()
+           && pimpl_->backend->updateDiscoveryMetadata( metadata );
 }
 
-void Middleware::disable_discovery()
+void Middleware::disableDiscovery()
 {
     if ( pimpl_->backend )
     {
-        pimpl_->backend->disable_discovery();
+        pimpl_->backend->disableDiscovery();
     }
 }
 
-bool Middleware::set_peer_event_callback( PeerEventCallback cb )
+bool Middleware::setPeerEventCallback( PeerEventCallback cb )
 {
-    if ( !is_initialized() || !pimpl_->backend )
+    if ( !isInitialized() || !pimpl_->backend )
     {
         return false;
     }
-    return pimpl_->backend->set_peer_event_callback( std::move( cb ) );
+    return pimpl_->backend->setPeerEventCallback( std::move( cb ) );
 }
 
 bool Middleware::flush( int timeout_ms )
@@ -311,9 +311,9 @@ NodeStats Middleware::stats() const
     return pimpl_->backend ? pimpl_->backend->stats() : NodeStats {};
 }
 
-std::vector<LocalNodeInfo> Middleware::local_nodes() const
+std::vector<LocalNodeInfo> Middleware::localNodes() const
 {
-    return pimpl_->backend ? pimpl_->backend->local_nodes()
+    return pimpl_->backend ? pimpl_->backend->localNodes()
                            : std::vector<LocalNodeInfo> {};
 }
 
@@ -334,12 +334,12 @@ MiddlewareFactory::instances()
     return map;
 }
 
-Middleware& MiddlewareFactory::get_or_create( const std::string& name )
+Middleware& MiddlewareFactory::getOrCreate( const std::string& name )
 {
-    return get_or_create( name, nullptr );
+    return getOrCreate( name, nullptr );
 }
 
-Middleware& MiddlewareFactory::get_or_create(
+Middleware& MiddlewareFactory::getOrCreate(
     const std::string& name,
     std::unique_ptr<IBackendManager> backend )
 {
@@ -370,7 +370,7 @@ void MiddlewareFactory::shutdown( const std::string& name )
     }
 }
 
-void MiddlewareFactory::shutdown_all()
+void MiddlewareFactory::shutdownAll()
 {
     std::lock_guard<std::mutex> lk( mutex() );
     auto& map = instances();

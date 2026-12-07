@@ -69,7 +69,7 @@ public:
         return static_cast<std::size_t>( desc_.length );
     }
 
-    [[nodiscard]] std::size_t segment_size() const override
+    [[nodiscard]] std::size_t segmentSize() const override
     {
         return static_cast<std::size_t>( header_->slot_size );
     }
@@ -78,7 +78,7 @@ public:
 
     [[nodiscard]] Protocol protocol() const override
     {
-        return desc_.protocol_enum();
+        return desc_.protocolEnum();
     }
 
     [[nodiscard]] std::uint64_t generation() const override
@@ -86,7 +86,7 @@ public:
         return desc_.chunk_generation;
     }
 
-    void retain() override { retain_slot(); }
+    void retain() override { retainSlot(); }
 
     void release() override
     {
@@ -98,9 +98,9 @@ public:
         // ones)
         if ( holder_pid_ > 0 )
         {
-            holders_->deregister_pid( holder_pid_ );
+            holders_->deregisterPid( holder_pid_ );
         }
-        release_slot();
+        releaseSlot();
     }
 
     [[nodiscard]] std::uint64_t refcount() const override
@@ -109,7 +109,7 @@ public:
     }
 
 private:
-    void retain_slot()
+    void retainSlot()
     {
         std::uint32_t cur = slot_->refcount.load( std::memory_order_acquire );
         while ( cur > 0 )
@@ -124,14 +124,14 @@ private:
                 // reference)
                 if ( holder_pid_ > 0 )
                 {
-                    holders_->register_pid( holder_pid_ );
+                    holders_->registerPid( holder_pid_ );
                 }
                 return;
             }
         }
     }
 
-    void release_slot()
+    void releaseSlot()
     {
         std::uint32_t cur = slot_->refcount.load( std::memory_order_acquire );
         while ( cur > 0 )
@@ -168,7 +168,7 @@ private:
 // PoolHeader helpers
 // ======================================================================
 
-bool init_pool_header( PoolHeader* header,
+bool initPoolHeader( PoolHeader* header,
                        std::size_t slot_size,
                        std::uint32_t slot_count,
                        std::string* err )
@@ -201,7 +201,7 @@ bool init_pool_header( PoolHeader* header,
     return true;
 }
 
-bool validate_pool_header( const PoolHeader* header, std::string* err )
+bool validatePoolHeader( const PoolHeader* header, std::string* err )
 {
     if ( header == nullptr )
     {
@@ -245,14 +245,14 @@ Protocol PooledProvider::protocol() const
     return inner_ ? inner_->protocol() : Protocol::Invalid;
 }
 
-bool PooledProvider::supports_fd_passing() const
+bool PooledProvider::supportsFdPassing() const
 {
-    return inner_ && inner_->supports_fd_passing();
+    return inner_ && inner_->supportsFdPassing();
 }
 
-bool PooledProvider::supports_name_attach() const
+bool PooledProvider::supportsNameAttach() const
 {
-    return inner_ && inner_->supports_name_attach();
+    return inner_ && inner_->supportsNameAttach();
 }
 
 bool PooledProvider::init( const ProviderConfig& cfg, std::string* err )
@@ -270,7 +270,7 @@ bool PooledProvider::init( const ProviderConfig& cfg, std::string* err )
     return true;
 }
 
-void PooledProvider::start_reaper()
+void PooledProvider::startReaper()
 {
     reaper_stop_.store( false, std::memory_order_release );
     if ( reaper_.joinable() )
@@ -284,12 +284,12 @@ void PooledProvider::start_reaper()
             {
                 std::this_thread::sleep_for( std::chrono::milliseconds( 50 ) );
                 collect();
-                reap_dead_holders();
+                reapDeadHolders();
             }
         } );
 }
 
-bool PooledProvider::ensure_pool( std::size_t size_hint, std::string* err )
+bool PooledProvider::ensurePool( std::size_t size_hint, std::string* err )
 {
     std::lock_guard<std::mutex> lk( pool_mutex_ );
     if ( pool_ready_ )
@@ -317,14 +317,14 @@ bool PooledProvider::ensure_pool( std::size_t size_hint, std::string* err )
     }
 
     const auto slot_count = static_cast<std::uint32_t>( cfg_.pool_slot_count );
-    const std::size_t total = pool_total_size( slot_size, slot_count );
+    const std::size_t total = poolTotalSize( slot_size, slot_count );
 
     // 内层 one-shot provider 一次性分配整个池，受其 max_chunk 约束
     if ( total > inner_->config().max_chunk )
     {
         if ( err )
         {
-            *err = "pool: inner max_chunk ("
+            *err = "pool: inner maxChunk("
                    + std::to_string( inner_->config().max_chunk )
                    + ") too small for pool total " + std::to_string( total )
                    + " (slot_size=" + std::to_string( slot_size )
@@ -344,7 +344,7 @@ bool PooledProvider::ensure_pool( std::size_t size_hint, std::string* err )
         }
         return false;
     }
-    if ( !init_pool_header(
+    if ( !initPoolHeader(
              static_cast<PoolHeader*>( ptr ), slot_size, slot_count, err ) )
     {
         inner_->deallocate( desc );
@@ -356,11 +356,11 @@ bool PooledProvider::ensure_pool( std::size_t size_hint, std::string* err )
     pool_data_  = static_cast<std::uint8_t*>( ptr ) + sizeof( PoolHeader );
     pool_size_  = total;
     pool_ready_ = true;
-    start_reaper();
+    startReaper();
     return true;
 }
 
-int PooledProvider::acquire_slot()
+int PooledProvider::acquireSlot()
 {
     if ( header_ == nullptr || header_->slot_count == 0 )
     {
@@ -405,7 +405,7 @@ bool PooledProvider::allocate( std::size_t size,
     {
         return false;
     }
-    if ( !ensure_pool( size, nullptr ) || header_ == nullptr )
+    if ( !ensurePool( size, nullptr ) || header_ == nullptr )
     {
         return false;
     }
@@ -414,7 +414,7 @@ bool PooledProvider::allocate( std::size_t size,
         return false;
     }
 
-    const int slot = acquire_slot();
+    const int slot = acquireSlot();
     if ( slot < 0 )
     {
         return false;
@@ -492,7 +492,7 @@ void PooledProvider::collect()
  *   2. 对每个清除的条目，CAS refcount -1
  *   3. 若 refcount 归零，slot 标记 free
  ************************************************************************/
-void PooledProvider::reap_dead_holders()
+void PooledProvider::reapDeadHolders()
 {
     if ( header_ == nullptr )
     {
@@ -552,7 +552,7 @@ void PooledProvider::reap_dead_holders()
         // accordingly
         for ( std::uint32_t d = 0; d < dead_count; ++d )
         {
-            std::uint32_t removed = holders.force_remove_pid( dead_pids[ d ] );
+            std::uint32_t removed = holders.forceRemovePid( dead_pids[ d ] );
             for ( std::uint32_t r = 0; r < removed; ++r )
             {
                 std::uint32_t cur =
@@ -659,16 +659,16 @@ Protocol PooledAttacher::protocol() const
     return inner_ ? inner_->protocol() : Protocol::Invalid;
 }
 
-bool PooledAttacher::can_attach( const Descriptor& desc ) const
+bool PooledAttacher::canAttach( const Descriptor& desc ) const
 {
-    return inner_ && inner_->can_attach( desc );
+    return inner_ && inner_->canAttach( desc );
 }
 
 SegmentPtr PooledAttacher::attach( const Descriptor& desc,
                                    const AttachOptions& opts,
                                    std::string* err )
 {
-    if ( !inner_ || !inner_->can_attach( desc ) )
+    if ( !inner_ || !inner_->canAttach( desc ) )
     {
         if ( err )
         {
@@ -692,7 +692,7 @@ SegmentPtr PooledAttacher::attach( const Descriptor& desc,
 
         auto* inner_header = static_cast<ShmHeader*>( mapping->base() );
         if ( inner_header == nullptr
-             || !validate_header( inner_header, desc.protocol_enum(), err ) )
+             || !validateHeader( inner_header, desc.protocolEnum(), err ) )
         {
             return nullptr;
         }
@@ -700,7 +700,7 @@ SegmentPtr PooledAttacher::attach( const Descriptor& desc,
         auto* pool_header = reinterpret_cast<PoolHeader*>(
             static_cast<std::uint8_t*>( mapping->base() )
             + inner_header->header_size );
-        if ( !validate_pool_header( pool_header, err ) )
+        if ( !validatePoolHeader( pool_header, err ) )
         {
             return nullptr;
         }
@@ -765,7 +765,7 @@ SegmentPtr PooledAttacher::attach( const Descriptor& desc,
             // Register our PID in the holder list (for crash recovery by
             // publisher reaper)
             const std::int32_t my_pid = static_cast<std::int32_t>( ::getpid() );
-            header->holders[ desc.chunk_index ].register_pid( my_pid );
+            header->holders[ desc.chunk_index ].registerPid( my_pid );
             return std::make_shared<SlotSegment>(
                 pm.mapping, header, pm.pool_data, desc, my_pid );
         }

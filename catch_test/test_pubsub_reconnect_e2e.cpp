@@ -1,5 +1,5 @@
 // 静态连接断线重连 e2e（DESIGN §6.2）：connect_endpoint 为持久重连目标，
-// 对端崩溃/关闭后由 drop_peer 自动带退避重拨（200ms→2s 封顶，直至 shutdown），
+// 对端崩溃/关闭后由 dropPeer 自动带退避重拨（200ms→2s 封顶，直至 shutdown），
 // 重连后 HELLO 握手自动重放订阅（§13.3），无需应用干预、无需开启 discovery。
 //
 // 流程：A1 占端口 P → 关闭（模拟崩溃）→ B 以 connect_endpoint=P 启动并订阅
@@ -66,7 +66,7 @@ TEST_CASE( "pubsub reconnect e2e: static reconnect after peer crash" )
     // 1) A1 占住端口 P 后关闭（模拟发布端崩溃，端口释放）
     std::uint16_t port = 0;
     {
-        yymw::Config c = yymw::Config::create_default();
+        yymw::Config c = yymw::Config::createDefault();
         c.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
         c.node_name = "rc-node-A1";
         c.net.ipc_mode = "tcp";  // 本用例专测 TCP 静态重连
@@ -75,15 +75,15 @@ TEST_CASE( "pubsub reconnect e2e: static reconnect after peer crash" )
         yymw::CoreBackend* raw = be.get();
         yymw::Middleware A1(std::move(be));
         CHECK(A1.initialize(c));
-        CHECK(wait_until([&] { return raw->listen_port() != 0; }, 2000));
-        port = raw->listen_port();
+        CHECK(wait_until([&] { return raw->listenPort() != 0; }, 2000));
+        port = raw->listenPort();
         CHECK(port != 0);
         A1.shutdown();  // FIN → 存活方立即判死
     }
 
     // 2) B 以静态 connect_endpoint 启动并订阅：对端不在线，连接后台持续重试
     //   （persistent 目标：重试无上限，A2 上线后自动接通）
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "rc-node-B";
     cb.net.ipc_mode = "tcp";
@@ -93,12 +93,12 @@ TEST_CASE( "pubsub reconnect e2e: static reconnect after peer crash" )
     CHECK(B.initialize(cb));
 
     Collector col;
-    auto sub = B.create_subscriber("rc/topic", [&col](const yymw::Message& m) { col(m); });
+    auto sub = B.createSubscriber("rc/topic", [&col](const yymw::Message& m) { col(m); });
     CHECK(sub != nullptr);
     std::this_thread::sleep_for(100ms);  // 让 B 的重连线程先空转几拍（背对背退避）
 
     // 3) A2 在同一端口重新上线（模拟崩溃重启）
-    yymw::Config ca2 = yymw::Config::create_default();
+    yymw::Config ca2 = yymw::Config::createDefault();
     ca2.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca2.node_name = "rc-node-A2";
     ca2.net.ipc_mode = "tcp";
@@ -107,14 +107,14 @@ TEST_CASE( "pubsub reconnect e2e: static reconnect after peer crash" )
     yymw::CoreBackend* ra2 = beA2.get();
     yymw::Middleware A2(std::move(beA2));
     CHECK(A2.initialize(ca2));
-    CHECK(wait_until([&] { return ra2->listen_port() != 0; }, 2000));
-    CHECK(ra2->listen_port() == port);
+    CHECK(wait_until([&] { return ra2->listenPort() != 0; }, 2000));
+    CHECK(ra2->listenPort() == port);
 
     // 4) B 自动重连 + 重放订阅 → A2 侧可见远端订阅
-    CHECK(wait_until([&] { return ra2->has_remote_subscriber("rc/topic"); }, 5000));
+    CHECK(wait_until([&] { return ra2->hasRemoteSubscriber("rc/topic"); }, 5000));
 
     // 5) A2 发布，B 收齐（内容+顺序）
-    auto pub = A2.create_publisher("rc/topic");
+    auto pub = A2.createPublisher("rc/topic");
     CHECK(pub != nullptr);
     const int N = 20;
     for (int i = 0; i < N; ++i) {

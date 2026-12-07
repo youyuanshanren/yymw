@@ -17,19 +17,19 @@ namespace yymw {
 namespace core {
 namespace {
 
-void put_str( std::string& s, const std::string& v )
+void putStr( std::string& s, const std::string& v )
 {
-    put_u16le( s, static_cast<std::uint16_t>( v.size() ) );
+    putU16le( s, static_cast<std::uint16_t>( v.size() ) );
     s.append( v );
 }
 
-bool get_str( const std::string& p, std::size_t& off, std::string& out )
+bool getStr( const std::string& p, std::size_t& off, std::string& out )
 {
     if ( off + 2 > p.size() )
     {
         return false;
     }
-    std::uint16_t n = get_u16le( p.data() + off );
+    std::uint16_t n = getU16le( p.data() + off );
     off += 2;
     if ( off + n > p.size() )
     {
@@ -40,13 +40,13 @@ bool get_str( const std::string& p, std::size_t& off, std::string& out )
     return true;
 }
 
-void put_uuid( std::string& s, const std::string& hex )
+void putUuid( std::string& s, const std::string& hex )
 {
-    Uuid u = Uuid::from_hex( hex );
+    Uuid u = Uuid::fromHex( hex );
     s.append( reinterpret_cast<const char*>( u.b.data() ), kUuidSize );
 }
 
-std::string get_uuid( const char* p )
+std::string getUuid( const char* p )
 {
     Uuid u;
     std::memcpy( u.b.data(), p, kUuidSize );
@@ -55,23 +55,23 @@ std::string get_uuid( const char* p )
 
 }  // namespace
 
-std::string encode_frame( const Frame& f )
+std::string encodeFrame( const Frame& f )
 {
     std::string out;
     out.reserve( kFrameHeaderSize + f.topic.size() + f.payload.size() );
     // 头部字段（不含 crc，先占位）
-    put_u16le( out, kFrameMagic );
+    putU16le( out, kFrameMagic );
     out.push_back( static_cast<char>( kFrameVersion ) );
     out.push_back( static_cast<char>( f.type ) );
     out.push_back( static_cast<char>( f.flags ) );
     out.push_back( 0 );  // reserved
-    put_u16le( out, static_cast<std::uint16_t>( f.topic.size() ) );
-    put_u32le( out, f.corr_id );
-    put_u32le( out, static_cast<std::uint32_t>( f.seq & 0xFFFFFFFFull ) );
-    put_u32le( out, static_cast<std::uint32_t>( f.payload.size() ) );
+    putU16le( out, static_cast<std::uint16_t>( f.topic.size() ) );
+    putU32le( out, f.corr_id );
+    putU32le( out, static_cast<std::uint32_t>( f.seq & 0xFFFFFFFFull ) );
+    putU32le( out, static_cast<std::uint32_t>( f.payload.size() ) );
     // crc 占位
     std::size_t crc_off = out.size();
-    put_u32le( out, 0 );
+    putU32le( out, 0 );
     out.append( f.topic );
     out.append( f.payload );
     // 计算 crc（覆盖 topic+payload）并回填
@@ -84,7 +84,7 @@ std::string encode_frame( const Frame& f )
     return out;
 }
 
-DecodeStatus decode_frame( const char* data,
+DecodeStatus decodeFrame( const char* data,
                            std::size_t len,
                            std::size_t max_frame,
                            Frame& out,
@@ -95,16 +95,16 @@ DecodeStatus decode_frame( const char* data,
     {
         return DecodeStatus::NeedMore;
     }
-    if ( get_u16le( data ) != kFrameMagic
+    if ( getU16le( data ) != kFrameMagic
          || static_cast<std::uint8_t>( data[ 2 ] ) != kFrameVersion )
     {
         return DecodeStatus::Bad;
     }
-    std::uint16_t topic_len   = get_u16le( data + 6 );
-    std::uint32_t corr_id     = get_u32le( data + 8 );
-    std::uint32_t seq         = get_u32le( data + 12 );
-    std::uint32_t payload_len = get_u32le( data + 16 );
-    std::uint32_t crc         = get_u32le( data + 20 );
+    std::uint16_t topic_len   = getU16le( data + 6 );
+    std::uint32_t corr_id     = getU32le( data + 8 );
+    std::uint32_t seq         = getU32le( data + 12 );
+    std::uint32_t payload_len = getU32le( data + 16 );
+    std::uint32_t crc         = getU32le( data + 20 );
     // 帧长上限校验（DESIGN §13.5 防畸形长度头撑爆内存）
     if ( topic_len > max_frame || payload_len > max_frame
          || static_cast<std::size_t>( topic_len ) + payload_len
@@ -132,7 +132,7 @@ DecodeStatus decode_frame( const char* data,
     return DecodeStatus::Ok;
 }
 
-std::string encode_hello( const std::string& name,
+std::string encodeHello( const std::string& name,
                           const std::string& uuid_hex,
                           const std::string& host_id,
                           std::uint32_t caps,
@@ -141,20 +141,20 @@ std::string encode_hello( const std::string& name,
                           const std::string& ipc_endpoint )
 {
     std::string s;
-    put_str( s, name );
-    put_uuid( s, uuid_hex );
-    put_str( s, host_id );
-    put_u32le( s, caps );
-    put_str( s, endpoint );
-    put_str( s, udp_endpoint );
-    put_str( s, ipc_endpoint );
+    putStr( s, name );
+    putUuid( s, uuid_hex );
+    putStr( s, host_id );
+    putU32le( s, caps );
+    putStr( s, endpoint );
+    putStr( s, udp_endpoint );
+    putStr( s, ipc_endpoint );
     return s;
 }
 
-bool decode_hello( const std::string& p, HelloInfo& out )
+bool decodeHello( const std::string& p, HelloInfo& out )
 {
     std::size_t off = 0;
-    if ( !get_str( p, off, out.name ) )
+    if ( !getStr( p, off, out.name ) )
     {
         return false;
     }
@@ -162,9 +162,9 @@ bool decode_hello( const std::string& p, HelloInfo& out )
     {
         return false;
     }
-    out.uuid_hex = get_uuid( p.data() + off );
+    out.uuid_hex = getUuid( p.data() + off );
     off += kUuidSize;
-    if ( !get_str( p, off, out.host_id ) )
+    if ( !getStr( p, off, out.host_id ) )
     {
         return false;
     }
@@ -172,9 +172,9 @@ bool decode_hello( const std::string& p, HelloInfo& out )
     {
         return false;
     }
-    out.caps = get_u32le( p.data() + off );
+    out.caps = getU32le( p.data() + off );
     off += 4;
-    if ( !get_str( p, off, out.endpoint ) )
+    if ( !getStr( p, off, out.endpoint ) )
     {
         return false;
     }
@@ -183,35 +183,35 @@ bool decode_hello( const std::string& p, HelloInfo& out )
     out.udp_endpoint.clear();
     if ( off < p.size() )
     {
-        (void)get_str( p, off, out.udp_endpoint );
+        (void)getStr( p, off, out.udp_endpoint );
     }
     out.ipc_endpoint.clear();
     if ( off < p.size() )
     {
-        (void)get_str( p, off, out.ipc_endpoint );
+        (void)getStr( p, off, out.ipc_endpoint );
     }
     return true;
 }
 
-std::string encode_sub( const std::string& pattern,
+std::string encodeSub( const std::string& pattern,
                         std::uint8_t reliability,
                         std::uint8_t transports,
                         std::uint8_t priority,
                         std::uint16_t deadline_ms )
 {
     std::string s;
-    put_str( s, pattern );
+    putStr( s, pattern );
     s.push_back( static_cast<char>( reliability ) );
     s.push_back( static_cast<char>( transports ) );
     s.push_back( static_cast<char>( priority ) );
-    put_u16le( s, deadline_ms );
+    putU16le( s, deadline_ms );
     return s;
 }
 
-bool decode_sub( const std::string& p, SubInfo& out )
+bool decodeSub( const std::string& p, SubInfo& out )
 {
     std::size_t off = 0;
-    if ( !get_str( p, off, out.pattern ) )
+    if ( !getStr( p, off, out.pattern ) )
     {
         return false;
     }
@@ -222,34 +222,34 @@ bool decode_sub( const std::string& p, SubInfo& out )
     out.reliability = static_cast<std::uint8_t>( p[ off ] );
     out.transports  = static_cast<std::uint8_t>( p[ off + 1 ] );
     out.priority    = static_cast<std::uint8_t>( p[ off + 2 ] );
-    out.deadline_ms = get_u16le( p.data() + off + 3 );
+    out.deadline_ms = getU16le( p.data() + off + 3 );
     return true;
 }
 
-std::string encode_unsub( const std::string& pattern )
+std::string encodeUnsub( const std::string& pattern )
 {
     std::string s;
-    put_str( s, pattern );
+    putStr( s, pattern );
     return s;
 }
 
-bool decode_unsub( const std::string& p, std::string& pattern )
+bool decodeUnsub( const std::string& p, std::string& pattern )
 {
     std::size_t off = 0;
-    return get_str( p, off, pattern );
+    return getStr( p, off, pattern );
 }
 
-std::string encode_data_payload( const std::string& src_uuid_hex,
+std::string encodeDataPayload( const std::string& src_uuid_hex,
                                  const void* data,
                                  std::size_t len )
 {
     std::string s;
-    put_uuid( s, src_uuid_hex );
+    putUuid( s, src_uuid_hex );
     s.append( static_cast<const char*>( data ), len );
     return s;
 }
 
-bool split_data_payload( const std::string& p,
+bool splitDataPayload( const std::string& p,
                          std::string& src_uuid_hex,
                          std::string& body )
 {
@@ -257,22 +257,22 @@ bool split_data_payload( const std::string& p,
     {
         return false;
     }
-    src_uuid_hex = get_uuid( p.data() );
+    src_uuid_hex = getUuid( p.data() );
     body.assign( p.data() + kUuidSize, p.size() - kUuidSize );
     return true;
 }
 
-std::string encode_shm_payload( const std::string& src_uuid_hex,
+std::string encodeShmPayload( const std::string& src_uuid_hex,
                                 const void* desc_bytes,
                                 std::size_t desc_len )
 {
     std::string s;
-    put_uuid( s, src_uuid_hex );
+    putUuid( s, src_uuid_hex );
     s.append( static_cast<const char*>( desc_bytes ), desc_len );
     return s;
 }
 
-bool split_shm_payload( const std::string& p,
+bool splitShmPayload( const std::string& p,
                         std::string& src_uuid_hex,
                         std::string& desc_bytes )
 {
@@ -280,21 +280,21 @@ bool split_shm_payload( const std::string& p,
     {
         return false;
     }
-    src_uuid_hex = get_uuid( p.data() );
+    src_uuid_hex = getUuid( p.data() );
     desc_bytes.assign( p.data() + kUuidSize, p.size() - kUuidSize );
     return true;
 }
 
-std::string encode_rpc_req( const std::string& src_uuid_hex,
+std::string encodeRpcReq( const std::string& src_uuid_hex,
                             const std::string& request )
 {
     std::string s;
-    put_uuid( s, src_uuid_hex );
+    putUuid( s, src_uuid_hex );
     s.append( request );
     return s;
 }
 
-bool split_rpc_req( const std::string& p,
+bool splitRpcReq( const std::string& p,
                     std::string& src_uuid_hex,
                     std::string& request )
 {
@@ -302,12 +302,12 @@ bool split_rpc_req( const std::string& p,
     {
         return false;
     }
-    src_uuid_hex = get_uuid( p.data() );
+    src_uuid_hex = getUuid( p.data() );
     request.assign( p.data() + kUuidSize, p.size() - kUuidSize );
     return true;
 }
 
-std::string encode_rpc_rep( std::uint8_t status, const std::string& reply )
+std::string encodeRpcRep( std::uint8_t status, const std::string& reply )
 {
     std::string s;
     s.push_back( static_cast<char>( status ) );
@@ -315,7 +315,7 @@ std::string encode_rpc_rep( std::uint8_t status, const std::string& reply )
     return s;
 }
 
-bool parse_rpc_rep( const std::string& p,
+bool parseRpcRep( const std::string& p,
                     std::uint8_t& status,
                     std::string& reply )
 {

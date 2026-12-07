@@ -91,7 +91,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void call_async( const std::string& request,
+    void callAsync( const std::string& request,
                      std::function<void( const std::string& )> reply,
                      std::uint64_t timeout_ms = 10000 );
 
@@ -104,7 +104,7 @@ public:
      * @remarks
      * 遵循 DESIGN §8 定义的错误语义
      ************************************************************************/
-    void call_async( const std::string& request,
+    void callAsync( const std::string& request,
                      std::function<void( const RpcResult& )> reply,
                      std::uint64_t timeout_ms = 10000 );
 
@@ -121,7 +121,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool is_initialized() const;
+    [[nodiscard]] bool isInitialized() const;
 
 private:
     friend class Middleware;

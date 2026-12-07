@@ -54,7 +54,7 @@ std::size_t Message::size() const
     return impl_ ? impl_->length : 0;
 }
 
-bool Message::is_shm() const
+bool Message::isShm() const
 {
     return impl_ && impl_->shm;
 }
@@ -79,7 +79,7 @@ yyshm::SegmentPtr Message::segment() const
     return impl_ ? impl_->segment : nullptr;
 }
 
-std::uint64_t Message::msg_id() const
+std::uint64_t Message::msgId() const
 {
     return impl_ ? impl_->msg_id : 0;
 }
@@ -90,7 +90,7 @@ const std::string& Message::topic() const
     return impl_ ? impl_->topic : kEmpty;
 }
 
-const std::string& Message::source_node() const
+const std::string& Message::sourceNode() const
 {
     static const std::string kEmpty;
     return impl_ ? impl_->source_node : kEmpty;
@@ -112,7 +112,7 @@ bool Message::valid() const
     return impl_ && impl_->data != nullptr;
 }
 
-Message Message::make_copy( const void* data,
+Message Message::makeCopy( const void* data,
                             std::size_t size,
                             std::string sender,
                             std::uint64_t msg_id,
@@ -140,7 +140,7 @@ Message Message::make_copy( const void* data,
     return msg;
 }
 
-Message Message::make_shm( yyshm::SegmentPtr segment,
+Message Message::makeShm( yyshm::SegmentPtr segment,
                            std::size_t offset,
                            std::size_t length,
                            std::string sender,
@@ -173,7 +173,7 @@ Message Message::make_shm( yyshm::SegmentPtr segment,
     return msg;
 }
 
-Message Message::make_invalid()
+Message Message::makeInvalid()
 {
     return Message {};
 }

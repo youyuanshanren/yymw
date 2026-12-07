@@ -46,7 +46,7 @@ using namespace std::chrono_literals;
 static constexpr std::size_t kFrame = 1ull << 20;  // 1MB 视频帧
 static constexpr int kFrames = 3;
 
-static std::string make_frame(std::size_t n, std::uint8_t seq)
+static std::string makeFrame(std::size_t n, std::uint8_t seq)
 {
     std::string s(n, '\0');
     for (std::size_t i = 0; i < n; ++i) {
@@ -56,7 +56,7 @@ static std::string make_frame(std::size_t n, std::uint8_t seq)
 }
 
 // 发布端 SHM 池配置（slot 容纳 1MB 帧）
-static void setup_pub_shm(yymw::Config& c)
+static void setupPubShm(yymw::Config& c)
 {
     c.shm.mode = yymw::ShmMode::External;
     c.shm.alloc_mode = yymw::ShmAllocMode::Pooled;
@@ -69,17 +69,17 @@ static void setup_pub_shm(yymw::Config& c)
 }
 
 // 订阅端通用：校验 + ACK；返回收到的 transport 序列
-static int run_subscriber(yymw::Middleware& mw, const std::string& ack_tag,
+static int runSubscriber(yymw::Middleware& mw, const std::string& ack_tag,
                           std::vector<std::string>& transports)
 {
     static std::mutex transports_m;  // 单订阅者回调保序，仅串行化容器访问
-    auto ackpub = mw.create_publisher("fan/ack");
+    auto ackpub = mw.createPublisher("fan/ack");
     CHECK(ackpub != nullptr);
     std::atomic<int> got{0};
     std::atomic<bool> all_ok{true};
-    auto sub = mw.create_subscriber("cam/yuv", [&](const yymw::Message& m) {
+    auto sub = mw.createSubscriber("cam/yuv", [&](const yymw::Message& m) {
         int idx = got.load();
-        std::string want = make_frame(m.size(), static_cast<std::uint8_t>(idx));
+        std::string want = makeFrame(m.size(), static_cast<std::uint8_t>(idx));
         bool ok = m.size() == kFrame && std::memcmp(m.data(), want.data(), kFrame) == 0;
         {
             std::lock_guard<std::mutex> lk(transports_m);
@@ -130,14 +130,14 @@ int main(int argc, char** argv)
     const std::string role = argv[1];
     const std::string ep = argv[2];
 
-    yymw::Config cfg = yymw::Config::create_default();
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.node_name = "fan-" + role;
     if (role == "pub") {
         cfg.listen_endpoint = ep;
-        setup_pub_shm(cfg);
+        setupPubShm(cfg);
     } else if (role == "local") {
         cfg.connect_endpoint = ep;
-        setup_pub_shm(cfg);  // 同机：SHM 能力开启 → 发布端按同机选路
+        setupPubShm(cfg);  // 同机：SHM 能力开启 → 发布端按同机选路
     } else if (role == "remote") {
         cfg.connect_endpoint = ep;
         cfg.shm.mode = yymw::ShmMode::Disabled;
@@ -152,7 +152,7 @@ int main(int argc, char** argv)
     if (role == "pub") {
         std::atomic<int> ack_local{0}, ack_remote{0};
         std::atomic<bool> ready_l{false}, ready_r{false};
-        auto acksub = mw->create_subscriber("fan/ack", [&](const yymw::Message& m) {
+        auto acksub = mw->createSubscriber("fan/ack", [&](const yymw::Message& m) {
             std::string s(static_cast<const char*>(m.data()), m.size());
             if (s.rfind("ready-local", 0) == 0) {
                 ready_l.store(true);
@@ -165,7 +165,7 @@ int main(int argc, char** argv)
             }
         });
         CHECK(acksub != nullptr);
-        auto datapub = mw->create_publisher("cam/yuv");
+        auto datapub = mw->createPublisher("cam/yuv");
         CHECK(datapub != nullptr);
 
         // 握手：等两类订阅端 ready（SUB 传播完成）再发布（DESIGN §13.3）
@@ -178,8 +178,8 @@ int main(int argc, char** argv)
 
         for (int i = 0; i < kFrames; ++i) {
             auto buf = datapub->borrow(kFrame);
-            CHECK(buf.valid() && buf.is_shm());
-            std::string want = make_frame(kFrame, static_cast<std::uint8_t>(i));
+            CHECK(buf.valid() && buf.isShm());
+            std::string want = makeFrame(kFrame, static_cast<std::uint8_t>(i));
             std::memcpy(buf.data(), want.data(), kFrame);
             CHECK(datapub->publish(std::move(buf)));
             std::printf("[pub] sent frame %d (zero-copy borrow)\n", i);
@@ -201,7 +201,7 @@ int main(int argc, char** argv)
 
     // local / remote 订阅角色
     std::vector<std::string> transports;
-    int rc = run_subscriber(*mw, role, transports);
+    int rc = runSubscriber(*mw, role, transports);
     bool shm_path = (role == "local");
     for (auto& t : transports) {
         if (shm_path && t != "shm") {

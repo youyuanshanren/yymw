@@ -69,7 +69,7 @@ using PeerAliveHandler = std::function<void( const PeerInfo& )>;
 using PeerDeadHandler  = std::function<void( const PeerInfo& )>;
 
 /************************************************************************
- * @brief   对端事件（上/下线）—— 不依赖 enable_discovery 也可用
+ * @brief   对端事件（上/下线）—— 不依赖 enableDiscovery 也可用
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
@@ -133,7 +133,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual bool is_initialized() const = 0;
+    [[nodiscard]] virtual bool isInitialized() const = 0;
 
     /************************************************************************
      * @brief   获取后端管理器当前使用的配置
@@ -141,7 +141,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual const Config& get_config() const = 0;
+    [[nodiscard]] virtual const Config& getConfig() const = 0;
 
     /************************************************************************
      * @brief   获取实际使用的传输层名称
@@ -149,7 +149,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual const char* backend_name() const = 0;
+    [[nodiscard]] virtual const char* backendName() const = 0;
 
     /************************************************************************
      * @brief   获取实际生效的 SHM 模式
@@ -157,7 +157,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual ShmMode effective_shm_mode() const = 0;
+    [[nodiscard]] virtual ShmMode effectiveShmMode() const = 0;
 
     /************************************************************************
      * @brief   获取本节点的 SHM 能力
@@ -165,7 +165,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual yyshm::ShmCapability shm_capability() const = 0;
+    [[nodiscard]] virtual yyshm::ShmCapability shmCapability() const = 0;
 
     /************************************************************************
      * @brief   获取 External 模式下使用的共享内存分配器
@@ -173,7 +173,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual yyshm::Provider* shm_provider() = 0;
+    [[nodiscard]] virtual yyshm::Provider* shmProvider() = 0;
 
     /************************************************************************
      * @brief   创建并返回指定 topic 的发布者后端实例
@@ -182,7 +182,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    virtual std::unique_ptr<IPublisherBackend> create_publisher(
+    virtual std::unique_ptr<IPublisherBackend> createPublisher(
         const std::string& topic ) = 0;
 
     /************************************************************************
@@ -193,7 +193,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    virtual std::unique_ptr<ISubscriberBackend> create_subscriber(
+    virtual std::unique_ptr<ISubscriberBackend> createSubscriber(
         const std::string& topic,
         Subscriber::MessageHandler handler ) = 0;
 
@@ -209,13 +209,13 @@ public:
      * connect_endpoint 为空时等价于两参版本
      * 默认实现忽略端点参数，退化为两参版本
      ************************************************************************/
-    virtual std::unique_ptr<ISubscriberBackend> create_subscriber(
+    virtual std::unique_ptr<ISubscriberBackend> createSubscriber(
         const std::string& topic,
         Subscriber::MessageHandler handler,
         const std::string& connect_endpoint )
     {
         (void)connect_endpoint;
-        return create_subscriber( topic, std::move( handler ) );
+        return createSubscriber( topic, std::move( handler ) );
     }
 
     /************************************************************************
@@ -226,7 +226,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    virtual std::unique_ptr<IRpcServerBackend> create_rpc_server(
+    virtual std::unique_ptr<IRpcServerBackend> createRpcServer(
         const std::string& service,
         std::function<std::string( const std::string& )> handler ) = 0;
 
@@ -237,7 +237,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    virtual std::unique_ptr<IRpcClientBackend> create_rpc_client(
+    virtual std::unique_ptr<IRpcClientBackend> createRpcClient(
         const std::string& service ) = 0;
 
     // ------------------------------------------------------------------
@@ -256,7 +256,7 @@ public:
      * 回调在后端内部线程触发，不要在此做阻塞操作
      * 该能力为可选，后端无需改动即可使用默认返回 false 的实现
      ************************************************************************/
-    virtual bool enable_discovery( const std::string& metadata,
+    virtual bool enableDiscovery( const std::string& metadata,
                                    PeerAliveHandler on_alive,
                                    PeerDeadHandler on_dead )
     {
@@ -274,7 +274,7 @@ public:
      * @remarks
      * 新元数据在下一个信标生效
      ************************************************************************/
-    virtual bool update_discovery_metadata( const std::string& metadata )
+    virtual bool updateDiscoveryMetadata( const std::string& metadata )
     {
         (void)metadata;
         return false;
@@ -286,7 +286,7 @@ public:
      * @remarks
      * 默认实现为空操作
      ************************************************************************/
-    virtual void disable_discovery() {}
+    virtual void disableDiscovery() {}
 
     /************************************************************************
      * @brief   注册对端上/下线事件回调（LINK_MONITOR §4.4；不依赖发现）
@@ -298,7 +298,7 @@ public:
      * @remarks
      * 回调在后端内部线程触发，不要在此做阻塞操作
      ************************************************************************/
-    virtual bool set_peer_event_callback( PeerEventCallback cb )
+    virtual bool setPeerEventCallback( PeerEventCallback cb )
     {
         (void)cb;
         return false;
@@ -336,7 +336,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    virtual std::vector<LocalNodeInfo> local_nodes() const { return {}; }
+    virtual std::vector<LocalNodeInfo> localNodes() const { return {}; }
 };
 
 /************************************************************************
@@ -391,7 +391,7 @@ public:
      * @remarks
      * 供 Publisher::borrow() 使用
      ************************************************************************/
-    virtual bool allocate_shm( std::size_t size,
+    virtual bool allocateShm( std::size_t size,
                                ShmBuffer& out,
                                std::string* err ) = 0;
 
@@ -401,7 +401,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual std::size_t shm_threshold() const = 0;
+    [[nodiscard]] virtual std::size_t shmThreshold() const = 0;
 
     /************************************************************************
      * @brief   获取已发布消息的总数
@@ -409,7 +409,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual std::uint64_t published_count() const = 0;
+    [[nodiscard]] virtual std::uint64_t publishedCount() const = 0;
 
     /************************************************************************
      * @brief   获取通过共享内存发布的消息数
@@ -417,7 +417,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual std::uint64_t shm_published_count() const = 0;
+    [[nodiscard]] virtual std::uint64_t shmPublishedCount() const = 0;
 
     /************************************************************************
      * @brief   获取共享内存分配失败的次数
@@ -425,7 +425,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual std::uint64_t alloc_failures() const = 0;
+    [[nodiscard]] virtual std::uint64_t allocFailures() const = 0;
 
     /************************************************************************
      * @brief   最近一次 publish 失败的结构化错误码（LINK_MONITOR §4.4）
@@ -435,7 +435,7 @@ public:
      * 默认实现恒返回 Ok；自研后端覆写。publish 返回 false 后可查询本接口
      * 定位网络问题（链路断开/心跳超时/无路由）。
      ************************************************************************/
-    [[nodiscard]] virtual ErrorCode last_error() const
+    [[nodiscard]] virtual ErrorCode lastError() const
     {
         return ErrorCode::Ok;
     }
@@ -470,7 +470,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual std::uint64_t received_count() const = 0;
+    [[nodiscard]] virtual std::uint64_t receivedCount() const = 0;
 
     /************************************************************************
      * @brief   获取通过共享内存接收的消息数
@@ -478,7 +478,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual std::uint64_t shm_received_count() const = 0;
+    [[nodiscard]] virtual std::uint64_t shmReceivedCount() const = 0;
 
     /************************************************************************
      * @brief   获取附加共享内存段失败的次数
@@ -486,7 +486,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual std::uint64_t attach_failures() const = 0;
+    [[nodiscard]] virtual std::uint64_t attachFailures() const = 0;
 
     /************************************************************************
      * @brief   获取因重复而丢弃的消息数
@@ -494,7 +494,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] virtual std::uint64_t duplicate_dropped() const = 0;
+    [[nodiscard]] virtual std::uint64_t duplicateDropped() const = 0;
 };
 
 /************************************************************************
@@ -556,7 +556,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    virtual void call_async( const std::string& request,
+    virtual void callAsync( const std::string& request,
                              std::function<void( const std::string& )> reply,
                              std::uint64_t timeout_ms = 10000 ) = 0;
 
@@ -580,7 +580,7 @@ public:
      * 默认实现调用 call() 并把结果包装为 RpcStatus::Ok
      * 自研后端可覆写此函数以携带真实错误码
      ************************************************************************/
-    virtual RpcResult call_result( const std::string& request,
+    virtual RpcResult callResult( const std::string& request,
                                    std::uint64_t timeout_ms = 10000 )
     {
         std::string v = call( request, timeout_ms );
@@ -594,15 +594,15 @@ public:
      * @param   timeout_ms 调用超时时间，单位为毫秒，默认 10000
      * **********************************************************************
      * @remarks
-     * 默认实现基于 call_async()，将响应包装为 RpcStatus::Ok 后再回调
+     * 默认实现基于 callAsync()，将响应包装为 RpcStatus::Ok 后再回调
      * 自研后端可覆写此函数以携带真实错误码
      ************************************************************************/
-    virtual void call_async_result(
+    virtual void callAsyncResult(
         const std::string& request,
         std::function<void( const RpcResult& )> reply,
         std::uint64_t timeout_ms = 10000 )
     {
-        call_async(
+        callAsync(
             request,
             [ reply ]( const std::string& s )
             {

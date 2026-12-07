@@ -42,12 +42,12 @@ struct ChunkHeader
 
 static_assert( sizeof( ChunkHeader ) == kChunkHeaderSize );
 
-inline std::size_t align_up( std::size_t v, std::size_t a ) noexcept
+inline std::size_t alignUp( std::size_t v, std::size_t a ) noexcept
 {
     return a == 0 ? v : ( ( v + a - 1 ) / a ) * a;
 }
 
-inline std::uint32_t class_for( std::size_t size ) noexcept
+inline std::uint32_t classFor( std::size_t size ) noexcept
 {
     for ( std::uint32_t i = 0; i < kClassCount; ++i )
     {
@@ -93,7 +93,7 @@ public:
     }
 
     /// payload_offset 相对“数据区起点”(init 传入的 data_area)
-    ChunkHeader* chunk_at( std::uint64_t payload_offset ) noexcept
+    ChunkHeader* chunkAt( std::uint64_t payload_offset ) noexcept
     {
         return reinterpret_cast<ChunkHeader*>( data_area_ + payload_offset
                                                - kChunkHeaderSize );
@@ -141,7 +141,7 @@ public:
         for ( ;; )
         {
             // chunk 头位于 payload 之前，先为头预留空间
-            const std::uint64_t payload_heap = align_up(
+            const std::uint64_t payload_heap = alignUp(
                 static_cast<std::size_t>( cur ) + kChunkHeaderSize, alignment );
             const std::uint64_t payload =
                 kPreambleSize + payload_heap;  // 对外 offset 相对数据区
@@ -156,9 +156,9 @@ public:
                      std::memory_order_acq_rel,
                      std::memory_order_relaxed ) )
             {
-                auto* h      = chunk_at( payload );
+                auto* h      = chunkAt( payload );
                 h->size      = static_cast<std::uint32_t>( size );
-                h->class_idx = class_for( size );
+                h->class_idx = classFor( size );
                 h->next      = kFreeSentinel;
                 h->flags     = 0;
                 header_->live_bytes.fetch_add( size,
@@ -174,7 +174,7 @@ public:
         {
             return;
         }
-        auto* h = chunk_at( offset );
+        auto* h = chunkAt( offset );
         header_->live_bytes.fetch_sub( h->size, std::memory_order_relaxed );
     }
 
@@ -185,7 +185,7 @@ public:
         return used >= heap_size_ ? 0 : ( heap_size_ - used );
     }
 
-    std::size_t live_bytes() const override
+    std::size_t liveBytes() const override
     {
         return header_->live_bytes.load( std::memory_order_relaxed );
     }
@@ -227,7 +227,7 @@ public:
         {
             return {};
         }
-        const std::uint32_t cls = class_for( size );
+        const std::uint32_t cls = classFor( size );
         if ( cls < kClassCount )
         {
             if ( auto r = pop( cls ); r.ok )
@@ -235,7 +235,7 @@ public:
                 return r;
             }
         }
-        return bump_allocate( size, alignment, cls );
+        return bumpAllocate( size, alignment, cls );
     }
 
     void deallocate( std::uint64_t offset, std::uint32_t chunk_index ) override
@@ -245,7 +245,7 @@ public:
         {
             return;
         }
-        auto* h = chunk_at( offset );
+        auto* h = chunkAt( offset );
         header_->live_bytes.fetch_sub( h->size, std::memory_order_relaxed );
 
         if ( h->class_idx < kClassCount
@@ -262,7 +262,7 @@ public:
         return used >= heap_size_ ? 0 : ( heap_size_ - used );
     }
 
-    std::size_t live_bytes() const override
+    std::size_t liveBytes() const override
     {
         return header_->live_bytes.load( std::memory_order_relaxed );
     }
@@ -289,7 +289,7 @@ private:
         std::uint32_t cur = h->load( std::memory_order_acquire );
         while ( cur != kFreeSentinel )
         {
-            auto* chunk              = chunk_at( cur );
+            auto* chunk              = chunkAt( cur );
             const std::uint32_t next = chunk->next;
             if ( h->compare_exchange_weak( cur,
                                            next,
@@ -308,7 +308,7 @@ private:
     void push( std::uint32_t cls, std::uint32_t payload_offset )
     {
         auto* h           = head( cls );
-        auto* chunk       = chunk_at( payload_offset );
+        auto* chunk       = chunkAt( payload_offset );
         std::uint32_t cur = h->load( std::memory_order_relaxed );
         do
         {
@@ -320,13 +320,13 @@ private:
                                            std::memory_order_relaxed ) );
     }
 
-    AllocResult bump_allocate( std::size_t size,
+    AllocResult bumpAllocate( std::size_t size,
                                std::size_t alignment,
                                std::uint32_t cls )
     {
         const std::uint64_t cur =
             header_->alloc_offset.load( std::memory_order_relaxed );
-        const std::uint64_t payload_heap = align_up(
+        const std::uint64_t payload_heap = alignUp(
             static_cast<std::size_t>( cur ) + kChunkHeaderSize, alignment );
         const std::uint64_t payload = kPreambleSize + payload_heap;
         const std::uint64_t next    = payload_heap + size;
@@ -336,7 +336,7 @@ private:
         }
         header_->alloc_offset.store( next, std::memory_order_release );
 
-        auto* h      = chunk_at( payload );
+        auto* h      = chunkAt( payload );
         h->size      = static_cast<std::uint32_t>( size );
         h->class_idx = cls < kClassCount ? cls : kClassCount;
         h->next      = kFreeSentinel;
@@ -348,7 +348,7 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Allocator> make_allocator( AllocatorKind kind )
+std::unique_ptr<Allocator> makeAllocator( AllocatorKind kind )
 {
     switch ( kind )
     {

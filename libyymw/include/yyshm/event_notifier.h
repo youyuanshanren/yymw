@@ -64,7 +64,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    virtual bool try_wait( std::uint64_t event_id ) = 0;
+    virtual bool tryWait( std::uint64_t event_id ) = 0;
 };
 
 /************************************************************************
@@ -95,12 +95,12 @@ public:
     bool wait( std::uint64_t, std::uint32_t ) override { return true; }
 
     /************************************************************************
-     * @brief   空实现的 try_wait，始终返回成功
+     * @brief   空实现的 tryWait，始终返回成功
      * @return  始终返回 true
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool try_wait( std::uint64_t ) override { return true; }
+    bool tryWait( std::uint64_t ) override { return true; }
 };
 
 using EventNotifierPtr = std::shared_ptr<EventNotifier>;

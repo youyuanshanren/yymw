@@ -9,7 +9,7 @@
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
- * 每连接一个读线程（先消费本地累积缓冲，§13.5），写侧按连接加锁 send_all。
+ * 每连接一个读线程（先消费本地累积缓冲，§13.5），写侧按连接加锁 sendAll。
  * 身份解析/去重在传输层内部完成，上层只见 node_id。
  ************************************************************************/
 
@@ -85,7 +85,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_handlers( FrameSink sink, PeerUp up, PeerDown down );
+    void setHandlers( FrameSink sink, PeerUp up, PeerDown down );
 
     /************************************************************************
      * @brief   启动 TCP 监听
@@ -96,7 +96,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool start_listen( const std::string& bind_ip,
+    bool startListen( const std::string& bind_ip,
                        std::uint16_t port,
                        std::uint16_t* actual );
 
@@ -105,7 +105,7 @@ public:
      * @param   ip 目标 IP
      * @param   port 目标端口
      * @param   persistent true 表示持久重连目标——重试不设上限（200ms→2s 封顶
-     *          退避，直至 shutdown），且连接断开后由 drop_peer 自动按原目标
+     *          退避，直至 shutdown），且连接断开后由 dropPeer 自动按原目标
      *          重新发起（DESIGN §6.2）
      * **********************************************************************
      * @remarks
@@ -122,7 +122,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::vector<std::string> connected_nodes() const;
+    [[nodiscard]] std::vector<std::string> connectedNodes() const;
 
     /************************************************************************
      * @brief   向已建立连接的对端节点发送一帧
@@ -132,7 +132,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool send_to_node( const std::string& node_id,
+    bool sendToNode( const std::string& node_id,
                        const std::string& bytes ) override;
 
     /************************************************************************
@@ -149,7 +149,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool is_reliable() const override { return true; }
+    bool isReliable() const override { return true; }
 
     /************************************************************************
      * @brief   关闭传输并断开全部连接
@@ -165,7 +165,7 @@ public:
      * @remarks
      * ACL 连接层拒绝（DESIGN §12）；断开不参与静态重连
      ************************************************************************/
-    void close_node( const std::string& node_id );
+    void closeNode( const std::string& node_id );
 
     /************************************************************************
      * @brief   优雅关闭与指定节点的连接（对端发来 MSG_BYE，正常退出）
@@ -175,7 +175,7 @@ public:
      * 清理连接并触发 down 回调，不置 deny——静态持久目标在对端重启后仍会
      * 重拨（§3.0.1 要点 6）
      ************************************************************************/
-    void graceful_close( const std::string& node_id );
+    void gracefulClose( const std::string& node_id );
 
     /************************************************************************
      * @brief   查询节点是否仍有存活连接
@@ -185,7 +185,7 @@ public:
      * @remarks
      * leave/掉线去重判断用
      ************************************************************************/
-    [[nodiscard]] bool is_node_connected( const std::string& node_id ) const;
+    [[nodiscard]] bool isNodeConnected( const std::string& node_id ) const;
 
     /************************************************************************
      * @brief   链路感知拨号控制（DESIGN LINK_MONITOR §4.5）
@@ -194,7 +194,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_dial_paused( bool paused );
+    void setDialPaused( bool paused );
 
     /************************************************************************
      * @brief   立即重拨全部持久目标（link-up 恢复编排用）
@@ -202,7 +202,7 @@ public:
      * @remarks
      * 在途/已连目标自动去重
      ************************************************************************/
-    void redial_persistent();
+    void redialPersistent();
 
     /************************************************************************
      * @brief   断开全部连接（链路 down 事件）
@@ -212,7 +212,7 @@ public:
      * @remarks
      * 秒级上报 link_down，不等心跳/内核超时
      ************************************************************************/
-    void drop_all( const std::string& reason, ErrorCode code );
+    void dropAll( const std::string& reason, ErrorCode code );
 
     /************************************************************************
      * @brief   按原因断开指定节点连接（链路 down 编排用）
@@ -223,7 +223,7 @@ public:
      * @remarks
      * 不置 deny，恢复后可重连
      ************************************************************************/
-    void drop_node( const std::string& node_id,
+    void dropNode( const std::string& node_id,
                     const std::string& reason,
                     ErrorCode code );
 
@@ -233,7 +233,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t sent_frames() const { return tcp_sent_.load(); }
+    [[nodiscard]] std::uint64_t sentFrames() const { return tcp_sent_.load(); }
 
     /************************************************************************
      * @brief   获取已接收帧累计数
@@ -241,7 +241,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t recv_frames() const { return tcp_recv_.load(); }
+    [[nodiscard]] std::uint64_t recvFrames() const { return tcp_recv_.load(); }
 
     /************************************************************************
      * @brief   获取实际 TCP 监听端口
@@ -249,7 +249,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint16_t listen_port() const { return listen_port_; }
+    [[nodiscard]] std::uint16_t listenPort() const { return listen_port_; }
 
 private:
     /************************************************************************
@@ -286,7 +286,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void accept_loop();
+    void acceptLoop();
 
     /************************************************************************
      * @brief   单连接读线程主循环，解析帧并分发回调
@@ -294,7 +294,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void reader_loop( std::shared_ptr<Peer> p );
+    void readerLoop( std::shared_ptr<Peer> p );
 
     /************************************************************************
      * @brief   向指定连接发送一帧
@@ -304,7 +304,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool send_frame( std::shared_ptr<Peer>& p, const Frame& f );
+    bool sendFrame( std::shared_ptr<Peer>& p, const Frame& f );
 
     /************************************************************************
      * @brief   连接握手完成后登记节点映射并触发上线回调
@@ -312,7 +312,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void on_established( std::shared_ptr<Peer> p );
+    void onEstablished( std::shared_ptr<Peer> p );
 
     /************************************************************************
      * @brief   断开指定连接并触发掉线回调
@@ -323,7 +323,7 @@ private:
      * @remarks
      * outbound 连接按静态持久目标自动重拨
      ************************************************************************/
-    void drop_peer( const std::shared_ptr<Peer>& p,
+    void dropPeer( const std::shared_ptr<Peer>& p,
                     const std::string& reason = "disconnect",
                     ErrorCode code            = ErrorCode::TransportDisconnected );
 
@@ -333,7 +333,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void add_thread( std::thread t );
+    void addThread( std::thread t );
 
     /************************************************************************
      * @brief   关闭指定节点连接的内部实现
@@ -342,7 +342,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void close_node_impl( const std::string& node_id, bool deny );
+    void closeNodeImpl( const std::string& node_id, bool deny );
 
     /************************************************************************
      * @brief   查询目标是否登记为静态持久重连目标
@@ -352,7 +352,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool is_persistent_target( const std::string& ip,
+    [[nodiscard]] bool isPersistentTarget( const std::string& ip,
                                              std::uint16_t port );
 
     /************************************************************************
@@ -379,7 +379,7 @@ private:
     };
 
     // 静态持久重连目标集合（"ip,port"）：connect(..., persistent=true) 登记，
-    // drop_peer 据此对断开的 outbound 连接自动重拨
+    // dropPeer 据此对断开的 outbound 连接自动重拨
     mutable std::mutex targets_m_;
     std::set<std::pair<std::string, std::uint16_t>> persistent_targets_;
     std::set<std::pair<std::string, std::uint16_t>>

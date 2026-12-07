@@ -23,7 +23,7 @@
 //
 // 2. QnxTypedMem（Protocol::QnxTypedMem）
 //    QNX 专有的 typed memory object：
-//      fd = posix_typed_mem_open(path, O_RDWR,
+//      fd = posixTypedMemOpen(path, O_RDWR,
 //      POSIX_TYPED_MEM_ALLOCATE_CONTIG); ptr = mmap(nullptr, size,
 //      PROT_READ|PROT_WRITE,
 //                 MAP_SHARED | MAP_PHYS, fd, 0);
@@ -72,7 +72,7 @@
 namespace yyshm {
 namespace {
 
-std::string make_name( const std::string& prefix )
+std::string makeName( const std::string& prefix )
 {
     static std::atomic<std::uint64_t> counter { 0 };
     std::ostringstream os;
@@ -81,7 +81,7 @@ std::string make_name( const std::string& prefix )
     return os.str();
 }
 
-std::uint64_t next_generation()
+std::uint64_t nextGeneration()
 {
     static std::atomic<std::uint64_t> gen { 1 };
     return gen.fetch_add( 1, std::memory_order_relaxed );
@@ -137,7 +137,7 @@ public:
         return static_cast<std::size_t>( desc_.length );
     }
 
-    [[nodiscard]] std::size_t segment_size() const override { return size_; }
+    [[nodiscard]] std::size_t segmentSize() const override { return size_; }
 
     [[nodiscard]] bool writable() const override { return true; }
 
@@ -218,14 +218,14 @@ class QnxPosixProvider final : public Provider
 public:
     [[nodiscard]] Protocol protocol() const override { return kProto; }
 
-    [[nodiscard]] bool supports_fd_passing() const override
+    [[nodiscard]] bool supportsFdPassing() const override
     {
         return fd_channel_ != nullptr;
     }
 
-    [[nodiscard]] bool supports_name_attach() const override { return true; }
+    [[nodiscard]] bool supportsNameAttach() const override { return true; }
 
-    [[nodiscard]] bool is_pooled() const override { return false; }
+    [[nodiscard]] bool isPooled() const override { return false; }
 
     bool init( const ProviderConfig& cfg, std::string* err ) override
     {
@@ -236,10 +236,10 @@ public:
             FdChannelOptions opts;
             opts.address = cfg.fd_channel_address;
             // 同一主机可能同时运行 pub/sub，地址必须按进程与协议区分
-            opts.uuid = cfg.name_prefix + "-" + protocol_name( kProto ) + "-"
+            opts.uuid = cfg.name_prefix + "-" + protocolName( kProto ) + "-"
                         + std::to_string( static_cast<long>( ::getpid() ) );
             std::string actual;
-            fd_channel_ = FdChannel::create_server( opts, &actual, err );
+            fd_channel_ = FdChannel::createServer( opts, &actual, err );
             if ( !fd_channel_ )
             {
                 return false;
@@ -275,7 +275,7 @@ public:
         }
 
         const std::size_t total = ShmHeader::kHeaderSize + size;
-        const std::string name  = make_name( cfg_.name_prefix );
+        const std::string name  = makeName( cfg_.name_prefix );
 
         // QNX：名字映射到 /dev/shmem/<name>，权限模型与 Linux 一致
         const int fd =
@@ -301,10 +301,10 @@ public:
         }
 
         auto* header = static_cast<ShmHeader*>( base );
-        init_header( header,
+        initHeader( header,
                      kProto,
                      total,
-                     next_generation(),
+                     nextGeneration(),
                      name,
                      static_cast<std::uint64_t>( ::getpid() ),
                      static_cast<std::uint64_t>( ::getuid() ) );
@@ -317,7 +317,7 @@ public:
         desc.length      = size;
         desc.chunk_index = kInvalidChunk;
         desc.owner_pid   = static_cast<std::int32_t>( ::getpid() );
-        desc.set_name( name );
+        desc.setName( name );
 
         std::hash<std::string> hasher;
         desc.segment_lo = static_cast<std::uint64_t>( hasher( name ) );
@@ -329,7 +329,7 @@ public:
 
         if ( fd_channel_ )
         {
-            fd_channel_->register_segment(
+            fd_channel_->registerSegment(
                 desc.segment_lo, desc.segment_hi, desc.generation, fd );
         }
 
@@ -415,7 +415,7 @@ private:
             if ( fd_channel_ && it->seg )
             {
                 const auto& d = it->seg->descriptor();
-                fd_channel_->unregister_segment(
+                fd_channel_->unregisterSegment(
                     d.segment_lo, d.segment_hi, d.generation );
             }
             it = retired_.erase( it );
@@ -449,9 +449,9 @@ class QnxPosixAttacher final : public Attacher
 public:
     [[nodiscard]] Protocol protocol() const override { return kProto; }
 
-    [[nodiscard]] bool can_attach( const Descriptor& desc ) const override
+    [[nodiscard]] bool canAttach( const Descriptor& desc ) const override
     {
-        return desc.protocol_enum() == kProto
+        return desc.protocolEnum() == kProto
                && desc.has( desc_flags::kNameValid );
     }
 
@@ -459,7 +459,7 @@ public:
                        const AttachOptions& opts,
                        std::string* err ) override
     {
-        if ( !can_attach( desc ) )
+        if ( !canAttach( desc ) )
         {
             if ( err )
             {
@@ -468,7 +468,7 @@ public:
             return nullptr;
         }
 
-        const std::string name = desc.name_string();
+        const std::string name = desc.nameString();
 
         const int fd = ::shm_open( name.c_str(), O_RDWR, 0600 );
         if ( fd < 0 )
@@ -506,7 +506,7 @@ public:
         }
 
         auto* header = static_cast<ShmHeader*>( base );
-        if ( !validate_header( header, kProto, err ) )
+        if ( !validateHeader( header, kProto, err ) )
         {
             ::munmap( base, total );
             ::close( fd );
@@ -524,7 +524,7 @@ public:
             }
             return nullptr;
         }
-        if ( desc.offset + desc.length > data_area_size( *header ) )
+        if ( desc.offset + desc.length > dataAreaSize( *header ) )
         {
             ::munmap( base, total );
             ::close( fd );
@@ -609,7 +609,7 @@ public:
         return static_cast<std::size_t>( desc_.length );
     }
 
-    [[nodiscard]] std::size_t segment_size() const override
+    [[nodiscard]] std::size_t segmentSize() const override
     {
         return region_->size;
     }
@@ -690,11 +690,11 @@ public:
 
     // MAP_PHYS 映射不依赖 fd 语义：对端用同一 typed path + offset 0
     // 即可映射同一块物理内存，无需 fd 传递。
-    [[nodiscard]] bool supports_fd_passing() const override { return false; }
+    [[nodiscard]] bool supportsFdPassing() const override { return false; }
 
-    [[nodiscard]] bool supports_name_attach() const override { return true; }
+    [[nodiscard]] bool supportsNameAttach() const override { return true; }
 
-    [[nodiscard]] bool is_pooled() const override { return true; }
+    [[nodiscard]] bool isPooled() const override { return true; }
 
     bool init( const ProviderConfig& cfg, std::string* err ) override
     {
@@ -719,13 +719,13 @@ public:
         }
 
         region_     = std::make_shared<TypedRegion>();
-        region_->fd = ::posix_typed_mem_open(
+        region_->fd = ::posixTypedMemOpen(
             cfg_.device.c_str(), O_RDWR, POSIX_TYPED_MEM_ALLOCATE_CONTIG );
         if ( region_->fd < 0 )
         {
             if ( err )
             {
-                *err = std::string( "qnx-typed: posix_typed_mem_open(" )
+                *err = std::string( "qnx-typed: posixTypedMemOpen(" )
                        + cfg_.device + ") failed: " + std::strerror( errno );
             }
             region_.reset();
@@ -753,16 +753,16 @@ public:
         region_->size = cfg_.segment_size;
 
         auto* header = static_cast<ShmHeader*>( region_->base );
-        init_header( header,
+        initHeader( header,
                      Protocol::QnxTypedMem,
                      cfg_.segment_size,
-                     next_generation(),
+                     nextGeneration(),
                      cfg_.device,
                      static_cast<std::uint64_t>( ::getpid() ),
                      static_cast<std::uint64_t>( ::getuid() ) );
         region_->header = header;
 
-        allocator_ = make_allocator( cfg_.allocator );
+        allocator_ = makeAllocator( cfg_.allocator );
         if ( !allocator_->init( header,
                                 static_cast<std::uint8_t*>( region_->base )
                                     + ShmHeader::kHeaderSize,
@@ -814,7 +814,7 @@ public:
         desc.length      = r.capacity;
         desc.chunk_index = r.chunk_index;
         desc.owner_pid   = static_cast<std::int32_t>( ::getpid() );
-        desc.set_name( cfg_.device );  // attach 端按 typed path 打开
+        desc.setName( cfg_.device );  // attach 端按 typed path 打开
 
         std::hash<std::string> hasher;
         desc.segment_lo = static_cast<std::uint64_t>( hasher( cfg_.device ) );
@@ -921,9 +921,9 @@ public:
         return Protocol::QnxTypedMem;
     }
 
-    [[nodiscard]] bool can_attach( const Descriptor& desc ) const override
+    [[nodiscard]] bool canAttach( const Descriptor& desc ) const override
     {
-        return desc.protocol_enum() == Protocol::QnxTypedMem
+        return desc.protocolEnum() == Protocol::QnxTypedMem
                && desc.has( desc_flags::kNameValid );
     }
 
@@ -932,7 +932,7 @@ public:
                        std::string* err ) override
     {
         (void)opts;  // typed mem 不走 fd 通道
-        if ( !can_attach( desc ) )
+        if ( !canAttach( desc ) )
         {
             if ( err )
             {
@@ -941,10 +941,10 @@ public:
             return nullptr;
         }
 
-        const std::string path = desc.name_string();
+        const std::string path = desc.nameString();
         auto region            = std::make_shared<TypedRegion>();
 
-        region->fd = ::posix_typed_mem_open(
+        region->fd = ::posixTypedMemOpen(
             path.c_str(), O_RDWR, POSIX_TYPED_MEM_ALLOCATE_CONTIG );
         if ( region->fd < 0 )
         {
@@ -974,7 +974,7 @@ public:
         }
 
         auto* header = static_cast<ShmHeader*>( region->base );
-        if ( !validate_header( header, Protocol::QnxTypedMem, err ) )
+        if ( !validateHeader( header, Protocol::QnxTypedMem, err ) )
         {
             ::munmap( region->base, ShmHeader::kHeaderSize );
             ::close( region->fd );
@@ -1017,7 +1017,7 @@ public:
             }
             return nullptr;
         }
-        if ( desc.offset + desc.length > data_area_size( *region->header ) )
+        if ( desc.offset + desc.length > dataAreaSize( *region->header ) )
         {
             ::munmap( region->base, total );
             ::close( region->fd );
@@ -1045,22 +1045,22 @@ public:
 
 }  // namespace
 
-ProviderPtr make_qnx_posix_provider()
+ProviderPtr makeQnxPosixProvider()
 {
     return std::make_shared<QnxPosixProvider<Protocol::QnxPosix>>();
 }
 
-AttacherPtr make_qnx_posix_attacher()
+AttacherPtr makeQnxPosixAttacher()
 {
     return std::make_shared<QnxPosixAttacher<Protocol::QnxPosix>>();
 }
 
-ProviderPtr make_qnx_typed_provider()
+ProviderPtr makeQnxTypedProvider()
 {
     return std::make_shared<QnxTypedMemProvider>();
 }
 
-AttacherPtr make_qnx_typed_attacher()
+AttacherPtr makeQnxTypedAttacher()
 {
     return std::make_shared<QnxTypedMemAttacher>();
 }

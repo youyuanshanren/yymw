@@ -24,7 +24,7 @@ Subscriber::Subscriber( const ChunkedConfig& chunked, MessageHandler handler )
     , reassembler_( std::make_unique<ChunkReassembler>() )
 {
     // 重组完成 → 以完整帧回调业务（Message 拷贝缓冲，回调期间有效）
-    reassembler_->set_handler(
+    reassembler_->setHandler(
         [ this ]( std::uint64_t frame_id,
                   const void* data,
                   std::size_t size,
@@ -33,7 +33,7 @@ Subscriber::Subscriber( const ChunkedConfig& chunked, MessageHandler handler )
             ++chunked_frames_;
             if ( handler_ )
             {
-                handler_( Message::make_copy( data, size, sender, frame_id ) );
+                handler_( Message::makeCopy( data, size, sender, frame_id ) );
             }
         } );
 }
@@ -82,22 +82,22 @@ void Subscriber::shutdown()
     }
 }
 
-bool Subscriber::is_initialized() const
+bool Subscriber::isInitialized() const
 {
     return impl_ != nullptr;
 }
 
-void Subscriber::set_backend( std::unique_ptr<ISubscriberBackend> backend )
+void Subscriber::setBackend( std::unique_ptr<ISubscriberBackend> backend )
 {
     impl_ = std::move( backend );
 }
 
-void Subscriber::on_backend_message( const Message& msg )
+void Subscriber::onBackendMessage( const Message& msg )
 {
     // 自动重组：带有效块头的消息进入重组机，收齐后以完整帧回调；
     // 普通消息与重组后的完整帧直接透传。
     if ( chunked_enabled_
-         && chunked::is_chunk_header( msg.data(), msg.size() ) )
+         && chunked::isChunkHeader( msg.data(), msg.size() ) )
     {
         if ( reassembler_->feed( msg.data(), msg.size(), msg.sender() ) )
         {
@@ -111,44 +111,44 @@ void Subscriber::on_backend_message( const Message& msg )
     }
 }
 
-std::uint64_t Subscriber::received_count() const
+std::uint64_t Subscriber::receivedCount() const
 {
-    return impl_ ? impl_->received_count() : 0;
+    return impl_ ? impl_->receivedCount() : 0;
 }
 
-std::uint64_t Subscriber::shm_received_count() const
+std::uint64_t Subscriber::shmReceivedCount() const
 {
-    return impl_ ? impl_->shm_received_count() : 0;
+    return impl_ ? impl_->shmReceivedCount() : 0;
 }
 
-std::uint64_t Subscriber::attach_failures() const
+std::uint64_t Subscriber::attachFailures() const
 {
-    return impl_ ? impl_->attach_failures() : 0;
+    return impl_ ? impl_->attachFailures() : 0;
 }
 
-std::uint64_t Subscriber::duplicate_dropped() const
+std::uint64_t Subscriber::duplicateDropped() const
 {
-    return impl_ ? impl_->duplicate_dropped() : 0;
+    return impl_ ? impl_->duplicateDropped() : 0;
 }
 
-std::uint64_t Subscriber::chunked_frames() const
+std::uint64_t Subscriber::chunkedFrames() const
 {
     return chunked_frames_.load( std::memory_order_relaxed );
 }
 
-std::uint64_t Subscriber::chunked_chunks() const
+std::uint64_t Subscriber::chunkedChunks() const
 {
     return chunked_chunks_.load( std::memory_order_relaxed );
 }
 
-std::uint64_t Subscriber::chunked_dropped_frames() const
+std::uint64_t Subscriber::chunkedDroppedFrames() const
 {
-    return reassembler_->dropped_frames();
+    return reassembler_->droppedFrames();
 }
 
-std::uint64_t Subscriber::chunked_malformed_chunks() const
+std::uint64_t Subscriber::chunkedMalformedChunks() const
 {
-    return reassembler_->malformed_chunks();
+    return reassembler_->malformedChunks();
 }
 
 }  // namespace yymw

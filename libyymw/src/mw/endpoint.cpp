@@ -19,7 +19,7 @@
 namespace yymw {
 namespace {
 
-TransportKind kind_from_scheme( const std::string& s )
+TransportKind kindFromScheme( const std::string& s )
 {
     if ( s == "tcp" )
     {
@@ -52,7 +52,7 @@ TransportKind kind_from_scheme( const std::string& s )
     return TransportKind::Unknown;
 }
 
-bool parse_port( const std::string& text, std::uint16_t& out )
+bool parsePort( const std::string& text, std::uint16_t& out )
 {
     if ( text.empty() || text.size() > 5 )
     {
@@ -83,7 +83,7 @@ Endpoint Endpoint::parse( const std::string& text )
         c = static_cast<char>(
             std::tolower( static_cast<unsigned char>( c ) ) );
     }
-    ep.kind = kind_from_scheme( scheme );
+    ep.kind = kindFromScheme( scheme );
     if ( ep.kind == TransportKind::Unknown )
     {
         return ep;
@@ -141,7 +141,7 @@ Endpoint Endpoint::parse( const std::string& text )
     else
     {
         ep.host = hostport.substr( 0, colon );
-        if ( !parse_port( hostport.substr( colon + 1 ), ep.port ) )
+        if ( !parsePort( hostport.substr( colon + 1 ), ep.port ) )
         {
             ep.kind = TransportKind::Unknown;
             return ep;

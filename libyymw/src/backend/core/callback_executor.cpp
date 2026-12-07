@@ -64,7 +64,7 @@ void CallbackExecutor::stop()
     workers_.clear();
 }
 
-std::shared_ptr<Lane> CallbackExecutor::make_lane()
+std::shared_ptr<Lane> CallbackExecutor::makeLane()
 {
     return std::make_shared<Lane>( this );
 }

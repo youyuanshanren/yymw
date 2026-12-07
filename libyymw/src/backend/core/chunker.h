@@ -74,7 +74,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint32_t max_datagram() const
+    [[nodiscard]] std::uint32_t maxDatagram() const
     {
         return static_cast<std::uint32_t>( max_datagram_ );
     }
@@ -143,7 +143,7 @@ public:
      * @remarks
      * 机会式触发，也可周期性调用
      ************************************************************************/
-    void purge_expired();
+    void purgeExpired();
 
     /************************************************************************
      * @brief   获取当前在途（部分收到）的帧数
@@ -161,7 +161,7 @@ public:
      * @remarks
      * 供传输层映射 node_id
      ************************************************************************/
-    [[nodiscard]] const std::string& last_src() const { return last_src_; }
+    [[nodiscard]] const std::string& lastSrc() const { return last_src_; }
 
     /************************************************************************
      * @brief   获取累计成功重组的帧数
@@ -177,7 +177,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t dropped_frames() const
+    [[nodiscard]] std::uint64_t droppedFrames() const
     {
         return dropped_frames_;
     }
@@ -188,7 +188,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint64_t duplicate_chunks() const
+    [[nodiscard]] std::uint64_t duplicateChunks() const
     {
         return duplicate_chunks_;
     }
@@ -240,7 +240,7 @@ private:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void drop_partial( const Key& k,
+    void dropPartial( const Key& k,
                        std::unordered_map<Key, Partial, KeyHash>::iterator it );
 
     Options opt_;

@@ -35,7 +35,7 @@ std::vector<std::string> DatagramSplitter::split(
         return out;
     }
 
-    Uuid src                      = Uuid::from_hex( src_uuid_hex );
+    Uuid src                      = Uuid::fromHex( src_uuid_hex );
     const std::size_t max_payload = max_datagram_ - kDgramHeaderSize;
     if ( max_payload == 0 )
     {
@@ -66,14 +66,14 @@ std::vector<std::string> DatagramSplitter::split(
 
         std::string d;
         d.reserve( kDgramHeaderSize + len );
-        put_u16le( d, kDgramMagic );
+        putU16le( d, kDgramMagic );
         d.push_back( static_cast<char>( kDgramVersion ) );
         d.append( reinterpret_cast<const char*>( src.b.data() ), 16 );
-        put_u32le( d, frame_id );
-        put_u16le( d, static_cast<std::uint16_t>( i ) );
-        put_u16le( d, n16 );
-        put_u32le( d, static_cast<std::uint32_t>( len ) );
-        put_u32le( d, crc32( frame_bytes.data() + off, len ) );
+        putU32le( d, frame_id );
+        putU16le( d, static_cast<std::uint16_t>( i ) );
+        putU16le( d, n16 );
+        putU32le( d, static_cast<std::uint32_t>( len ) );
+        putU32le( d, crc32( frame_bytes.data() + off, len ) );
         d.append( frame_bytes.data() + off, len );
         out.push_back( std::move( d ) );
     }
@@ -83,7 +83,7 @@ std::vector<std::string> DatagramSplitter::split(
 // ---------------------------------------------------------------------------
 // DatagramReassembler
 // ---------------------------------------------------------------------------
-void DatagramReassembler::drop_partial(
+void DatagramReassembler::dropPartial(
     const Key& k,
     std::unordered_map<Key, Partial, KeyHash>::iterator it )
 {
@@ -114,7 +114,7 @@ int DatagramReassembler::feed( const char* data,
         ++malformed_;
         return -1;
     }
-    if ( get_u16le( data ) != kDgramMagic
+    if ( getU16le( data ) != kDgramMagic
          || static_cast<std::uint8_t>( data[ 2 ] ) != kDgramVersion )
     {
         ++malformed_;
@@ -123,11 +123,11 @@ int DatagramReassembler::feed( const char* data,
 
     Uuid src {};
     std::copy( data + 3, data + 19, reinterpret_cast<char*>( src.b.data() ) );
-    const std::uint32_t frame_id    = get_u32le( data + 19 );
-    const std::uint16_t index       = get_u16le( data + 23 );
-    const std::uint16_t count       = get_u16le( data + 25 );
-    const std::uint32_t payload_len = get_u32le( data + 27 );
-    const std::uint32_t crc         = get_u32le( data + 31 );
+    const std::uint32_t frame_id    = getU32le( data + 19 );
+    const std::uint16_t index       = getU16le( data + 23 );
+    const std::uint16_t count       = getU16le( data + 25 );
+    const std::uint32_t payload_len = getU32le( data + 27 );
+    const std::uint32_t crc         = getU32le( data + 31 );
 
     if ( count == 0 || index >= count || payload_len > 0xFFFFu )
     {
@@ -152,13 +152,13 @@ int DatagramReassembler::feed( const char* data,
         return -1;
     }
 
-    purge_expired();
+    purgeExpired();
 
     const std::string src_hex = src.hex();
     last_src_ = src_hex;  // 合法头：记录发送者身份供上层映射 node_id
     Key k { src_hex, frame_id };
     auto it                 = inflight_.find( k );
-    const std::uint64_t now = pal::now_ms();
+    const std::uint64_t now = pal::nowMs();
 
     if ( it == inflight_.end() )
     {
@@ -173,7 +173,7 @@ int DatagramReassembler::feed( const char* data,
                     oldest = i2;
                 }
             }
-            drop_partial( oldest->first, oldest );
+            dropPartial( oldest->first, oldest );
         }
         Partial p;
         p.count = count;
@@ -186,7 +186,7 @@ int DatagramReassembler::feed( const char* data,
     else if ( it->second.count != count )
     {
         // 同一 (src, frame_id) 出现不一致 count：视为伪造/串号，丢弃
-        drop_partial( k, it );
+        dropPartial( k, it );
         ++malformed_;
         return -1;
     }
@@ -201,7 +201,7 @@ int DatagramReassembler::feed( const char* data,
     // 内存上限保护：超预算则丢弃当前半帧（整帧作废）
     if ( buffered_bytes_ + payload_len > opt_.max_bytes )
     {
-        drop_partial( k, it );
+        dropPartial( k, it );
         return -1;
     }
 
@@ -233,16 +233,16 @@ int DatagramReassembler::feed( const char* data,
     return 1;
 }
 
-void DatagramReassembler::purge_expired()
+void DatagramReassembler::purgeExpired()
 {
-    const std::uint64_t now = pal::now_ms();
+    const std::uint64_t now = pal::nowMs();
     for ( auto it = inflight_.begin(); it != inflight_.end(); )
     {
         if ( now >= it->second.last_ms
              && ( now - it->second.last_ms ) > opt_.timeout_ms )
         {
             auto to_drop = it++;
-            drop_partial( to_drop->first, to_drop );
+            dropPartial( to_drop->first, to_drop );
         }
         else
         {

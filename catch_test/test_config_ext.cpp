@@ -53,10 +53,10 @@ TEST_CASE( "config ext: net / registry / discovery fields parsed" )
 )JSON5";
     }
 
-    yymw::Config cfg = yymw::Config::create_default();
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     std::string err;
-    CHECK(yymw::load_config_file(path, cfg, &err));
+    CHECK(yymw::loadConfigFile(path, cfg, &err));
 
     // node
     CHECK(cfg.node_name == "camera-front");
@@ -114,10 +114,10 @@ TEST_CASE( "config ext: qos default + topics + acl parsed" )
 )JSON5";
     }
 
-    yymw::Config cfg = yymw::Config::create_default();
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     std::string err;
-    CHECK(yymw::load_config_file(path, cfg, &err));
+    CHECK(yymw::loadConfigFile(path, cfg, &err));
 
     // qos 默认
     CHECK(cfg.qos_default.reliability == yymw::Reliability::BestEffort);

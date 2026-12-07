@@ -79,7 +79,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool is_initialized() const override;
+    [[nodiscard]] bool isInitialized() const override;
 
     /************************************************************************
      * @brief   获取后端配置
@@ -87,7 +87,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] const Config& get_config() const override;
+    [[nodiscard]] const Config& getConfig() const override;
 
     /************************************************************************
      * @brief   获取后端名称
@@ -95,7 +95,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] const char* backend_name() const override;
+    [[nodiscard]] const char* backendName() const override;
 
     /************************************************************************
      * @brief   获取当前生效的共享内存模式
@@ -103,7 +103,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] ShmMode effective_shm_mode() const override;
+    [[nodiscard]] ShmMode effectiveShmMode() const override;
 
     /************************************************************************
      * @brief   获取共享内存能力描述
@@ -111,7 +111,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] yyshm::ShmCapability shm_capability() const override;
+    [[nodiscard]] yyshm::ShmCapability shmCapability() const override;
 
     /************************************************************************
      * @brief   获取共享内存 Provider 实例
@@ -119,7 +119,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] yyshm::Provider* shm_provider() override;
+    [[nodiscard]] yyshm::Provider* shmProvider() override;
 
     /************************************************************************
      * @brief   创建指定主题的发布器后端
@@ -128,7 +128,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::unique_ptr<IPublisherBackend> create_publisher(
+    std::unique_ptr<IPublisherBackend> createPublisher(
         const std::string& topic ) override;
 
     /************************************************************************
@@ -139,7 +139,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::unique_ptr<ISubscriberBackend> create_subscriber(
+    std::unique_ptr<ISubscriberBackend> createSubscriber(
         const std::string& topic,
         Subscriber::MessageHandler handler ) override;
 
@@ -152,7 +152,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::unique_ptr<ISubscriberBackend> create_subscriber(
+    std::unique_ptr<ISubscriberBackend> createSubscriber(
         const std::string& topic,
         Subscriber::MessageHandler handler,
         const std::string& connect_endpoint ) override;
@@ -165,7 +165,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::unique_ptr<IRpcServerBackend> create_rpc_server(
+    std::unique_ptr<IRpcServerBackend> createRpcServer(
         const std::string& service,
         std::function<std::string( const std::string& )> handler ) override;
 
@@ -176,7 +176,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::unique_ptr<IRpcClientBackend> create_rpc_client(
+    std::unique_ptr<IRpcClientBackend> createRpcClient(
         const std::string& service ) override;
 
     /************************************************************************
@@ -188,7 +188,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool enable_discovery( const std::string& metadata,
+    bool enableDiscovery( const std::string& metadata,
                            PeerAliveHandler on_alive,
                            PeerDeadHandler on_dead ) override;
 
@@ -199,14 +199,14 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool update_discovery_metadata( const std::string& metadata ) override;
+    bool updateDiscoveryMetadata( const std::string& metadata ) override;
 
     /************************************************************************
      * @brief   关闭节点自动发现
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void disable_discovery() override;
+    void disableDiscovery() override;
 
     /************************************************************************
      * @brief   阻塞等待已发布的消息全部发送完成
@@ -231,7 +231,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::vector<LocalNodeInfo> local_nodes() const override;
+    std::vector<LocalNodeInfo> localNodes() const override;
 
     // ---- 供 pub/sub 后端调用的内部接口（CoreBackend 生命周期由 Middleware
     //      保证长于其创建的 Publisher/Subscriber）----
@@ -245,7 +245,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    bool route_publish( const std::string& topic,
+    bool routePublish( const std::string& topic,
                         const void* data,
                         std::size_t size );
 
@@ -258,7 +258,7 @@ public:
      * @remarks
      * 零拷贝发布：同机远端搬运描述符，异机回退拷贝，本机直接投递（DESIGN §7）
      ************************************************************************/
-    bool route_publish_shm( const std::string& topic, ShmBuffer& buf );
+    bool routePublishShm( const std::string& topic, ShmBuffer& buf );
 
     /************************************************************************
      * @brief   注销本机发布主题，同步注册表槽主题集合
@@ -267,7 +267,7 @@ public:
      * @remarks
      * Publisher 后端关闭时调用
      ************************************************************************/
-    void unregister_publisher( const std::string& topic );
+    void unregisterPublisher( const std::string& topic );
 
     /************************************************************************
      * @brief   登记 RPC 客户端关心的服务名并通告为 sub pattern
@@ -276,7 +276,7 @@ public:
      * @remarks
      * 跨机 RPC 按该服务名建连
      ************************************************************************/
-    void register_rpc_client( const std::string& service );
+    void registerRpcClient( const std::string& service );
 
     /************************************************************************
      * @brief   注销 RPC 客户端登记的服务名
@@ -284,7 +284,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void unregister_rpc_client( const std::string& service );
+    void unregisterRpcClient( const std::string& service );
 
     /************************************************************************
      * @brief   登记本机订阅并把 SUB 通告给已连接对端
@@ -298,7 +298,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t register_subscriber(
+    std::uint64_t registerSubscriber(
         const std::string& pattern,
         std::uint8_t reliability,
         std::uint8_t transports,
@@ -313,7 +313,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void unregister_subscriber( std::uint64_t id, const std::string& pattern );
+    void unregisterSubscriber( std::uint64_t id, const std::string& pattern );
 
     // ---- RPC 内部接口（供 rpc 后端调用，DESIGN §8）----
 
@@ -324,7 +324,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void register_rpc_service(
+    void registerRpcService(
         const std::string& service,
         std::function<std::string( const std::string& )> fn );
 
@@ -334,7 +334,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void unregister_rpc_service( const std::string& service );
+    void unregisterRpcService( const std::string& service );
 
     /************************************************************************
      * @brief   同步发起 RPC 调用并等待结果
@@ -345,7 +345,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    RpcResult rpc_call( const std::string& service,
+    RpcResult rpcCall( const std::string& service,
                         const std::string& request,
                         std::uint64_t timeout_ms );
 
@@ -358,7 +358,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void rpc_call_async( const std::string& service,
+    void rpcCallAsync( const std::string& service,
                          const std::string& request,
                          std::function<void( const RpcResult& )> cb,
                          std::uint64_t timeout_ms );
@@ -369,7 +369,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::uint16_t listen_port() const;
+    [[nodiscard]] std::uint16_t listenPort() const;
 
     /************************************************************************
      * @brief   查询是否存在订阅了该精确主题的已连接远端节点
@@ -379,7 +379,7 @@ public:
      * @remarks
      * e2e 同步与诊断用
      ************************************************************************/
-    [[nodiscard]] bool has_remote_subscriber( const std::string& topic );
+    [[nodiscard]] bool hasRemoteSubscriber( const std::string& topic );
 
     /************************************************************************
      * @brief   查询是否已收到某服务的对端通告
@@ -389,7 +389,7 @@ public:
      * @remarks
      * RPC e2e 同步与诊断用
      ************************************************************************/
-    [[nodiscard]] bool has_remote_service( const std::string& service );
+    [[nodiscard]] bool hasRemoteService( const std::string& service );
 
     /************************************************************************
      * @brief   注册对端上/下线事件回调（LINK_MONITOR §4.4；不依赖发现）
@@ -397,10 +397,10 @@ public:
      * @return  true 表示注册成功
      * **********************************************************************
      * @remarks
-     * 回调在内部线程触发。Up/Down 与 enable_discovery 的 on_alive/on_dead
+     * 回调在内部线程触发。Up/Down 与 enableDiscovery 的 on_alive/on_dead
      * 并存且语义一致；网线拔出秒级收到 "link_down"/TransportLinkDown。
      ************************************************************************/
-    bool set_peer_event_callback( PeerEventCallback cb ) override;
+    bool setPeerEventCallback( PeerEventCallback cb ) override;
 
     /************************************************************************
      * @brief   获取最近一次传输层错误码，诊断用
@@ -409,7 +409,7 @@ public:
      * @remarks
      * 每次 peer 掉线（含 link_down / keepalive_timeout / disconnect）时更新。
      ************************************************************************/
-    [[nodiscard]] ErrorCode last_transport_error() const;
+    [[nodiscard]] ErrorCode lastTransportError() const;
 
 private:
     struct Impl;
@@ -423,6 +423,6 @@ private:
  * **********************************************************************
  * @remarks
  ************************************************************************/
-std::unique_ptr<IBackendManager> create_core_backend( const Config& config );
+std::unique_ptr<IBackendManager> createCoreBackend( const Config& config );
 
 }  // namespace yymw

@@ -39,8 +39,8 @@ struct ShmBufferAccess;
  * **********************************************************************
  * @remarks
  * 两种来源：
- *   - 共享内存（is_shm() == true）：数据直接写在段内，publish 后零拷贝发送；
- *   - 堆内存（is_shm() == false）：provider 不可用或未达阈值时的兜底。
+ *   - 共享内存（isShm() == true）：数据直接写在段内，publish 后零拷贝发送；
+ *   - 堆内存（isShm() == false）：provider 不可用或未达阈值时的兜底。
  * 使用：
  *   auto buf = pub->borrow(1 << 20);
  *   std::memcpy(buf.data(), src, buf.size());
@@ -122,7 +122,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool is_shm() const;
+    [[nodiscard]] bool isShm() const;
 
     /************************************************************************
      * @brief   返回缓冲区对应的共享内存协议类型
@@ -174,7 +174,7 @@ struct YYMW_API ShmBufferAccess
      * @remarks
      * 内部构造入口，供 Publisher 与 zenoh 后端使用
      ************************************************************************/
-    static ShmBuffer make_heap( std::size_t size );
+    static ShmBuffer makeHeap( std::size_t size );
 
     /************************************************************************
      * @brief   通过 Provider 创建共享内存缓冲区
@@ -186,7 +186,7 @@ struct YYMW_API ShmBufferAccess
      * @remarks
      * 内部构造入口，供 Publisher 与 zenoh 后端使用
      ************************************************************************/
-    static ShmBuffer make_shm( yyshm::Provider& provider,
+    static ShmBuffer makeShm( yyshm::Provider& provider,
                                std::size_t size,
                                std::string* err );
 
@@ -201,7 +201,7 @@ struct YYMW_API ShmBufferAccess
      * @remarks
      * 包装 zenoh::ZShmMut，类型擦除为 shared_ptr<void>
      ************************************************************************/
-    static ShmBuffer make_native( std::size_t size,
+    static ShmBuffer makeNative( std::size_t size,
                                   void* data,
                                   std::shared_ptr<void> owner,
                                   std::function<void()> release_fn );
@@ -229,7 +229,7 @@ struct YYMW_API ShmBufferAccess
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static void* native_handle( const ShmBuffer& buf );
+    static void* nativeHandle( const ShmBuffer& buf );
 };
 
 }  // namespace detail

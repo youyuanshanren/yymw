@@ -45,7 +45,7 @@ int main(int argc, char** argv)
     const std::string peer_beacon = argv[4];
     const int seconds = std::atoi(argv[5]);
 
-    yymw::Config cfg = yymw::Config::create_default();
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.node_name = "rc-" + self;
     cfg.listen_endpoint = "tcp/0.0.0.0:0";  // 临时 TCP 控制面（beacon 通告 ctrl_port）
     cfg.shm.mode = yymw::ShmMode::Disabled;
@@ -69,7 +69,7 @@ int main(int argc, char** argv)
     std::atomic<long> recv_total{0};
     std::atomic<long> ups{0};
     std::atomic<long> downs{0};
-    if (!mw->enable_discovery(
+    if (!mw->enableDiscovery(
             "tag=" + self,
             [&](const yymw::PeerInfo&) { ups.fetch_add(1); },
             [&](const yymw::PeerInfo&) { downs.fetch_add(1); })) {
@@ -79,7 +79,7 @@ int main(int argc, char** argv)
 
     const std::string pub_topic = self + "/data";
     const std::string peer_topic = peer + "/data";
-    auto sub = mw->create_subscriber(peer + "/#", [&](const yymw::Message& m) {
+    auto sub = mw->createSubscriber(peer + "/#", [&](const yymw::Message& m) {
         recv_total.fetch_add(1);
         if (m.topic() == peer_topic) {
             long n = recv_peer.fetch_add(1) + 1;
@@ -90,7 +90,7 @@ int main(int argc, char** argv)
             }
         }
     });
-    auto pub = mw->create_publisher(pub_topic);
+    auto pub = mw->createPublisher(pub_topic);
     if (!sub || !pub) {
         std::fprintf(stderr, "[%s] create pub/sub failed\n", self.c_str());
         return 5;

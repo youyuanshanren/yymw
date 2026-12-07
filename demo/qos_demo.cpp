@@ -30,7 +30,7 @@ using namespace std::chrono_literals;
 int main()
 {
     // ---- 全局默认 QoS：depth / priority / reliable ----
-    yymw::Config cfg = yymw::Config::create_default();
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.node_name = "qos-node";
     cfg.qos_default.reliability = yymw::Reliability::Reliable;
     cfg.qos_default.history = yymw::HistoryKind::KeepLast;
@@ -50,12 +50,12 @@ int main()
     CHECK(mw->initialize(cfg));
 
     std::atomic<int> recv{0};
-    auto sub = mw->create_subscriber("qos/control/cmd", [&](const yymw::Message& m) {
+    auto sub = mw->createSubscriber("qos/control/cmd", [&](const yymw::Message& m) {
         (void)m;
         recv.fetch_add(1);
     });
     CHECK(sub != nullptr);
-    auto pub = mw->create_publisher("qos/control/cmd");
+    auto pub = mw->createPublisher("qos/control/cmd");
     CHECK(pub != nullptr);
 
     // 突发 depth 上限内消息，KeepLast 队列正常消化
@@ -69,12 +69,12 @@ int main()
 
     // ---- 发布者统计与丢帧审计 ----
     CHECK(mw->flush(1000));
-    CHECK(pub->published_count() == 100);
-    CHECK(pub->alloc_failures() == 0);
+    CHECK(pub->publishedCount() == 100);
+    CHECK(pub->allocFailures() == 0);
     auto st = mw->stats();
     CHECK(st.net_dropped == 0);  // 可靠通道零丢帧，指标可核对（DESIGN §13.2）
     std::printf("stats: published=%llu net_dropped=%llu\n",
-                (unsigned long long)pub->published_count(),
+                (unsigned long long)pub->publishedCount(),
                 (unsigned long long)st.net_dropped);
 
     sub->shutdown();

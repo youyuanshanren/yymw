@@ -39,7 +39,7 @@ namespace pal {
 
 #if !defined( _WIN32 )
 namespace {
-bool fill_addr( const std::string& ip, std::uint16_t port, sockaddr_in& sa )
+bool fillAddr( const std::string& ip, std::uint16_t port, sockaddr_in& sa )
 {
     std::memset( &sa, 0, sizeof( sa ) );
     sa.sin_family = AF_INET;
@@ -52,7 +52,7 @@ bool fill_addr( const std::string& ip, std::uint16_t port, sockaddr_in& sa )
     return inet_pton( AF_INET, ip.c_str(), &sa.sin_addr ) == 1;
 }
 
-std::string ip_to_string( const in_addr& a )
+std::string ipToString( const in_addr& a )
 {
     char b[ INET_ADDRSTRLEN ] = { 0 };
     inet_ntop( AF_INET, &a, b, sizeof( b ) );
@@ -60,7 +60,7 @@ std::string ip_to_string( const in_addr& a )
 }
 }  // namespace
 
-void close_fd( int& fd )
+void closeFd( int& fd )
 {
     if ( fd >= 0 )
     {
@@ -69,7 +69,7 @@ void close_fd( int& fd )
     }
 }
 
-bool set_nonblock( int fd, bool on )
+bool setNonblock( int fd, bool on )
 {
     int fl = fcntl( fd, F_GETFL, 0 );
     if ( fl < 0 )
@@ -87,25 +87,25 @@ bool set_nonblock( int fd, bool on )
     return fcntl( fd, F_SETFL, fl ) == 0;
 }
 
-bool set_tcp_nodelay( int fd )
+bool setTcpNodelay( int fd )
 {
     int on = 1;
     return setsockopt( fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof( on ) ) == 0;
 }
 
-bool set_recv_buffer( int fd, std::uint32_t bytes )
+bool setRecvBuffer( int fd, std::uint32_t bytes )
 {
     int v = static_cast<int>( bytes );
     return setsockopt( fd, SOL_SOCKET, SO_RCVBUF, &v, sizeof( v ) ) == 0;
 }
 
-bool set_send_buffer( int fd, std::uint32_t bytes )
+bool setSendBuffer( int fd, std::uint32_t bytes )
 {
     int v = static_cast<int>( bytes );
     return setsockopt( fd, SOL_SOCKET, SO_SNDBUF, &v, sizeof( v ) ) == 0;
 }
 
-int tcp_listen( const std::string& bind_ip,
+int tcpListen( const std::string& bind_ip,
                 std::uint16_t port,
                 std::uint16_t* actual_port )
 {
@@ -117,15 +117,15 @@ int tcp_listen( const std::string& bind_ip,
     int on = 1;
     setsockopt( fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof( on ) );
     sockaddr_in sa;
-    if ( !fill_addr( bind_ip, port, sa )
+    if ( !fillAddr( bind_ip, port, sa )
          || bind( fd, (sockaddr*)&sa, sizeof( sa ) ) < 0 )
     {
-        close_fd( fd );
+        closeFd( fd );
         return -1;
     }
     if ( listen( fd, 128 ) < 0 )
     {
-        close_fd( fd );
+        closeFd( fd );
         return -1;
     }
     if ( actual_port )
@@ -139,7 +139,7 @@ int tcp_listen( const std::string& bind_ip,
     return fd;
 }
 
-int tcp_accept( int lfd,
+int tcpAccept( int lfd,
                 std::string& peer_ip,
                 std::uint16_t& peer_port,
                 int timeout_ms )
@@ -157,13 +157,13 @@ int tcp_accept( int lfd,
     {
         return -1;
     }
-    peer_ip   = ip_to_string( sa.sin_addr );
+    peer_ip   = ipToString( sa.sin_addr );
     peer_port = ntohs( sa.sin_port );
-    set_tcp_nodelay( cfd );
+    setTcpNodelay( cfd );
     return cfd;
 }
 
-int tcp_connect( const std::string& ip, std::uint16_t port, int timeout_ms )
+int tcpConnect( const std::string& ip, std::uint16_t port, int timeout_ms )
 {
     int fd = ::socket( AF_INET, SOCK_STREAM, 0 );
     if ( fd < 0 )
@@ -171,12 +171,12 @@ int tcp_connect( const std::string& ip, std::uint16_t port, int timeout_ms )
         return -1;
     }
     sockaddr_in sa;
-    if ( !fill_addr( ip, port, sa ) )
+    if ( !fillAddr( ip, port, sa ) )
     {
-        close_fd( fd );
+        closeFd( fd );
         return -1;
     }
-    set_nonblock( fd, true );
+    setNonblock( fd, true );
     int rc = ::connect( fd, (sockaddr*)&sa, sizeof( sa ) );
     if ( rc < 0 )
     {
@@ -186,7 +186,7 @@ int tcp_connect( const std::string& ip, std::uint16_t port, int timeout_ms )
             int r = ::poll( &p, 1, timeout_ms );
             if ( r <= 0 )
             {
-                close_fd( fd );
+                closeFd( fd );
                 return -1;
             }
             int err      = 0;
@@ -194,22 +194,22 @@ int tcp_connect( const std::string& ip, std::uint16_t port, int timeout_ms )
             getsockopt( fd, SOL_SOCKET, SO_ERROR, &err, &el );
             if ( err != 0 )
             {
-                close_fd( fd );
+                closeFd( fd );
                 return -1;
             }
         }
         else
         {
-            close_fd( fd );
+            closeFd( fd );
             return -1;
         }
     }
-    set_nonblock( fd, false );
-    set_tcp_nodelay( fd );
+    setNonblock( fd, false );
+    setTcpNodelay( fd );
     return fd;
 }
 
-bool send_all( int fd, const void* buf, std::size_t len )
+bool sendAll( int fd, const void* buf, std::size_t len )
 {
     const char* p   = static_cast<const char*>( buf );
     std::size_t off = 0;
@@ -233,7 +233,7 @@ bool send_all( int fd, const void* buf, std::size_t len )
     return true;
 }
 
-int recv_some( int fd, std::string& acc, int timeout_ms )
+int recvSome( int fd, std::string& acc, int timeout_ms )
 {
     pollfd p { fd, POLLIN, 0 };
     int r = ::poll( &p, 1, timeout_ms );
@@ -263,7 +263,7 @@ int recv_some( int fd, std::string& acc, int timeout_ms )
     return -1;
 }
 
-int udp_open( const std::string& bind_ip,
+int udpOpen( const std::string& bind_ip,
               std::uint16_t port,
               bool reuse,
               std::uint16_t* actual )
@@ -279,10 +279,10 @@ int udp_open( const std::string& bind_ip,
         setsockopt( fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof( on ) );
     }
     sockaddr_in sa;
-    if ( !fill_addr( bind_ip, port, sa )
+    if ( !fillAddr( bind_ip, port, sa )
          || bind( fd, (sockaddr*)&sa, sizeof( sa ) ) < 0 )
     {
-        close_fd( fd );
+        closeFd( fd );
         return -1;
     }
     if ( actual )
@@ -294,14 +294,14 @@ int udp_open( const std::string& bind_ip,
     return fd;
 }
 
-bool udp_sendto( int fd,
+bool udpSendto( int fd,
                  const std::string& ip,
                  std::uint16_t port,
                  const void* buf,
                  std::size_t len )
 {
     sockaddr_in sa;
-    if ( !fill_addr( ip, port, sa ) )
+    if ( !fillAddr( ip, port, sa ) )
     {
         return false;
     }
@@ -310,7 +310,7 @@ bool udp_sendto( int fd,
     return n == static_cast<ssize_t>( len );
 }
 
-int udp_recvfrom( int fd,
+int udpRecvfrom( int fd,
                   void* buf,
                   std::size_t buflen,
                   std::string& ip,
@@ -330,17 +330,17 @@ int udp_recvfrom( int fd,
     {
         return ( errno == EAGAIN || errno == EINTR ) ? 0 : -1;
     }
-    ip   = ip_to_string( sa.sin_addr );
+    ip   = ipToString( sa.sin_addr );
     port = ntohs( sa.sin_port );
     return static_cast<int>( n );
 }
 
-int udp_join_multicast( std::uint16_t port,
+int udpJoinMulticast( std::uint16_t port,
                         const std::string& group,
                         const std::string& itf_ip,
                         std::uint16_t* actual )
 {
-    int fd = udp_open( "0.0.0.0", port, true, actual );
+    int fd = udpOpen( "0.0.0.0", port, true, actual );
     if ( fd < 0 )
     {
         return -1;
@@ -350,7 +350,7 @@ int udp_join_multicast( std::uint16_t port,
     if ( !itf_ip.empty() )
     {
         sockaddr_in sa;
-        if ( fill_addr( itf_ip, 0, sa ) )
+        if ( fillAddr( itf_ip, 0, sa ) )
         {
             setsockopt( fd,
                         IPPROTO_IP,
@@ -363,7 +363,7 @@ int udp_join_multicast( std::uint16_t port,
     std::memset( &mreq, 0, sizeof( mreq ) );
     if ( inet_pton( AF_INET, group.c_str(), &mreq.imr_multiaddr ) != 1 )
     {
-        close_fd( fd );
+        closeFd( fd );
         return -1;
     }
     if ( !itf_ip.empty()
@@ -378,20 +378,20 @@ int udp_join_multicast( std::uint16_t port,
     if ( setsockopt( fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof( mreq ) )
          < 0 )
     {
-        close_fd( fd );
+        closeFd( fd );
         return -1;
     }
     return fd;
 }
 
-bool udp_set_multicast_out( int fd, const std::string& itf_ip, bool loop )
+bool udpSetMulticastOut( int fd, const std::string& itf_ip, bool loop )
 {
     int l = loop ? 1 : 0;
     setsockopt( fd, IPPROTO_IP, IP_MULTICAST_LOOP, &l, sizeof( l ) );
     if ( !itf_ip.empty() )
     {
         sockaddr_in sa;
-        if ( fill_addr( itf_ip, 0, sa ) )
+        if ( fillAddr( itf_ip, 0, sa ) )
         {
             return setsockopt( fd,
                                IPPROTO_IP,
@@ -404,7 +404,7 @@ bool udp_set_multicast_out( int fd, const std::string& itf_ip, bool loop )
     return true;
 }
 
-bool udp_enable_broadcast( int fd )
+bool udpEnableBroadcast( int fd )
 {
     int on = 1;
     return setsockopt( fd, SOL_SOCKET, SO_BROADCAST, &on, sizeof( on ) ) == 0;
@@ -414,7 +414,7 @@ namespace {
 // 构造 AF_UNIX 地址。'@' 开头 = Linux 抽象命名空间套接字（无文件系统权限问题，
 // 适合 Android 跨 uid 场景）；此时地址长度按名字精确计算（抽象名长度敏感）。
 // 返回 false 表示路径非法；out_len 回填 bind/sendto 应使用的地址长度。
-bool fill_un( sockaddr_un& sa,
+bool fillUn( sockaddr_un& sa,
               const std::string& path,
               socklen_t* out_len = nullptr )
 {
@@ -443,7 +443,7 @@ bool fill_un( sockaddr_un& sa,
 }
 }  // namespace
 
-int ipc_bind( const std::string& path )
+int ipcBind( const std::string& path )
 {
     int fd = ::socket( AF_UNIX, SOCK_DGRAM, 0 );
     if ( fd < 0 )
@@ -452,9 +452,9 @@ int ipc_bind( const std::string& path )
     }
     sockaddr_un sa;
     socklen_t sl = 0;
-    if ( !fill_un( sa, path, &sl ) )
+    if ( !fillUn( sa, path, &sl ) )
     {
-        close_fd( fd );
+        closeFd( fd );
         return -1;
     }
     if ( path[ 0 ] != '@' )
@@ -463,13 +463,13 @@ int ipc_bind( const std::string& path )
     }
     if ( ::bind( fd, (sockaddr*)&sa, sl ) < 0 )
     {
-        close_fd( fd );
+        closeFd( fd );
         return -1;
     }
     return fd;
 }
 
-int ipc_bind_auto( std::string& actual_path )
+int ipcBindAuto( std::string& actual_path )
 {
     // 目录优先级：YYMW_IPC_DIR 环境变量 → Android 默认抽象套接字（无 /tmp
     // 可写， 且规避跨 uid 目录权限）→ 桌面 /tmp。
@@ -502,7 +502,7 @@ int ipc_bind_auto( std::string& actual_path )
                        seq++ );
         path = tmpl;
     }
-    int fd = ipc_bind( path );
+    int fd = ipcBind( path );
     if ( fd >= 0 )
     {
         actual_path = path;
@@ -510,14 +510,14 @@ int ipc_bind_auto( std::string& actual_path )
     return fd;
 }
 
-bool ipc_sendto( int fd,
+bool ipcSendto( int fd,
                  const std::string& path,
                  const void* buf,
                  std::size_t len )
 {
     sockaddr_un sa;
     socklen_t sl = 0;
-    if ( !fill_un( sa, path, &sl ) )
+    if ( !fillUn( sa, path, &sl ) )
     {
         return false;
     }
@@ -525,7 +525,7 @@ bool ipc_sendto( int fd,
     return n == static_cast<ssize_t>( len );
 }
 
-int ipc_recvfrom( int fd,
+int ipcRecvfrom( int fd,
                   void* buf,
                   std::size_t buflen,
                   std::string& from_path,
@@ -567,7 +567,7 @@ int ipc_recvfrom( int fd,
     return static_cast<int>( n );
 }
 
-bool send_all( int fd, const void* buf, std::size_t len, int* err )
+bool sendAll( int fd, const void* buf, std::size_t len, int* err )
 {
     const char* p   = static_cast<const char*>( buf );
     std::size_t off = 0;
@@ -602,7 +602,7 @@ bool send_all( int fd, const void* buf, std::size_t len, int* err )
 // TCP keepalive（内核级探活，DESIGN LINK_MONITOR §4.3 路径 A）：idle 秒空闲后
 // 以 intvl 秒间隔探 cnt 次，全部失败即断开（send/recv 返回 ETIMEDOUT）。
 // Android/QNX 内核均支持 TCP_KEEP*；不支持时静默返回 false（降级为应用层心跳）。
-bool set_tcp_keepalive( int fd, int idle_s, int intvl_s, int cnt_s )
+bool setTcpKeepalive( int fd, int idle_s, int intvl_s, int cnt_s )
 {
     int on = 1;
     if ( ::setsockopt( fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof( on ) ) != 0 )
@@ -640,7 +640,7 @@ bool set_tcp_keepalive( int fd, int idle_s, int intvl_s, int cnt_s )
 
 // ---- 网络链路状态（DESIGN LINK_MONITOR §4.1）：getifaddrs 聚合每网卡
 // IFF_UP/IFF_RUNNING 与首个 IPv4 地址；Linux/Android/QNX 同构可用。----
-bool list_iface_states( std::vector<IfaceState>& out )
+bool listIfaceStates( std::vector<IfaceState>& out )
 {
     out.clear();
     ifaddrs* head = nullptr;
@@ -694,7 +694,7 @@ bool list_iface_states( std::vector<IfaceState>& out )
 
 // 默认路由（Linux/Android：/proc/net/route；QNX 无该文件 → 返回 false，
 // NetworkInformation 降级为无默认路由信息）。
-bool default_route( std::string& iface, std::string& gateway )
+bool defaultRoute( std::string& iface, std::string& gateway )
 {
     iface.clear();
     gateway.clear();
@@ -739,46 +739,46 @@ bool default_route( std::string& iface, std::string& gateway )
 
 #else
 // Windows：本轮不实现（DESIGN §10）。链接期会缺符号，构建系统不编 Windows。
-void close_fd( int& )
+void closeFd( int& )
 {
 }
 
-bool set_nonblock( int, bool )
-{
-    return false;
-}
-
-int tcp_listen( const std::string&, std::uint16_t, std::uint16_t* )
-{
-    return -1;
-}
-
-int tcp_accept( int, std::string&, std::uint16_t&, int )
-{
-    return -1;
-}
-
-int tcp_connect( const std::string&, std::uint16_t, int )
-{
-    return -1;
-}
-
-bool send_all( int, const void*, std::size_t )
+bool setNonblock( int, bool )
 {
     return false;
 }
 
-int recv_some( int, std::string&, int )
+int tcpListen( const std::string&, std::uint16_t, std::uint16_t* )
 {
     return -1;
 }
 
-int udp_open( const std::string&, std::uint16_t, bool, std::uint16_t* )
+int tcpAccept( int, std::string&, std::uint16_t&, int )
 {
     return -1;
 }
 
-bool udp_sendto( int,
+int tcpConnect( const std::string&, std::uint16_t, int )
+{
+    return -1;
+}
+
+bool sendAll( int, const void*, std::size_t )
+{
+    return false;
+}
+
+int recvSome( int, std::string&, int )
+{
+    return -1;
+}
+
+int udpOpen( const std::string&, std::uint16_t, bool, std::uint16_t* )
+{
+    return -1;
+}
+
+bool udpSendto( int,
                  const std::string&,
                  std::uint16_t,
                  const void*,
@@ -787,12 +787,12 @@ bool udp_sendto( int,
     return false;
 }
 
-int udp_recvfrom( int, void*, std::size_t, std::string&, std::uint16_t&, int )
+int udpRecvfrom( int, void*, std::size_t, std::string&, std::uint16_t&, int )
 {
     return -1;
 }
 
-int udp_join_multicast( std::uint16_t,
+int udpJoinMulticast( std::uint16_t,
                         const std::string&,
                         const std::string&,
                         std::uint16_t* )
@@ -800,67 +800,67 @@ int udp_join_multicast( std::uint16_t,
     return -1;
 }
 
-bool udp_set_multicast_out( int, const std::string&, bool )
+bool udpSetMulticastOut( int, const std::string&, bool )
 {
     return false;
 }
 
-bool udp_enable_broadcast( int )
+bool udpEnableBroadcast( int )
 {
     return false;
 }
 
-bool set_recv_buffer( int, std::uint32_t )
+bool setRecvBuffer( int, std::uint32_t )
 {
     return false;
 }
 
-bool set_send_buffer( int, std::uint32_t )
+bool setSendBuffer( int, std::uint32_t )
 {
     return false;
 }
 
-bool set_tcp_nodelay( int )
+bool setTcpNodelay( int )
 {
     return false;
 }
 
-int ipc_bind( const std::string& )
+int ipcBind( const std::string& )
 {
     return -1;
 }
 
-int ipc_bind_auto( std::string& )
+int ipcBindAuto( std::string& )
 {
     return -1;
 }
 
-bool ipc_sendto( int, const std::string&, const void*, std::size_t )
+bool ipcSendto( int, const std::string&, const void*, std::size_t )
 {
     return false;
 }
 
-int ipc_recvfrom( int, void*, std::size_t, std::string&, int )
+int ipcRecvfrom( int, void*, std::size_t, std::string&, int )
 {
     return -1;
 }
 
-bool send_all( int, const void*, std::size_t, int* )
+bool sendAll( int, const void*, std::size_t, int* )
 {
     return false;
 }
 
-bool set_tcp_keepalive( int, int, int, int )
+bool setTcpKeepalive( int, int, int, int )
 {
     return false;
 }
 
-bool list_iface_states( std::vector<IfaceState>& )
+bool listIfaceStates( std::vector<IfaceState>& )
 {
     return false;
 }
 
-bool default_route( std::string&, std::string& )
+bool defaultRoute( std::string&, std::string& )
 {
     return false;
 }

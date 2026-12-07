@@ -66,7 +66,7 @@ constexpr uint32_t kFlagLast = 1u << 0;
  * @remarks
  * 含结构一致性检查，防止业务数据前 4 字节恰好等于 magic 时被误判
  ************************************************************************/
-inline bool is_chunk_header( const void* data, std::size_t size )
+inline bool isChunkHeader( const void* data, std::size_t size )
 {
     if ( data == nullptr || size < sizeof( Header ) )
     {
@@ -152,7 +152,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_handler( FrameHandler h ) { handler_ = std::move( h ); }
+    void setHandler( FrameHandler h ) { handler_ = std::move( h ); }
 
     /************************************************************************
      * @brief   设置帧内进度回调函数
@@ -160,7 +160,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    void set_progress_handler( ProgressHandler h )
+    void setProgressHandler( ProgressHandler h )
     {
         progress_ = std::move( h );
     }
@@ -179,7 +179,7 @@ public:
      ************************************************************************/
     bool feed( const void* data, std::size_t size, const std::string& sender )
     {
-        if ( !chunked::is_chunk_header( data, size ) )
+        if ( !chunked::isChunkHeader( data, size ) )
         {
             return false;
         }
@@ -200,7 +200,7 @@ public:
 
         {
             std::lock_guard<std::mutex> lk( mutex_ );
-            purge_expired_locked( now );
+            purgeExpiredLocked( now );
 
             if ( h.total_size > opt_.max_frame_bytes )
             {
@@ -217,7 +217,7 @@ public:
                              || buffered_bytes_ + h.total_size
                                     > opt_.max_buffered_bytes ) )
                 {
-                    evict_oldest_locked();
+                    evictOldestLocked();
                 }
 
                 FrameState st;
@@ -309,10 +309,10 @@ public:
      * @remarks
      * 低频流量时由调用方周期性触发
      ************************************************************************/
-    void purge_expired()
+    void purgeExpired()
     {
         std::lock_guard<std::mutex> lk( mutex_ );
-        purge_expired_locked( std::chrono::steady_clock::now() );
+        purgeExpiredLocked( std::chrono::steady_clock::now() );
     }
 
     // ---- 统计 ----
@@ -323,7 +323,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t received_frames() const { return received_frames_; }
+    std::uint64_t receivedFrames() const { return received_frames_; }
 
     /************************************************************************
      * @brief   获取已接收的分块数
@@ -331,7 +331,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t received_chunks() const { return received_chunks_; }
+    std::uint64_t receivedChunks() const { return received_chunks_; }
 
     /************************************************************************
      * @brief   获取已接收帧的字节总数
@@ -339,7 +339,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t received_bytes() const { return received_bytes_.load(); }
+    std::uint64_t receivedBytes() const { return received_bytes_.load(); }
 
     /************************************************************************
      * @brief   获取被丢弃的帧数
@@ -347,7 +347,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t dropped_frames() const { return dropped_frames_; }
+    std::uint64_t droppedFrames() const { return dropped_frames_; }
 
     /************************************************************************
      * @brief   获取被丢弃的分块数
@@ -355,7 +355,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t dropped_chunks() const { return dropped_chunks_; }
+    std::uint64_t droppedChunks() const { return dropped_chunks_; }
 
     /************************************************************************
      * @brief   获取重复分块数
@@ -363,7 +363,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t duplicate_chunks() const { return duplicate_chunks_; }
+    std::uint64_t duplicateChunks() const { return duplicate_chunks_; }
 
     /************************************************************************
      * @brief   获取格式错误的分块数
@@ -371,7 +371,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::uint64_t malformed_chunks() const { return malformed_chunks_; }
+    std::uint64_t malformedChunks() const { return malformed_chunks_; }
 
     /************************************************************************
      * @brief   获取当前在途（尚未收齐）的帧数
@@ -379,7 +379,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    std::size_t inflight_frames() const
+    std::size_t inflightFrames() const
     {
         std::lock_guard<std::mutex> lk( mutex_ );
         return frames_.size();
@@ -404,9 +404,9 @@ private:
      * @param   now 当前时间点
      * **********************************************************************
      * @remarks
-     * 每个超时帧会被丢弃并计入 dropped_frames，同时释放其缓冲字节
+     * 每个超时帧会被丢弃并计入 droppedFrames，同时释放其缓冲字节
      ************************************************************************/
-    void purge_expired_locked( std::chrono::steady_clock::time_point now )
+    void purgeExpiredLocked( std::chrono::steady_clock::time_point now )
     {
         const auto timeout = std::chrono::milliseconds( opt_.timeout_ms );
         for ( auto it = frames_.begin(); it != frames_.end(); )
@@ -428,9 +428,9 @@ private:
      * @brief   淘汰 frame_id 最小的在途帧以释放缓冲（调用方需持有互斥锁）
      * **********************************************************************
      * @remarks
-     * 被淘汰帧计入 dropped_frames 并释放其缓冲字节；无在途帧时不做任何操作
+     * 被淘汰帧计入 droppedFrames 并释放其缓冲字节；无在途帧时不做任何操作
      ************************************************************************/
-    void evict_oldest_locked()
+    void evictOldestLocked()
     {
         if ( frames_.empty() )
         {

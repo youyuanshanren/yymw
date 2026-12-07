@@ -126,7 +126,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool is_initialized() const;
+    [[nodiscard]] bool isInitialized() const;
 
     /************************************************************************
      * @brief   返回当前生效的中间件配置
@@ -134,7 +134,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] const Config& get_config() const;
+    [[nodiscard]] const Config& getConfig() const;
 
     /************************************************************************
      * @brief   返回 Auto 解析后实际生效的 SHM 模式
@@ -142,7 +142,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] ShmMode effective_shm_mode() const;
+    [[nodiscard]] ShmMode effectiveShmMode() const;
 
     /************************************************************************
      * @brief   返回本节点的 SHM 能力集，用于能力通告
@@ -150,7 +150,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] yyshm::ShmCapability shm_capability() const;
+    [[nodiscard]] yyshm::ShmCapability shmCapability() const;
 
     /************************************************************************
      * @brief   返回实际使用的传输层名称
@@ -159,7 +159,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] const char* backend_name() const;
+    [[nodiscard]] const char* backendName() const;
 
     // ------------------------------------------------------------------
     // 工厂方法
@@ -173,7 +173,7 @@ public:
      * @remarks
      * 按 chunked 配置包装后端发布器，支持分块发送
      ************************************************************************/
-    [[nodiscard]] std::unique_ptr<Publisher> create_publisher(
+    [[nodiscard]] std::unique_ptr<Publisher> createPublisher(
         const std::string& topic );
 
     /************************************************************************
@@ -187,7 +187,7 @@ public:
      * 后端消息路由到 Subscriber::on_backend_message，分块消息重组后回调业务
      * 普通消息直接透传
      ************************************************************************/
-    [[nodiscard]] std::unique_ptr<Subscriber> create_subscriber(
+    [[nodiscard]] std::unique_ptr<Subscriber> createSubscriber(
         const std::string& topic,
         Subscriber::MessageHandler handler,
         const std::string& connect_endpoint = {} );
@@ -203,7 +203,7 @@ public:
      * LegacyHandler 被适配为 MessageHandler，回调参数为载荷地址、字节数与
      * sender
      ************************************************************************/
-    [[nodiscard]] std::unique_ptr<Subscriber> create_subscriber(
+    [[nodiscard]] std::unique_ptr<Subscriber> createSubscriber(
         const std::string& topic,
         Subscriber::LegacyHandler handler,
         const std::string& connect_endpoint = {} );
@@ -216,7 +216,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::unique_ptr<RpcServer> create_rpc_server(
+    [[nodiscard]] std::unique_ptr<RpcServer> createRpcServer(
         const std::string& service,
         std::function<std::string( const std::string& )> handler );
 
@@ -227,7 +227,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] std::unique_ptr<RpcClient> create_rpc_client(
+    [[nodiscard]] std::unique_ptr<RpcClient> createRpcClient(
         const std::string& service );
 
     // ------------------------------------------------------------------
@@ -242,10 +242,10 @@ public:
      * @return  true 表示开启成功；false 表示未初始化或后端不支持发现
      * **********************************************************************
      * @remarks
-     * 回调在后端内部线程触发，不要在回调里阻塞或调用 disable_discovery
+     * 回调在后端内部线程触发，不要在回调里阻塞或调用 disableDiscovery
      * 发现、握手与掉线判定整体委托给传输后端
      ************************************************************************/
-    bool enable_discovery( const std::string& metadata,
+    bool enableDiscovery( const std::string& metadata,
                            PeerAliveHandler on_alive,
                            PeerDeadHandler on_dead );
 
@@ -257,9 +257,9 @@ public:
      * **********************************************************************
      * @remarks
      * 兼容签名，metadata 通告为空
-     * 回调在后端内部线程触发，不要在回调里阻塞或调用 disable_discovery
+     * 回调在后端内部线程触发，不要在回调里阻塞或调用 disableDiscovery
      ************************************************************************/
-    bool enable_discovery( std::function<void( const std::string& )> on_alive,
+    bool enableDiscovery( std::function<void( const std::string& )> on_alive,
                            std::function<void( const std::string& )> on_dead );
 
     /************************************************************************
@@ -270,7 +270,7 @@ public:
      * @remarks
      * 新 metadata 在下一个信标生效
      ************************************************************************/
-    bool update_discovery_metadata( const std::string& metadata );
+    bool updateDiscoveryMetadata( const std::string& metadata );
 
     /************************************************************************
      * @brief   关闭节点发现
@@ -278,7 +278,7 @@ public:
      * @remarks
      * 后端未创建时为空操作
      ************************************************************************/
-    void disable_discovery();
+    void disableDiscovery();
 
     /************************************************************************
      * @brief   注册对端上/下线事件回调（LINK_MONITOR §4.4；不依赖发现）
@@ -289,10 +289,10 @@ public:
      * @return  true 表示注册成功；false 表示未初始化或后端不支持
      * **********************************************************************
      * @remarks
-     * 与 enable_discovery 的 on_alive/on_dead 并存、语义一致（后端会同时
+     * 与 enableDiscovery 的 on_alive/on_dead 并存、语义一致（后端会同时
      * 触发两路回调）。回调在后端内部线程触发，不要在此做阻塞操作。
      ************************************************************************/
-    bool set_peer_event_callback( PeerEventCallback cb );
+    bool setPeerEventCallback( PeerEventCallback cb );
 
     // ------------------------------------------------------------------
     // 扩展能力（DESIGN §4.1）：排空可靠发送队列、指标、本机节点枚举
@@ -323,7 +323,7 @@ public:
      * @remarks
      * 只读遍历，参见 DESIGN §9.2
      ************************************************************************/
-    [[nodiscard]] std::vector<LocalNodeInfo> local_nodes() const;
+    [[nodiscard]] std::vector<LocalNodeInfo> localNodes() const;
 
 private:
     struct Impl;
@@ -348,7 +348,7 @@ public:
      * 实例已存在时直接返回，不创建新实例
      * 原注释标注默认 zenoh 后端；实际默认后端按编译开关选择自研 core 或 nng
      ************************************************************************/
-    static Middleware& get_or_create( const std::string& name );
+    static Middleware& getOrCreate( const std::string& name );
 
     /************************************************************************
      * @brief   按名称获取或创建注入自定义后端的中间件实例
@@ -360,7 +360,7 @@ public:
      * name 已存在时直接返回已有实例并忽略传入的 backend
      * 调用方可用 has() 先检查实例是否存在
      ************************************************************************/
-    static Middleware& get_or_create(
+    static Middleware& getOrCreate(
         const std::string& name,
         std::unique_ptr<IBackendManager> backend );
 
@@ -378,7 +378,7 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    static void shutdown_all();
+    static void shutdownAll();
 
     /************************************************************************
      * @brief   判断指定名称的中间件实例是否存在

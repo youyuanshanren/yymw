@@ -56,14 +56,14 @@ namespace {
 using core::Frame;
 using core::SubInfo;
 
-std::string strip_scheme( const std::string& ep )
+std::string stripScheme( const std::string& ep )
 {
     // "tcp/1.2.3.4:7447" → "1.2.3.4:7447"；裸 "ip:port" 原样返回
     auto p = ep.find( '/' );
     return p == std::string::npos ? ep : ep.substr( p + 1 );
 }
 
-bool parse_host_port( const std::string& s,
+bool parseHostPort( const std::string& s,
                       std::string* host,
                       std::uint16_t* port )
 {
@@ -123,7 +123,7 @@ struct CoreBackend::Impl
     std::atomic<std::uint32_t> last_transport_error_ {
         static_cast<std::uint32_t>( ErrorCode::Ok )
     };
-    // 对端上/下线事件回调（不依赖 enable_discovery；§4.4）
+    // 对端上/下线事件回调（不依赖 enableDiscovery；§4.4）
     std::mutex pev_m;
     PeerEventCallback on_peer_event;
     // 零配置同机 topic 自动建连（DESIGN_OPT §3.0）：周期扫描注册表存活节点，
@@ -164,7 +164,7 @@ struct CoreBackend::Impl
     PeerDeadHandler on_dead;
 
     // ---- 帧分发 ----
-    void on_frame( const std::string& node_id,
+    void onFrame( const std::string& node_id,
                    Frame& f,
                    const char* transport_tag = "tcp" )
     {
@@ -173,11 +173,11 @@ struct CoreBackend::Impl
             case core::MSG_SUB :
             {
                 SubInfo s;
-                if ( core::decode_sub( f.payload, s ) )
+                if ( core::decodeSub( f.payload, s ) )
                 {
                     // 订阅层 ACL（DESIGN §12 生效点 3）：SUB pattern 命中
                     // deny/allow 规则 → 拒绝登记。
-                    if ( !acl.allow_topic( s.pattern ) )
+                    if ( !acl.allowTopic( s.pattern ) )
                     {
                         YYMW_CORE_LOG( 1,
                                        "acl: remote sub '%s' from %s denied",
@@ -185,36 +185,36 @@ struct CoreBackend::Impl
                                        node_id.c_str() );
                         break;
                     }
-                    reg.add_remote( node_id, s );
+                    reg.addRemote( node_id, s );
                 }
                 break;
             }
             case core::MSG_UNSUB :
             {
                 std::string pattern;
-                if ( core::decode_unsub( f.payload, pattern ) )
+                if ( core::decodeUnsub( f.payload, pattern ) )
                 {
-                    reg.remove_remote( node_id, pattern );
+                    reg.removeRemote( node_id, pattern );
                 }
                 break;
             }
             case core::MSG_DATA :
                 if ( router )
                 {
-                    router->on_data( node_id, f, transport_tag );
+                    router->onData( node_id, f, transport_tag );
                 }
                 break;
             case core::MSG_SHM_DATA :
-                on_shm_frame( node_id, f );
+                onShmFrame( node_id, f );
                 break;
             case core::MSG_RPC_REQ :
-                handle_rpc_req( node_id, f );
+                handleRpcReq( node_id, f );
                 break;
             case core::MSG_RPC_REP :
-                handle_rpc_rep( f );
+                handleRpcRep( f );
                 break;
             case core::MSG_SVC_ADVERTISE :
-                handle_svc_advertise( node_id, f.topic );
+                handleSvcAdvertise( node_id, f.topic );
                 break;
             case core::MSG_BYE :
                 // 对端正常退出（§3.0.1 要点 6）：标记后优雅关闭，on_peer_down
@@ -225,7 +225,7 @@ struct CoreBackend::Impl
                 }
                 if ( tcp )
                 {
-                    tcp->graceful_close( node_id );
+                    tcp->gracefulClose( node_id );
                 }
                 break;
             default :
@@ -235,7 +235,7 @@ struct CoreBackend::Impl
 
     // 收到同机零拷贝描述符帧：解析 src + 描述符，attach 后去重投递（引用随
     // Message 生命周期）。
-    void on_shm_frame( const std::string& from_node, Frame& f )
+    void onShmFrame( const std::string& from_node, Frame& f )
     {
         if ( !shm )
         {
@@ -243,14 +243,14 @@ struct CoreBackend::Impl
         }
         std::string src;
         std::string desc_bytes;
-        if ( !core::split_shm_payload( f.payload, src, desc_bytes ) )
+        if ( !core::splitShmPayload( f.payload, src, desc_bytes ) )
         {
             return;
         }
         yyshm::Descriptor desc {};
-        if ( !core::ShmPlane::deserialize_desc( desc_bytes, desc ) )
+        if ( !core::ShmPlane::deserializeDesc( desc_bytes, desc ) )
         {
-            shm->note_attach_fail();
+            shm->noteAttachFail();
             return;
         }
         if ( src.empty() )
@@ -262,11 +262,11 @@ struct CoreBackend::Impl
         {
             return;  // attach_failures 已计
         }
-        shm->note_received();
-        router->deliver_shm( src, std::move( seg ), f.topic, f.seq );
+        shm->noteReceived();
+        router->deliverShm( src, std::move( seg ), f.topic, f.seq );
     }
 
-    [[nodiscard]] bool peer_is_local( const std::string& node_id )
+    [[nodiscard]] bool peerIsLocal( const std::string& node_id )
     {
         std::lock_guard<std::mutex> lk( peers_m );
         auto it = peers.find( node_id );
@@ -275,7 +275,7 @@ struct CoreBackend::Impl
 
     // 同机对端且双方均通告 UDS 能力 → 该对端的数据帧优先走 UDS 通道（DESIGN
     // §6.2）。
-    [[nodiscard]] bool ipc_ready_for( const std::string& node_id )
+    [[nodiscard]] bool ipcReadyFor( const std::string& node_id )
     {
         if ( !ipc )
         {
@@ -292,12 +292,12 @@ struct CoreBackend::Impl
     // 汇总本机通告主题：消息 pub/sub + RPC 服务（server→pub、client→sub），
     // 同步到注册表槽（同机匹配数据源）与 beacon 通告（跨机匹配数据源），
     // 并触发 beacon 即时补发。pub/sub 创建销毁、RPC 服务登记注销时调用。
-    void sync_registry_topics()
+    void syncRegistryTopics()
     {
-        std::vector<std::string> pubs = reg.all_local_pubs();
+        std::vector<std::string> pubs = reg.allLocalPubs();
         std::vector<std::string> subs;
         {
-            auto local = reg.all_local();
+            auto local = reg.allLocal();
             std::unordered_set<std::string> uniq;
             for ( auto& s : local )
             {
@@ -320,25 +320,25 @@ struct CoreBackend::Impl
         }
         if ( registry && registry->active() )
         {
-            registry->update_topics( pubs, subs );
+            registry->updateTopics( pubs, subs );
         }
         if ( discovery )
         {
             core::BeaconTopics t;
             t.pubs = std::move( pubs );
             t.subs = std::move( subs );
-            discovery->set_self_topics( std::move( t ) );
+            discovery->setSelfTopics( std::move( t ) );
         }
     }
 
     // 单轮扫描：注册表存活节点 × 本地 pub/sub 兴趣匹配 → 自动直连。
     // 发起方裁决：uuid 字典序小者优先，防双方同时互拨（重复连接由 HELLO
     // 去重兜底）。
-    void autoconnect_scan()
+    void autoconnectScan()
     {
-        auto nodes = registry->list_alive();
-        auto subs  = reg.all_local();
-        auto pubs  = reg.all_local_pubs();
+        auto nodes = registry->listAlive();
+        auto subs  = reg.allLocal();
+        auto pubs  = reg.allLocalPubs();
         if ( nodes.empty() || ( subs.empty() && pubs.empty() ) )
         {
             return;
@@ -350,7 +350,7 @@ struct CoreBackend::Impl
                 continue;
             }
             // 连接层 ACL：deny 节点不自动建连
-            if ( !acl.allow_peer( n.name, "127.0.0.1" ) )
+            if ( !acl.allowPeer( n.name, "127.0.0.1" ) )
             {
                 continue;
             }
@@ -423,9 +423,9 @@ struct CoreBackend::Impl
     // beacon v2 通告匹配（跨机，DESIGN_OPT §3.0.1）：本地 sub × 对端 pub、
     // 本地 pub × 对端 sub（含 RPC 服务名）。命中且未连接 → 按发起方裁决建连；
     // 对首见 (uuid, topics_version) 的匹配通告单播回发自身通告（快路径）。
-    void on_discovery_announce( const core::DiscoveredNode& n )
+    void onDiscoveryAnnounce( const core::DiscoveredNode& n )
     {
-        if ( !acl.allow_peer( n.name, n.ctrl_ip ) )
+        if ( !acl.allowPeer( n.name, n.ctrl_ip ) )
         {
             return;
         }
@@ -434,7 +434,7 @@ struct CoreBackend::Impl
             return;  // 对端主题超限仅带 digest（M1 不做 digest 粗筛建连）
         }
         bool interest = false;
-        for ( auto& s : reg.all_local() )
+        for ( auto& s : reg.allLocal() )
         {
             for ( auto& t : n.pub_topics )
             {
@@ -451,7 +451,7 @@ struct CoreBackend::Impl
         }
         if ( !interest )
         {
-            std::vector<std::string> pubs = reg.all_local_pubs();
+            std::vector<std::string> pubs = reg.allLocalPubs();
             {
                 std::lock_guard<std::mutex> lk( rpc_m );
                 for ( auto& kv : rpc_services )
@@ -508,13 +508,13 @@ struct CoreBackend::Impl
                 ann_seen_[ n.uuid_hex ] = n.topics_version;
                 if ( discovery )
                 {
-                    discovery->poke_unicast( n.ctrl_ip, n.src_port );
+                    discovery->pokeUnicast( n.ctrl_ip, n.src_port );
                 }
             }
         }
     }
 
-    void autoconn_loop()
+    void autoconnLoop()
     {
         const std::uint32_t period = config.registry.heartbeat_ms > 200
                                          ? config.registry.heartbeat_ms
@@ -524,18 +524,18 @@ struct CoreBackend::Impl
             for ( std::uint32_t s = 0; s < period && !autoconn_stop_.load();
                   s += 20 )
             {
-                pal::sleep_ms( 20 );
+                pal::sleepMs( 20 );
             }
             if ( !autoconn_stop_.load() && registry && registry->active() )
             {
-                autoconnect_scan();
+                autoconnectScan();
             }
         }
     }
 
     // 零拷贝发布：同机远端发送描述符帧，异机远端（fallback_copy）发送字节拷贝，
     // 本进程内订阅直接 attach 投递。返回是否至少送达一路。DESIGN §7。
-    bool route_publish_shm( const std::string& topic, ShmBuffer& buf )
+    bool routePublishShm( const std::string& topic, ShmBuffer& buf )
     {
         yyshm::Descriptor desc {};
         void* p         = nullptr;
@@ -544,24 +544,24 @@ struct CoreBackend::Impl
         {
             return false;
         }
-        const std::uint64_t seq      = router->next_seq();
-        const std::string desc_bytes = core::ShmPlane::serialize_desc( desc );
+        const std::uint64_t seq      = router->nextSeq();
+        const std::string desc_bytes = core::ShmPlane::serializeDesc( desc );
 
         // 1) 同机远端：仅搬运描述符（零拷贝）。
         Frame f;
         f.type    = core::MSG_SHM_DATA;
         f.seq     = seq;
         f.topic   = topic;
-        f.payload = core::encode_shm_payload(
+        f.payload = core::encodeShmPayload(
             ctx.uuid_hex, desc_bytes.data(), desc_bytes.size() );
-        const std::string shm_frame = core::encode_frame( f );
+        const std::string shm_frame = core::encodeFrame( f );
 
         // 2) 异机远端：回退拷贝（对端无法 attach 本机的 POSIX 段）。
         // 仅当确实存在非 SHM 对端时才构造 copy_frame（整帧 memcpy + CRC32），
         // 同机全 SHM 场景直接跳过，避免每帧白算 4MB 无效帧。
         const bool fallback = config.shm.fallback_copy;
 
-        auto peers_list = reg.peers_matching( topic );
+        auto peers_list = reg.peersMatching( topic );
         std::string copy_frame;
         bool copy_frame_ready = false;
         for ( auto& peer : peers_list )
@@ -581,14 +581,14 @@ struct CoreBackend::Impl
             // 同机对端描述符/拷贝帧优先走 UDS（DESIGN §6.2），失败回退 TCP。
             if ( use_shm )
             {
-                if ( ipc_ready_for( peer )
-                     && ipc->send_to_node( peer, shm_frame ) )
+                if ( ipcReadyFor( peer )
+                     && ipc->sendToNode( peer, shm_frame ) )
                 {
                     continue;
                 }
                 if ( tcp )
                 {
-                    tcp->send_to_node( peer, shm_frame );
+                    tcp->sendToNode( peer, shm_frame );
                 }
             }
             else if ( fallback )
@@ -600,18 +600,18 @@ struct CoreBackend::Impl
                     c.seq   = seq;
                     c.topic = topic;
                     c.payload =
-                        core::encode_data_payload( ctx.uuid_hex, p, len );
-                    copy_frame       = core::encode_frame( c );
+                        core::encodeDataPayload( ctx.uuid_hex, p, len );
+                    copy_frame       = core::encodeFrame( c );
                     copy_frame_ready = true;
                 }
-                if ( ipc_ready_for( peer )
-                     && ipc->send_to_node( peer, copy_frame ) )
+                if ( ipcReadyFor( peer )
+                     && ipc->sendToNode( peer, copy_frame ) )
                 {
                     continue;
                 }
                 if ( tcp )
                 {
-                    tcp->send_to_node( peer, copy_frame );
+                    tcp->sendToNode( peer, copy_frame );
                 }
             }
         }
@@ -620,13 +620,13 @@ struct CoreBackend::Impl
         auto seg = shm->attach( desc );
         if ( seg )
         {
-            router->deliver_shm_local( topic, seg, ctx.uuid_hex, seq );
+            router->deliverShmLocal( topic, seg, ctx.uuid_hex, seq );
         }
-        shm->note_published();
+        shm->notePublished();
         return true;
     }
 
-    void send_control( const std::string& node_id,
+    void sendControl( const std::string& node_id,
                        std::uint8_t type,
                        const std::string& pattern,
                        const std::string& payload )
@@ -639,20 +639,20 @@ struct CoreBackend::Impl
         f.type    = type;
         f.topic   = pattern;
         f.payload = payload;
-        tcp->send_to_node( node_id, core::encode_frame( f ) );
+        tcp->sendToNode( node_id, core::encodeFrame( f ) );
     }
 
-    void replay_subs_to( const std::string& node_id )
+    void replaySubsTo( const std::string& node_id )
     {
-        auto subs = reg.all_local();
+        auto subs = reg.allLocal();
         for ( auto& s : subs )
         {
             if ( s )
             {
-                send_control( node_id,
+                sendControl( node_id,
                               core::MSG_SUB,
                               s->pattern,
-                              core::encode_sub( s->pattern,
+                              core::encodeSub( s->pattern,
                                                 s->qos.reliability,
                                                 s->qos.transports,
                                                 s->qos.priority,
@@ -661,34 +661,34 @@ struct CoreBackend::Impl
         }
     }
 
-    void broadcast_sub( const std::string& pattern, const SubInfo& q )
+    void broadcastSub( const std::string& pattern, const SubInfo& q )
     {
         if ( !tcp )
         {
             return;
         }
-        std::string payload = core::encode_sub(
+        std::string payload = core::encodeSub(
             pattern, q.reliability, q.transports, q.priority, q.deadline_ms );
-        for ( auto& node_id : tcp->connected_nodes() )
+        for ( auto& node_id : tcp->connectedNodes() )
         {
-            send_control( node_id, core::MSG_SUB, pattern, payload );
+            sendControl( node_id, core::MSG_SUB, pattern, payload );
         }
     }
 
-    void broadcast_unsub( const std::string& pattern )
+    void broadcastUnsub( const std::string& pattern )
     {
         if ( !tcp )
         {
             return;
         }
-        std::string payload = core::encode_unsub( pattern );
-        for ( auto& node_id : tcp->connected_nodes() )
+        std::string payload = core::encodeUnsub( pattern );
+        for ( auto& node_id : tcp->connectedNodes() )
         {
-            send_control( node_id, core::MSG_UNSUB, pattern, payload );
+            sendControl( node_id, core::MSG_UNSUB, pattern, payload );
         }
     }
 
-    void on_peer_up( const std::string& node_id,
+    void onPeerUp( const std::string& node_id,
                      const std::string& name,
                      const std::string& host_id,
                      std::uint32_t caps,
@@ -699,7 +699,7 @@ struct CoreBackend::Impl
     {
         // 连接层 ACL（DESIGN §12 生效点 2）：节点名 + 来源 IP
         // 校验，拒绝即关闭。
-        if ( !acl.allow_peer( name, remote_ip ) )
+        if ( !acl.allowPeer( name, remote_ip ) )
         {
             YYMW_CORE_LOG( 1,
                            "acl: peer %s(%s) denied by node/ip rule, closing",
@@ -707,7 +707,7 @@ struct CoreBackend::Impl
                            remote_ip.c_str() );
             if ( tcp )
             {
-                tcp->close_node( node_id );
+                tcp->closeNode( node_id );
             }
             return;
         }
@@ -722,19 +722,19 @@ struct CoreBackend::Impl
         }
         // 依据 HELLO 通告的 UDP 端点登记数据报对端地址（通告 IP 为通配时用 TCP
         // 远端 IP 兜底）。
-        register_udp_peer( node_id, udp_endpoint, remote_ip );
+        registerUdpPeer( node_id, udp_endpoint, remote_ip );
         // 同机且对端通告 UDS 端点 → 登记 IPC 对端（后续数据帧走 UDS，DESIGN
         // §6.2）。
         if ( ipc && host_id == ctx.host_id && ( caps & core::kCapIpc ) != 0
              && !ipc_endpoint.empty() )
         {
-            ipc->add_peer( node_id, strip_scheme( ipc_endpoint ) );
+            ipc->addPeer( node_id, stripScheme( ipc_endpoint ) );
         }
         // 建连后重放本机订阅，保证"订阅先于/晚于建连"竞态均可组网（DESIGN
         // §13.3）
-        replay_subs_to( node_id );
+        replaySubsTo( node_id );
         // 建连后向新对端通告本机全部 RPC 服务（DESIGN §8/§13.3）
-        replay_svcs_to( node_id );
+        replaySvcsTo( node_id );
 
         // 对端上线事件（不依赖 discovery_enabled；LINK_MONITOR §4.4）
         {
@@ -768,7 +768,7 @@ struct CoreBackend::Impl
                 pi.plane     = ( pi.scope == "local" ) ? "shm" : "net";
                 pi.transport = "tcp";
                 pi.endpoint  = endpoint;
-                pi.metadata  = metadata_of( node_id );
+                pi.metadata  = metadataOf( node_id );
                 cb( pi );
             }
         }
@@ -776,7 +776,7 @@ struct CoreBackend::Impl
 
     // 链路状态变化（DESIGN LINK_MONITOR §4.5）：down → 秒级上报 + 暂停拨号；
     // up → 重触发启动握手（注册表扫描 + beacon 通告 + 持久目标重拨）。
-    void on_link_state( Reachability r, const NetworkStatus& s )
+    void onLinkState( Reachability r, const NetworkStatus& s )
     {
         (void)r;
         const bool down = !s.link_up;
@@ -791,13 +791,13 @@ struct CoreBackend::Impl
                 ErrorCode::TransportLinkDown ) );
             if ( tcp )
             {
-                tcp->set_dial_paused( true );
+                tcp->setDialPaused( true );
                 // 仅断开跨机对端：同机（loopback/UDS/SHM）路径不受网线影响
-                for ( auto& kv : peers_snapshot() )
+                for ( auto& kv : peersSnapshot() )
                 {
                     if ( kv.second.host_id != ctx.host_id )
                     {
-                        tcp->drop_node( kv.first,
+                        tcp->dropNode( kv.first,
                                         "link_down",
                                         ErrorCode::TransportLinkDown );
                     }
@@ -811,10 +811,10 @@ struct CoreBackend::Impl
                            " handshake" );
             if ( tcp )
             {
-                tcp->set_dial_paused( false );
-                tcp->redial_persistent();  // 静态目标：清退避立即重拨
+                tcp->setDialPaused( false );
+                tcp->redialPersistent();  // 静态目标：清退避立即重拨
             }
-            autoconnect_scan();  // 零配置同机路径：重放注册表扫描建连
+            autoconnectScan();  // 零配置同机路径：重放注册表扫描建连
             if ( discovery && discovery->running() )
             {
                 discovery->poke();  // 零配置跨机路径：立即补发 beacon 通告
@@ -822,7 +822,7 @@ struct CoreBackend::Impl
         }
     }
 
-    std::vector<std::pair<std::string, PeerRuntime>> peers_snapshot()
+    std::vector<std::pair<std::string, PeerRuntime>> peersSnapshot()
     {
         std::vector<std::pair<std::string, PeerRuntime>> out;
         std::lock_guard<std::mutex> lk( peers_m );
@@ -834,27 +834,27 @@ struct CoreBackend::Impl
         return out;
     }
 
-    void on_peer_down( const std::string& node_id,
+    void onPeerDown( const std::string& node_id,
                        const std::string& reason = "disconnect",
                        ErrorCode code = ErrorCode::TransportDisconnected )
     {
-        reg.clear_remote( node_id );
+        reg.clearRemote( node_id );
         dedup.forget( node_id );
         // RPC：该对端提供的所有服务下线，在途调用按 TransportError 结算（DESIGN
         // §8/§13.7）。
-        remove_node_from_svcs( node_id );
+        removeNodeFromSvcs( node_id );
         if ( rpc_disp )
         {
-            rpc_disp->fail_node(
+            rpc_disp->failNode(
                 node_id, RpcStatus::TransportError, "peer disconnected" );
         }
         if ( udp )
         {
-            udp->remove_peer( node_id );  // 不再向已断开的对端发数据报
+            udp->removePeer( node_id );  // 不再向已断开的对端发数据报
         }
         if ( ipc )
         {
-            ipc->remove_peer( node_id );  // 同步摘除 UDS 对端登记
+            ipc->removePeer( node_id );  // 同步摘除 UDS 对端登记
         }
         bool known = false;
         PeerRuntime pr;
@@ -872,7 +872,7 @@ struct CoreBackend::Impl
         {
             return;
         }
-        // BYE 优先（§3.0.1 要点 6）：graceful_close 也带 "bye" 上报，此处
+        // BYE 优先（§3.0.1 要点 6）：gracefulClose 也带 "bye" 上报，此处
         // 兜底覆盖来自其它路径（如 registry 判死）的重复 down。
         std::string eff = reason;
         {
@@ -923,7 +923,7 @@ struct CoreBackend::Impl
         }
     }
 
-    std::string metadata_of( const std::string& node_id )
+    std::string metadataOf( const std::string& node_id )
     {
         std::lock_guard<std::mutex> lk( disc_m );
         auto it = disc_meta.find( node_id );
@@ -933,7 +933,7 @@ struct CoreBackend::Impl
     // 解析对端 HELLO 的 udp_endpoint（"udp/ip:port"），登记到 UDP 传输。ip
     // 为空/0.0.0.0 时用 TCP 连接远端 IP 兜底；无 udp
     // 传输或解析失败则忽略（数据自动回退 TCP）。
-    void register_udp_peer( const std::string& node_id,
+    void registerUdpPeer( const std::string& node_id,
                             const std::string& udp_endpoint,
                             const std::string& remote_ip )
     {
@@ -943,7 +943,7 @@ struct CoreBackend::Impl
         }
         std::string host;
         std::uint16_t port = 0;
-        if ( !parse_host_port( strip_scheme( udp_endpoint ), &host, &port )
+        if ( !parseHostPort( stripScheme( udp_endpoint ), &host, &port )
              || port == 0 )
         {
             return;
@@ -952,31 +952,31 @@ struct CoreBackend::Impl
         {
             host = remote_ip.empty() ? std::string( "127.0.0.1" ) : remote_ip;
         }
-        udp->add_peer( node_id, host, port );
+        udp->addPeer( node_id, host, port );
     }
 
-    std::size_t peer_count() const
+    std::size_t peerCount() const
     {
         std::lock_guard<std::mutex> lk( peers_m );
         return peers.size();
     }
 
     // ---- RPC 内部实现（M5）----
-    void send_frame_to( const std::string& node_id, const Frame& f )
+    void sendFrameTo( const std::string& node_id, const Frame& f )
     {
         if ( tcp )
         {
-            tcp->send_to_node( node_id, core::encode_frame( f ) );
+            tcp->sendToNode( node_id, core::encodeFrame( f ) );
         }
     }
 
     // 服务端：收到请求，交给 handler（在 rpc_lane
     // 上串行，不阻塞传输线程），应答原路返回。
-    void handle_rpc_req( const std::string& from_node, const Frame& f )
+    void handleRpcReq( const std::string& from_node, const Frame& f )
     {
         std::string src;
         std::string request;
-        if ( !core::split_rpc_req( f.payload, src, request ) )
+        if ( !core::splitRpcReq( f.payload, src, request ) )
         {
             return;
         }
@@ -993,16 +993,16 @@ struct CoreBackend::Impl
         const std::uint32_t corr  = f.corr_id;
         // RPC ACL（DESIGN §12 生效点 5）：请求的 service 按 topic 规则校验，
         // 拒绝时按 NoService 应答（不暴露服务存在性，也不执行 handler）。
-        if ( !acl.allow_topic( service ) )
+        if ( !acl.allowTopic( service ) )
         {
             Frame rep;
             rep.type    = core::MSG_RPC_REP;
             rep.corr_id = corr;
             rep.topic   = service;
-            rep.payload = core::encode_rpc_rep(
+            rep.payload = core::encodeRpcRep(
                 static_cast<std::uint8_t>( RpcStatus::NoService ),
                 std::string() );
-            send_frame_to( from_node, rep );
+            sendFrameTo( from_node, rep );
             return;
         }
         if ( !fn )
@@ -1011,10 +1011,10 @@ struct CoreBackend::Impl
             rep.type    = core::MSG_RPC_REP;
             rep.corr_id = corr;
             rep.topic   = service;
-            rep.payload = core::encode_rpc_rep(
+            rep.payload = core::encodeRpcRep(
                 static_cast<std::uint8_t>( RpcStatus::NoService ),
                 std::string() );
-            send_frame_to( from_node, rep );
+            sendFrameTo( from_node, rep );
             return;
         }
         auto task = [ this, fn, from_node, service, corr, request ]()
@@ -1034,18 +1034,18 @@ struct CoreBackend::Impl
             rep.type    = core::MSG_RPC_REP;
             rep.corr_id = corr;
             rep.topic   = service;
-            rep.payload = core::encode_rpc_rep( status, body );
-            send_frame_to( from_node, rep );
+            rep.payload = core::encodeRpcRep( status, body );
+            sendFrameTo( from_node, rep );
         };
         exec.post( rpc_lane, std::move( task ) );
     }
 
     // 客户端：收到应答，结算在途调用。
-    void handle_rpc_rep( const Frame& f )
+    void handleRpcRep( const Frame& f )
     {
         std::uint8_t status = 0;
         std::string body;
-        if ( !core::parse_rpc_rep( f.payload, status, body ) )
+        if ( !core::parseRpcRep( f.payload, status, body ) )
         {
             return;
         }
@@ -1072,7 +1072,7 @@ struct CoreBackend::Impl
         }
     }
 
-    void handle_svc_advertise( const std::string& node,
+    void handleSvcAdvertise( const std::string& node,
                                const std::string& service )
     {
         std::lock_guard<std::mutex> lk( rpc_m );
@@ -1087,7 +1087,7 @@ struct CoreBackend::Impl
         v.push_back( node );
     }
 
-    void remove_node_from_svcs( const std::string& node )
+    void removeNodeFromSvcs( const std::string& node )
     {
         std::lock_guard<std::mutex> lk( rpc_m );
         for ( auto& kv : rpc_remote_svcs )
@@ -1098,7 +1098,7 @@ struct CoreBackend::Impl
     }
 
     // 服务登记/注销（create/destroy RpcServer）；登记后向已连对端广播。
-    void register_service( const std::string& service,
+    void registerService( const std::string& service,
                            std::function<std::string( const std::string& )> fn )
     {
         {
@@ -1107,24 +1107,24 @@ struct CoreBackend::Impl
         }
         if ( tcp )
         {
-            for ( auto& node : tcp->connected_nodes() )
+            for ( auto& node : tcp->connectedNodes() )
             {
                 Frame a;
                 a.type  = core::MSG_SVC_ADVERTISE;
                 a.topic = service;
-                send_frame_to( node, a );
+                sendFrameTo( node, a );
             }
         }
     }
 
-    void unregister_service( const std::string& service )
+    void unregisterService( const std::string& service )
     {
         std::lock_guard<std::mutex> lk( rpc_m );
         rpc_services.erase( service );
     }
 
     // RPC 客户端服务名登记（通告为 sub pattern，跨机 RPC 按 key 建连）
-    void register_rpc_client( const std::string& service )
+    void registerRpcClient( const std::string& service )
     {
         {
             std::lock_guard<std::mutex> lk( rpc_m );
@@ -1133,10 +1133,10 @@ struct CoreBackend::Impl
                 return;
             }
         }
-        sync_registry_topics();
+        syncRegistryTopics();
     }
 
-    void unregister_rpc_client( const std::string& service )
+    void unregisterRpcClient( const std::string& service )
     {
         {
             std::lock_guard<std::mutex> lk( rpc_m );
@@ -1145,11 +1145,11 @@ struct CoreBackend::Impl
                 return;
             }
         }
-        sync_registry_topics();
+        syncRegistryTopics();
     }
 
     // 新连接建立后向其通告本节点全部服务（与订阅重放同理，DESIGN §13.3）。
-    void replay_svcs_to( const std::string& node )
+    void replaySvcsTo( const std::string& node )
     {
         std::lock_guard<std::mutex> lk( rpc_m );
         for ( auto& kv : rpc_services )
@@ -1157,11 +1157,11 @@ struct CoreBackend::Impl
             Frame a;
             a.type  = core::MSG_SVC_ADVERTISE;
             a.topic = kv.first;
-            send_frame_to( node, a );
+            sendFrameTo( node, a );
         }
     }
 
-    bool find_local_handler(
+    bool findLocalHandler(
         const std::string& service,
         std::function<std::string( const std::string& )>& out )
     {
@@ -1176,7 +1176,7 @@ struct CoreBackend::Impl
     }
 
     // 选一个提供该服务的已连对端（round-robin 简化为取首个存活项）。
-    bool pick_service_node( const std::string& service, std::string& out_node )
+    bool pickServiceNode( const std::string& service, std::string& out_node )
     {
         std::lock_guard<std::mutex> lk( rpc_m );
         auto it = rpc_remote_svcs.find( service );
@@ -1188,13 +1188,13 @@ struct CoreBackend::Impl
         return true;
     }
 
-    RpcResult rpc_call( const std::string& service,
+    RpcResult rpcCall( const std::string& service,
                         const std::string& request,
                         std::uint64_t timeout_ms )
     {
         // 本机服务：直接同步调用（无网络往返）。
         std::function<std::string( const std::string& )> fn;
-        if ( find_local_handler( service, fn ) )
+        if ( findLocalHandler( service, fn ) )
         {
             try
             {
@@ -1210,21 +1210,21 @@ struct CoreBackend::Impl
             }
         }
         std::string node;
-        if ( !pick_service_node( service, node ) )
+        if ( !pickServiceNode( service, node ) )
         {
             return RpcResult { RpcStatus::NoService,
                                std::string(),
                                "no service: " + service };
         }
-        const std::uint32_t id       = rpc_disp->new_id();
-        const std::uint64_t deadline = pal::now_ms() + timeout_ms;
-        auto fut = rpc_disp->register_sync( id, node, deadline );
+        const std::uint32_t id       = rpc_disp->newId();
+        const std::uint64_t deadline = pal::nowMs() + timeout_ms;
+        auto fut = rpc_disp->registerSync( id, node, deadline );
         Frame req;
         req.type    = core::MSG_RPC_REQ;
         req.corr_id = id;
         req.topic   = service;
-        req.payload = core::encode_rpc_req( ctx.uuid_hex, request );
-        if ( !tcp || !tcp->send_to_node( node, core::encode_frame( req ) ) )
+        req.payload = core::encodeRpcReq( ctx.uuid_hex, request );
+        if ( !tcp || !tcp->sendToNode( node, core::encodeFrame( req ) ) )
         {
             rpc_disp->drop( id );
             return RpcResult { RpcStatus::TransportError,
@@ -1242,13 +1242,13 @@ struct CoreBackend::Impl
         return fut.get();
     }
 
-    void rpc_call_async( const std::string& service,
+    void rpcCallAsync( const std::string& service,
                          const std::string& request,
                          std::function<void( const RpcResult& )> cb,
                          std::uint64_t timeout_ms )
     {
         std::function<std::string( const std::string& )> fn;
-        if ( find_local_handler( service, fn ) )
+        if ( findLocalHandler( service, fn ) )
         {
             exec.post(
                 rpc_lane,
@@ -1272,7 +1272,7 @@ struct CoreBackend::Impl
             return;
         }
         std::string node;
-        if ( !pick_service_node( service, node ) )
+        if ( !pickServiceNode( service, node ) )
         {
             if ( cb )
             {
@@ -1282,15 +1282,15 @@ struct CoreBackend::Impl
             }
             return;
         }
-        const std::uint32_t id       = rpc_disp->new_id();
-        const std::uint64_t deadline = pal::now_ms() + timeout_ms;
-        rpc_disp->register_async( id, node, deadline, std::move( cb ) );
+        const std::uint32_t id       = rpc_disp->newId();
+        const std::uint64_t deadline = pal::nowMs() + timeout_ms;
+        rpc_disp->registerAsync( id, node, deadline, std::move( cb ) );
         Frame req;
         req.type    = core::MSG_RPC_REQ;
         req.corr_id = id;
         req.topic   = service;
-        req.payload = core::encode_rpc_req( ctx.uuid_hex, request );
-        if ( !tcp || !tcp->send_to_node( node, core::encode_frame( req ) ) )
+        req.payload = core::encodeRpcReq( ctx.uuid_hex, request );
+        if ( !tcp || !tcp->sendToNode( node, core::encodeFrame( req ) ) )
         {
             rpc_disp->drop( id );
             if ( cb )
@@ -1323,7 +1323,7 @@ public:
         {
             return false;
         }
-        bool ok = be_->route_publish( topic_, data, size );
+        bool ok = be_->routePublish( topic_, data, size );
         if ( ok )
         {
             published_.fetch_add( 1, std::memory_order_relaxed );
@@ -1332,7 +1332,7 @@ public:
         {
             fails_.fetch_add( 1, std::memory_order_relaxed );
             last_fail_.store( static_cast<std::uint32_t>(
-                be_->last_transport_error() ) );
+                be_->lastTransportError() ) );
         }
         return ok;
     }
@@ -1345,10 +1345,10 @@ public:
             return false;
         }
         bool ok = false;
-        if ( buffer.is_shm() )
+        if ( buffer.isShm() )
         {
             // 零拷贝描述符路径（同机多发 + 异机回退拷贝）。DESIGN §7。
-            ok = be_->route_publish_shm( topic_, buffer );
+            ok = be_->routePublishShm( topic_, buffer );
             if ( ok )
             {
                 shm_published_.fetch_add( 1, std::memory_order_relaxed );
@@ -1356,7 +1356,7 @@ public:
         }
         else
         {
-            ok = be_->route_publish( topic_, buffer.data(), buffer.size() );
+            ok = be_->routePublish( topic_, buffer.data(), buffer.size() );
         }
         buffer.release();
         if ( ok )
@@ -1367,7 +1367,7 @@ public:
         {
             fails_.fetch_add( 1, std::memory_order_relaxed );
             last_fail_.store(
-                static_cast<std::uint32_t>( be_->last_transport_error() ) );
+                static_cast<std::uint32_t>( be_->lastTransportError() ) );
         }
         return ok;
     }
@@ -1376,13 +1376,13 @@ public:
     {
         if ( be_ )
         {
-            be_->unregister_publisher(
+            be_->unregisterPublisher(
                 topic_ );  // 同步注册表槽主题集合（同机自动建连）
             be_ = nullptr;
         }
     }
 
-    bool allocate_shm( std::size_t size,
+    bool allocateShm( std::size_t size,
                        ShmBuffer& out,
                        std::string* err ) override
     {
@@ -1390,7 +1390,7 @@ public:
         {
             return false;
         }
-        auto* provider = be_->shm_provider();
+        auto* provider = be_->shmProvider();
         if ( !provider )
         {
             if ( err )
@@ -1399,32 +1399,32 @@ public:
             }
             return false;
         }
-        out = detail::ShmBufferAccess::make_shm( *provider, size, err );
+        out = detail::ShmBufferAccess::makeShm( *provider, size, err );
         return out.valid();
     }
 
-    [[nodiscard]] std::size_t shm_threshold() const override
+    [[nodiscard]] std::size_t shmThreshold() const override
     {
-        return be_ ? be_->get_config().shm.threshold : SIZE_MAX;
+        return be_ ? be_->getConfig().shm.threshold : SIZE_MAX;
     }
 
-    [[nodiscard]] std::uint64_t published_count() const override
+    [[nodiscard]] std::uint64_t publishedCount() const override
     {
         return published_.load( std::memory_order_relaxed );
     }
 
-    [[nodiscard]] std::uint64_t shm_published_count() const override
+    [[nodiscard]] std::uint64_t shmPublishedCount() const override
     {
         return shm_published_.load( std::memory_order_relaxed );
     }
 
-    [[nodiscard]] std::uint64_t alloc_failures() const override
+    [[nodiscard]] std::uint64_t allocFailures() const override
     {
         return fails_.load( std::memory_order_relaxed );
     }
 
     // 最近一次 publish 失败时的传输层错误码（LINK_MONITOR §4.4）
-    [[nodiscard]] ErrorCode last_error() const override
+    [[nodiscard]] ErrorCode lastError() const override
     {
         return static_cast<ErrorCode>(
             last_fail_.load( std::memory_order_relaxed ) );
@@ -1464,24 +1464,24 @@ public:
     {
         if ( be_ )
         {
-            be_->unregister_subscriber( id_, pattern_ );
+            be_->unregisterSubscriber( id_, pattern_ );
             be_ = nullptr;
         }
     }
 
-    [[nodiscard]] std::uint64_t received_count() const override
+    [[nodiscard]] std::uint64_t receivedCount() const override
     {
         return recv_ ? recv_->load( std::memory_order_relaxed ) : 0;
     }
 
-    [[nodiscard]] std::uint64_t shm_received_count() const override
+    [[nodiscard]] std::uint64_t shmReceivedCount() const override
     {
         return 0;
     }
 
-    [[nodiscard]] std::uint64_t attach_failures() const override { return 0; }
+    [[nodiscard]] std::uint64_t attachFailures() const override { return 0; }
 
-    [[nodiscard]] std::uint64_t duplicate_dropped() const override { return 0; }
+    [[nodiscard]] std::uint64_t duplicateDropped() const override { return 0; }
 
 private:
     CoreBackend* be_;
@@ -1493,7 +1493,7 @@ private:
 // =============================================================================
 // RPC backends（M5，DESIGN §8）
 //   server：构造登记 service→handler，析构/shutdown 注销；
-//   client：call/call_async 委派 CoreBackend 的在途派发（同步 future +
+//   client：call/callAsync 委派 CoreBackend 的在途派发（同步 future +
 //   异步回调）。
 // =============================================================================
 class CoreRpcServerBackend final : public IRpcServerBackend
@@ -1508,7 +1508,7 @@ public:
     {
         if ( be_ )
         {
-            be_->register_rpc_service( service_, std::move( handler ) );
+            be_->registerRpcService( service_, std::move( handler ) );
         }
     }
 
@@ -1518,7 +1518,7 @@ public:
     {
         if ( be_ )
         {
-            be_->unregister_rpc_service( service_ );
+            be_->unregisterRpcService( service_ );
             be_ = nullptr;
         }
     }
@@ -1543,7 +1543,7 @@ public:
     {
         if ( be_ )
         {
-            be_->unregister_rpc_client(
+            be_->unregisterRpcClient(
                 service_ );  // 同步通告主题（跨机 RPC 按 key 建连）
             be_ = nullptr;
         }
@@ -1552,11 +1552,11 @@ public:
     std::string call( const std::string& request,
                       std::uint64_t timeout_ms ) override
     {
-        return be_ ? be_->rpc_call( service_, request, timeout_ms ).value
+        return be_ ? be_->rpcCall( service_, request, timeout_ms ).value
                    : std::string();
     }
 
-    void call_async( const std::string& request,
+    void callAsync( const std::string& request,
                      std::function<void( const std::string& )> reply,
                      std::uint64_t timeout_ms ) override
     {
@@ -1568,7 +1568,7 @@ public:
             }
             return;
         }
-        be_->rpc_call_async(
+        be_->rpcCallAsync(
             service_,
             request,
             [ reply ]( const RpcResult& r )
@@ -1581,7 +1581,7 @@ public:
             timeout_ms );
     }
 
-    RpcResult call_result( const std::string& request,
+    RpcResult callResult( const std::string& request,
                            std::uint64_t timeout_ms ) override
     {
         if ( !be_ )
@@ -1590,10 +1590,10 @@ public:
                                std::string(),
                                "backend closed" };
         }
-        return be_->rpc_call( service_, request, timeout_ms );
+        return be_->rpcCall( service_, request, timeout_ms );
     }
 
-    void call_async_result( const std::string& request,
+    void callAsyncResult( const std::string& request,
                             std::function<void( const RpcResult& )> reply,
                             std::uint64_t timeout_ms ) override
     {
@@ -1607,7 +1607,7 @@ public:
             }
             return;
         }
-        be_->rpc_call_async(
+        be_->rpcCallAsync(
             service_, request, std::move( reply ), timeout_ms );
     }
 
@@ -1648,7 +1648,7 @@ bool CoreBackend::initialize()
 
     // RPC（M5，DESIGN §8）：服务端 handler 串行 lane +
     // 客户端在途派发器（超时监控线程）。
-    I.rpc_lane = I.exec.make_lane();
+    I.rpc_lane = I.exec.makeLane();
     I.rpc_disp = std::make_unique<core::RpcDispatcher>();
     I.rpc_disp->start();
 
@@ -1672,15 +1672,15 @@ bool CoreBackend::initialize()
     }
 
     // BestEffort 数据报通道（UDP 单播）：绑定临时端口，收到帧走
-    // Router.on_data(udp)。
+    // Router.onData(udp)。
     if ( I.config.net.enable_udp )
     {
         I.udp = std::make_unique<core::DatagramTransport>(
             I.ctx, core::DatagramTransport::Mode::Udp );
-        I.udp->set_frame_sink( [ this ]( const std::string& node, Frame& f )
-                               { pimpl_->on_frame( node, f, "udp" ); } );
+        I.udp->setFrameSink( [ this ]( const std::string& node, Frame& f )
+                               { pimpl_->onFrame( node, f, "udp" ); } );
         std::uint16_t uport = 0;
-        if ( I.udp->open_bind( "0.0.0.0", 0, &uport ) )
+        if ( I.udp->openBind( "0.0.0.0", 0, &uport ) )
         {
             I.ctx.udp_port = uport;
         }
@@ -1697,8 +1697,8 @@ bool CoreBackend::initialize()
     {
 #if !defined( _WIN32 )
         I.ipc = std::make_unique<core::IpcTransport>( I.ctx );
-        I.ipc->set_frame_sink( [ this ]( const std::string& node, Frame& f )
-                               { pimpl_->on_frame( node, f, "ipc" ); } );
+        I.ipc->setFrameSink( [ this ]( const std::string& node, Frame& f )
+                               { pimpl_->onFrame( node, f, "ipc" ); } );
         std::string bound;
         if ( I.ipc->open( I.config.net.ipc_path, &bound ) )
         {
@@ -1716,9 +1716,9 @@ bool CoreBackend::initialize()
     }
 
     I.tcp = std::make_unique<core::TcpTransport>( I.ctx );
-    I.tcp->set_handlers(
+    I.tcp->setHandlers(
         [ this ]( const std::string& node, Frame& f )
-        { pimpl_->on_frame( node, f, "tcp" ); },
+        { pimpl_->onFrame( node, f, "tcp" ); },
         [ this ]( const std::string& node,
                   const std::string& name,
                   const std::string& host,
@@ -1728,29 +1728,29 @@ bool CoreBackend::initialize()
                   const std::string& udp_ep,
                   const std::string& ipc_ep )
         {
-            pimpl_->on_peer_up(
+            pimpl_->onPeerUp(
                 node, name, host, caps, ep, remote_ip, udp_ep, ipc_ep );
         },
         [ this ]( const std::string& node,
                   const std::string& reason,
                   ErrorCode code )
-        { pimpl_->on_peer_down( node, reason, code ); } );
+        { pimpl_->onPeerDown( node, reason, code ); } );
 
     // 监听端点：net.tcp_listen 优先，否则由
     // listen_endpoint（"tcp/ip:port"）解析
     std::string listen = I.config.net.tcp_listen;
     if ( listen.empty() )
     {
-        listen = strip_scheme( I.config.listen_endpoint );
+        listen = stripScheme( I.config.listen_endpoint );
     }
     if ( !listen.empty() )
     {
         std::string ip;
         std::uint16_t port = 0;
-        if ( parse_host_port( listen, &ip, &port ) )
+        if ( parseHostPort( listen, &ip, &port ) )
         {
             std::uint16_t actual = 0;
-            if ( !I.tcp->start_listen( ip, port, &actual ) )
+            if ( !I.tcp->startListen( ip, port, &actual ) )
             {
                 YYMW_CORE_LOG(
                     1, "core backend: tcp listen %s failed", listen.c_str() );
@@ -1764,7 +1764,7 @@ bool CoreBackend::initialize()
          && I.config.registry.auto_connect )
     {
         std::uint16_t actual = 0;
-        if ( !I.tcp->start_listen( "0.0.0.0", 0, &actual ) )
+        if ( !I.tcp->startListen( "0.0.0.0", 0, &actual ) )
         {
             YYMW_CORE_LOG( 1,
                            "core backend: auto listen failed, same-host auto "
@@ -1775,25 +1775,25 @@ bool CoreBackend::initialize()
     I.router =
         std::make_unique<core::Router>( I.ctx, I.reg, I.dedup, I.exec, *I.tcp );
     // 启用 BestEffort 数据报次级通道（若 udp 可用）
-    I.router->set_besteffort_channel( I.udp.get(), I.qos.get() );
+    I.router->setBesteffortChannel( I.udp.get(), I.qos.get() );
     // 启用同机 UDS 数据通道（若可用）：同机对端 DATA 帧优先走 UDS
     if ( I.ipc )
     {
-        I.router->set_local_channel(
+        I.router->setLocalChannel(
             I.ipc.get(),
             [ this ]( const std::string& node )
-            { return pimpl_->ipc_ready_for( node ); } );
+            { return pimpl_->ipcReadyFor( node ); } );
     }
 
     // 静态连接目标：connect_endpoint（对端 publish/listen 端点）。
     // persistent=true：持久重连目标——对端崩溃重启后自动重拨恢复（DESIGN
     // §6.2）。
-    std::string conn = strip_scheme( I.config.connect_endpoint );
+    std::string conn = stripScheme( I.config.connect_endpoint );
     if ( !conn.empty() )
     {
         std::string host;
         std::uint16_t port = 0;
-        if ( parse_host_port( conn, &host, &port ) && port > 0 )
+        if ( parseHostPort( conn, &host, &port ) && port > 0 )
         {
             I.tcp->connect( host, port, true );
         }
@@ -1804,9 +1804,9 @@ bool CoreBackend::initialize()
     if ( I.config.net.link_monitor.enabled )
     {
         I.netmon = std::make_unique<NetworkInformation>();
-        I.netmon->set_callback(
+        I.netmon->setCallback(
             [ this ]( Reachability r, const NetworkStatus& s )
-            { pimpl_->on_link_state( r, s ); } );
+            { pimpl_->onLinkState( r, s ); } );
         I.netmon->start( I.config.net.link_monitor.interval_ms );
     }
 
@@ -1828,10 +1828,10 @@ bool CoreBackend::initialize()
         self.ctrl_port = I.ctx.tcp_port;
         self.udp_port  = I.ctx.udp_port;
         I.registry     = std::make_unique<core::ShmGlobalRegistry>();
-        I.registry->set_dead_callback(
+        I.registry->setDeadCallback(
             [ this ]( const std::string& node )
             {
-                pimpl_->on_peer_down(
+                pimpl_->onPeerDown(
                     node );  // 与 TCP 断开经 peers 映射天然去重
             } );
         if ( !I.registry->open( ro, self ) )
@@ -1843,9 +1843,9 @@ bool CoreBackend::initialize()
     // 零配置同机自动建连（DESIGN_OPT §3.0）：注册表可用时启动周期扫描线程。
     if ( I.registry && I.registry->active() && I.config.registry.auto_connect )
     {
-        I.sync_registry_topics();  // 登记启动期已创建的 pub/sub
+        I.syncRegistryTopics();  // 登记启动期已创建的 pub/sub
         I.autoconn_stop_.store( false );
-        I.autoconn_th_ = std::thread( &Impl::autoconn_loop, &I );
+        I.autoconn_th_ = std::thread( &Impl::autoconnLoop, &I );
     }
 
     I.initialized.store( true );
@@ -1864,10 +1864,10 @@ void CoreBackend::shutdown()
     {
         core::Frame bye;
         bye.type                = core::MSG_BYE;
-        const std::string bytes = core::encode_frame( bye );
-        for ( auto& node : I.tcp->connected_nodes() )
+        const std::string bytes = core::encodeFrame( bye );
+        for ( auto& node : I.tcp->connectedNodes() )
         {
-            I.tcp->send_to_node( node, bytes );
+            I.tcp->sendToNode( node, bytes );
         }
     }
     // 严格有序（§4.1）：停链路监控→停发现→注销注册表项→关传输。先停链路
@@ -1930,78 +1930,78 @@ void CoreBackend::shutdown()
         I.shm->shutdown();  // 最后释放共享内存数据面（DESIGN §4.1）
         I.shm.reset();
     }
-    I.reg.clear_all();
+    I.reg.clearAll();
     {
         std::lock_guard<std::mutex> lk( I.peers_m );
         I.peers.clear();
     }
 }
 
-bool CoreBackend::is_initialized() const
+bool CoreBackend::isInitialized() const
 {
     return pimpl_->initialized.load();
 }
 
-const Config& CoreBackend::get_config() const
+const Config& CoreBackend::getConfig() const
 {
     return pimpl_->config;
 }
 
-const char* CoreBackend::backend_name() const
+const char* CoreBackend::backendName() const
 {
     return "core";
 }
 
-ShmMode CoreBackend::effective_shm_mode() const
+ShmMode CoreBackend::effectiveShmMode() const
 {
     return pimpl_->shm ? ShmMode::External : ShmMode::Disabled;
 }
 
-yyshm::ShmCapability CoreBackend::shm_capability() const
+yyshm::ShmCapability CoreBackend::shmCapability() const
 {
     return yyshm::ShmCapability {};
 }
 
-yyshm::Provider* CoreBackend::shm_provider()
+yyshm::Provider* CoreBackend::shmProvider()
 {
     return pimpl_->shm ? pimpl_->shm->provider() : nullptr;
 }
 
-std::unique_ptr<IPublisherBackend> CoreBackend::create_publisher(
+std::unique_ptr<IPublisherBackend> CoreBackend::createPublisher(
     const std::string& topic )
 {
     // 登记本机发布表并同步注册表槽（同机零配置 topic 自动建连数据源，DESIGN_OPT
     // §3.0）
-    pimpl_->reg.add_local_pub( topic );
-    pimpl_->sync_registry_topics();
+    pimpl_->reg.addLocalPub( topic );
+    pimpl_->syncRegistryTopics();
     return std::make_unique<CorePublisherBackend>( this, topic );
 }
 
-void CoreBackend::unregister_publisher( const std::string& topic )
+void CoreBackend::unregisterPublisher( const std::string& topic )
 {
     if ( !pimpl_->initialized.load() )
     {
         return;  // backend shutdown 后 no-op
     }
-    pimpl_->reg.remove_local_pub( topic );
-    pimpl_->sync_registry_topics();
+    pimpl_->reg.removeLocalPub( topic );
+    pimpl_->syncRegistryTopics();
 }
 
-std::unique_ptr<ISubscriberBackend> CoreBackend::create_subscriber(
+std::unique_ptr<ISubscriberBackend> CoreBackend::createSubscriber(
     const std::string& topic,
     Subscriber::MessageHandler handler )
 {
-    return create_subscriber( topic, std::move( handler ), std::string() );
+    return createSubscriber( topic, std::move( handler ), std::string() );
 }
 
-std::unique_ptr<ISubscriberBackend> CoreBackend::create_subscriber(
+std::unique_ptr<ISubscriberBackend> CoreBackend::createSubscriber(
     const std::string& topic,
     Subscriber::MessageHandler handler,
     const std::string& connect_endpoint )
 {
     // 订阅层 ACL（DESIGN §12 生效点 3）：本机订阅 pattern 命中 deny/allow
     // 规则 → 拒绝创建（mw 层返回 nullptr）。
-    if ( !pimpl_->acl.allow_topic( topic ) )
+    if ( !pimpl_->acl.allowTopic( topic ) )
     {
         YYMW_CORE_LOG( 1, "acl: local subscribe '%s' denied", topic.c_str() );
         return nullptr;
@@ -2011,7 +2011,7 @@ std::unique_ptr<ISubscriberBackend> CoreBackend::create_subscriber(
     {
         std::string host;
         std::uint16_t port = 0;
-        if ( parse_host_port( strip_scheme( connect_endpoint ), &host, &port )
+        if ( parseHostPort( stripScheme( connect_endpoint ), &host, &port )
              && port > 0 )
         {
             pimpl_->tcp->connect( host, port, true );
@@ -2020,7 +2020,7 @@ std::unique_ptr<ISubscriberBackend> CoreBackend::create_subscriber(
 
     auto recv        = std::make_shared<std::atomic<std::uint64_t>>( 0 );
     auto user        = std::move( handler );
-    std::uint64_t id = register_subscriber(
+    std::uint64_t id = registerSubscriber(
         topic,
         1,
         core::kTransTcp,
@@ -2037,12 +2037,12 @@ std::unique_ptr<ISubscriberBackend> CoreBackend::create_subscriber(
     return std::make_unique<CoreSubscriberBackend>( this, id, topic, recv );
 }
 
-std::unique_ptr<IRpcServerBackend> CoreBackend::create_rpc_server(
+std::unique_ptr<IRpcServerBackend> CoreBackend::createRpcServer(
     const std::string& service,
     std::function<std::string( const std::string& )> handler )
 {
     // RPC ACL（DESIGN §12 生效点 5）：service 名按 topic 规则校验。
-    if ( !pimpl_->acl.allow_topic( service ) )
+    if ( !pimpl_->acl.allowTopic( service ) )
     {
         YYMW_CORE_LOG( 1, "acl: rpc service '%s' denied", service.c_str() );
         return nullptr;
@@ -2051,15 +2051,15 @@ std::unique_ptr<IRpcServerBackend> CoreBackend::create_rpc_server(
         this, service, std::move( handler ) );
 }
 
-std::unique_ptr<IRpcClientBackend> CoreBackend::create_rpc_client(
+std::unique_ptr<IRpcClientBackend> CoreBackend::createRpcClient(
     const std::string& service )
 {
-    pimpl_->register_rpc_client(
+    pimpl_->registerRpcClient(
         service );  // 通告为 sub pattern（跨机 RPC 按 key 建连）
     return std::make_unique<CoreRpcClientBackend>( this, service );
 }
 
-void CoreBackend::register_rpc_client( const std::string& service )
+void CoreBackend::registerRpcClient( const std::string& service )
 {
     {
         std::lock_guard<std::mutex> lk( pimpl_->rpc_m );
@@ -2068,10 +2068,10 @@ void CoreBackend::register_rpc_client( const std::string& service )
             return;
         }
     }
-    pimpl_->sync_registry_topics();
+    pimpl_->syncRegistryTopics();
 }
 
-void CoreBackend::unregister_rpc_client( const std::string& service )
+void CoreBackend::unregisterRpcClient( const std::string& service )
 {
     {
         std::lock_guard<std::mutex> lk( pimpl_->rpc_m );
@@ -2084,27 +2084,27 @@ void CoreBackend::unregister_rpc_client( const std::string& service )
     {
         return;  // backend shutdown 后 no-op
     }
-    pimpl_->sync_registry_topics();
+    pimpl_->syncRegistryTopics();
 }
 
 // ---- RPC 内部接口委派（backend 类经此访问 Impl，DESIGN §8）----
-void CoreBackend::register_rpc_service(
+void CoreBackend::registerRpcService(
     const std::string& service,
     std::function<std::string( const std::string& )> fn )
 {
-    pimpl_->register_service( service, std::move( fn ) );
+    pimpl_->registerService( service, std::move( fn ) );
 }
 
-void CoreBackend::unregister_rpc_service( const std::string& service )
+void CoreBackend::unregisterRpcService( const std::string& service )
 {
     if ( !pimpl_->initialized.load() )
     {
         return;  // shutdown 后 no-op
     }
-    pimpl_->unregister_service( service );
+    pimpl_->unregisterService( service );
 }
 
-RpcResult CoreBackend::rpc_call( const std::string& service,
+RpcResult CoreBackend::rpcCall( const std::string& service,
                                  const std::string& request,
                                  std::uint64_t timeout_ms )
 {
@@ -2114,10 +2114,10 @@ RpcResult CoreBackend::rpc_call( const std::string& service,
                            std::string(),
                            "backend not initialized" };
     }
-    return pimpl_->rpc_call( service, request, timeout_ms );
+    return pimpl_->rpcCall( service, request, timeout_ms );
 }
 
-void CoreBackend::rpc_call_async( const std::string& service,
+void CoreBackend::rpcCallAsync( const std::string& service,
                                   const std::string& request,
                                   std::function<void( const RpcResult& )> cb,
                                   std::uint64_t timeout_ms )
@@ -2132,10 +2132,10 @@ void CoreBackend::rpc_call_async( const std::string& service,
         }
         return;
     }
-    pimpl_->rpc_call_async( service, request, std::move( cb ), timeout_ms );
+    pimpl_->rpcCallAsync( service, request, std::move( cb ), timeout_ms );
 }
 
-bool CoreBackend::enable_discovery( const std::string& metadata,
+bool CoreBackend::enableDiscovery( const std::string& metadata,
                                     PeerAliveHandler on_alive,
                                     PeerDeadHandler on_dead )
 {
@@ -2165,14 +2165,14 @@ bool CoreBackend::enable_discovery( const std::string& metadata,
         opt.unicast_peers = d.unicast_peers;
         pimpl_->discovery =
             std::make_unique<core::DiscoveryManager>( pimpl_->ctx );
-        pimpl_->discovery->set_self_metadata( metadata );
-        pimpl_->discovery->set_callbacks(
+        pimpl_->discovery->setSelfMetadata( metadata );
+        pimpl_->discovery->setCallbacks(
             [ this ]( const core::DiscoveredNode& n )
             {
                 // 发现层 ACL（DESIGN §12 生效点 1）：被 deny 的节点收到 beacon
                 // 直接忽略（不登记、不建连）。建连由 on_announce 按 key
                 // 匹配驱动。
-                if ( !pimpl_->acl.allow_peer( n.name, n.ctrl_ip ) )
+                if ( !pimpl_->acl.allowPeer( n.name, n.ctrl_ip ) )
                 {
                     YYMW_CORE_LOG( 1,
                                    "acl: discovery beacon from %s(%s) denied",
@@ -2191,11 +2191,11 @@ bool CoreBackend::enable_discovery( const std::string& metadata,
                 // 为准 （保证 reason="bye" 可确定性上报）；beacon-only 对端仍由
                 // leave 清理。
                 if ( reason == "leave" && pimpl_->tcp
-                     && pimpl_->tcp->is_node_connected( uuid ) )
+                     && pimpl_->tcp->isNodeConnected( uuid ) )
                 {
                     return;
                 }
-                pimpl_->on_peer_down(
+                pimpl_->onPeerDown(
                     uuid,
                     reason,
                     reason == "lease_timeout" ? ErrorCode::DiscoveryLeaseExpired
@@ -2204,27 +2204,27 @@ bool CoreBackend::enable_discovery( const std::string& metadata,
             [ this ]( const core::DiscoveredNode& n )
             {
                 // 无状态匹配建连（DESIGN_OPT §3.0.1）：每拍通告即评估
-                pimpl_->on_discovery_announce( n );
+                pimpl_->onDiscoveryAnnounce( n );
             } );
         pimpl_->discovery->start( opt );
         // discovery 已启动 → 把本机主题喂给 beacon（含即时补发一拍）
-        pimpl_->sync_registry_topics();
+        pimpl_->syncRegistryTopics();
     }
     return true;
 }
 
-bool CoreBackend::update_discovery_metadata( const std::string& metadata )
+bool CoreBackend::updateDiscoveryMetadata( const std::string& metadata )
 {
     std::lock_guard<std::mutex> lk( pimpl_->disc_m );
     pimpl_->discovery_metadata = metadata;
     if ( pimpl_->discovery )
     {
-        pimpl_->discovery->set_self_metadata( metadata );
+        pimpl_->discovery->setSelfMetadata( metadata );
     }
     return true;
 }
 
-void CoreBackend::disable_discovery()
+void CoreBackend::disableDiscovery()
 {
     pimpl_->discovery_enabled.store( false );
     if ( pimpl_->discovery )
@@ -2238,14 +2238,14 @@ void CoreBackend::disable_discovery()
     pimpl_->disc_meta.clear();
 }
 
-bool CoreBackend::set_peer_event_callback( PeerEventCallback cb )
+bool CoreBackend::setPeerEventCallback( PeerEventCallback cb )
 {
     std::lock_guard<std::mutex> lk( pimpl_->pev_m );
     pimpl_->on_peer_event = std::move( cb );
     return true;
 }
 
-ErrorCode CoreBackend::last_transport_error() const
+ErrorCode CoreBackend::lastTransportError() const
 {
     return static_cast<ErrorCode>(
         pimpl_->last_transport_error_.load( std::memory_order_relaxed ) );
@@ -2262,14 +2262,14 @@ bool CoreBackend::flush( int timeout_ms )
     }
     std::uint64_t budget =
         ( timeout_ms < 0 ? 5000u : static_cast<std::uint32_t>( timeout_ms ) );
-    const std::uint64_t start = pal::now_ms();
-    while ( I.qos->pending_total() > 0 )
+    const std::uint64_t start = pal::nowMs();
+    while ( I.qos->pendingTotal() > 0 )
     {
-        if ( pal::now_ms() - start >= budget )
+        if ( pal::nowMs() - start >= budget )
         {
-            return I.qos->pending_total() == 0;
+            return I.qos->pendingTotal() == 0;
         }
-        pal::sleep_ms( 2 );
+        pal::sleepMs( 2 );
     }
     return true;
 }
@@ -2281,18 +2281,18 @@ NodeStats CoreBackend::stats() const
     s.host_id = pimpl_->ctx.host_id;
     if ( pimpl_->tcp )
     {
-        s.tcp_sent = pimpl_->tcp->sent_frames();
-        s.tcp_recv = pimpl_->tcp->recv_frames();
+        s.tcp_sent = pimpl_->tcp->sentFrames();
+        s.tcp_recv = pimpl_->tcp->recvFrames();
     }
     if ( pimpl_->udp )
     {
-        s.udp_sent = pimpl_->udp->sent_frames();
-        s.udp_recv = pimpl_->udp->recv_frames();
+        s.udp_sent = pimpl_->udp->sentFrames();
+        s.udp_recv = pimpl_->udp->recvFrames();
     }
     if ( pimpl_->ipc )
     {
-        s.ipc_sent = pimpl_->ipc->sent_frames();
-        s.ipc_recv = pimpl_->ipc->recv_frames();
+        s.ipc_sent = pimpl_->ipc->sentFrames();
+        s.ipc_recv = pimpl_->ipc->recvFrames();
     }
     if ( pimpl_->shm )
     {
@@ -2301,27 +2301,27 @@ NodeStats CoreBackend::stats() const
     }
     if ( pimpl_->router )
     {
-        s.net_dropped = pimpl_->router->dup_dropped();
+        s.net_dropped = pimpl_->router->dupDropped();
     }
     // QoS 队列丢帧（深度/截止/寿命/无对端）计入网络丢帧总数（DESIGN §13）。
     if ( pimpl_->qos )
     {
-        auto qs = pimpl_->qos->snapshot_stats();
+        auto qs = pimpl_->qos->snapshotStats();
         s.net_dropped += qs.dropped_depth + qs.dropped_deadline
                          + qs.dropped_lifespan + qs.dropped_no_peer + qs.failed;
     }
-    s.peers_connected = static_cast<std::uint64_t>( pimpl_->peer_count() );
+    s.peers_connected = static_cast<std::uint64_t>( pimpl_->peerCount() );
     // 主题级指标（DESIGN §3.3）：Router 聚合的逐主题 published/received/
     // dropped/dedup_dropped。reassemble_timeouts 在订阅端重组器内（mw 层），
-    // 经 Subscriber::chunked_dropped_frames() 查询，此处不重复计数。
+    // 经 Subscriber::chunkedDroppedFrames() 查询，此处不重复计数。
     if ( pimpl_->router )
     {
-        s.topics = pimpl_->router->topic_stats();
+        s.topics = pimpl_->router->topicStats();
     }
     return s;
 }
 
-std::vector<LocalNodeInfo> CoreBackend::local_nodes() const
+std::vector<LocalNodeInfo> CoreBackend::localNodes() const
 {
     std::vector<LocalNodeInfo> out;
     std::unordered_map<std::string, std::size_t> index;
@@ -2341,7 +2341,7 @@ std::vector<LocalNodeInfo> CoreBackend::local_nodes() const
     // 合并本机全局注册表（M4）：补充尚未建连的同机节点，并回填 name/pid/心跳。
     if ( pimpl_->registry && pimpl_->registry->active() )
     {
-        for ( auto& rn : pimpl_->registry->list_alive() )
+        for ( auto& rn : pimpl_->registry->listAlive() )
         {
             auto it = index.find( rn.node_id );
             if ( it == index.end() )
@@ -2372,7 +2372,7 @@ std::vector<LocalNodeInfo> CoreBackend::local_nodes() const
 }
 
 // ---- 内部接口 ----
-bool CoreBackend::route_publish( const std::string& topic,
+bool CoreBackend::routePublish( const std::string& topic,
                                  const void* data,
                                  std::size_t size )
 {
@@ -2381,34 +2381,34 @@ bool CoreBackend::route_publish( const std::string& topic,
         return false;
     }
     // 发布层 ACL（DESIGN §12 生效点 4）：本机发布前校验 topic 允许发布。
-    if ( !pimpl_->acl.allow_topic( topic ) )
+    if ( !pimpl_->acl.allowTopic( topic ) )
     {
         YYMW_CORE_LOG( 1, "acl: publish to '%s' denied", topic.c_str() );
-        pimpl_->router->note_dropped( topic, 1 );
+        pimpl_->router->noteDropped( topic, 1 );
         return false;
     }
-    pimpl_->router->route_publish( topic, data, size );
+    pimpl_->router->routePublish( topic, data, size );
     return true;
 }
 
-bool CoreBackend::route_publish_shm( const std::string& topic, ShmBuffer& buf )
+bool CoreBackend::routePublishShm( const std::string& topic, ShmBuffer& buf )
 {
     if ( !pimpl_->router || !pimpl_->shm )
     {
         return false;
     }
     // 发布层 ACL（DESIGN §12 生效点 4；同机 SHM 路径同样过 ACL，不能绕过）。
-    if ( !pimpl_->acl.allow_topic( topic ) )
+    if ( !pimpl_->acl.allowTopic( topic ) )
     {
         YYMW_CORE_LOG( 1, "acl: shm publish to '%s' denied", topic.c_str() );
-        pimpl_->router->note_dropped( topic, 1 );
+        pimpl_->router->noteDropped( topic, 1 );
         return false;
     }
-    pimpl_->router->note_shm_published( topic );
-    return pimpl_->route_publish_shm( topic, buf );
+    pimpl_->router->noteShmPublished( topic );
+    return pimpl_->routePublishShm( topic, buf );
 }
 
-std::uint64_t CoreBackend::register_subscriber(
+std::uint64_t CoreBackend::registerSubscriber(
     const std::string& pattern,
     std::uint8_t reliability,
     std::uint8_t transports,
@@ -2422,16 +2422,16 @@ std::uint64_t CoreBackend::register_subscriber(
     q.transports  = transports;
     q.priority    = priority;
     q.deadline_ms = deadline_ms;
-    auto lane     = pimpl_->exec.make_lane();
+    auto lane     = pimpl_->exec.makeLane();
     std::uint64_t id =
-        pimpl_->reg.add_local( pattern, q, std::move( handler ), lane );
-    pimpl_->broadcast_sub( pattern, q );
-    pimpl_->sync_registry_topics();  // 同机零配置自动建连数据源（DESIGN_OPT
+        pimpl_->reg.addLocal( pattern, q, std::move( handler ), lane );
+    pimpl_->broadcastSub( pattern, q );
+    pimpl_->syncRegistryTopics();  // 同机零配置自动建连数据源（DESIGN_OPT
                                      // §3.0）
     return id;
 }
 
-void CoreBackend::unregister_subscriber( std::uint64_t id,
+void CoreBackend::unregisterSubscriber( std::uint64_t id,
                                          const std::string& pattern )
 {
     // backend shutdown 后组件残留的注销调用 → 无害 no-op（mw shutdown
@@ -2440,22 +2440,22 @@ void CoreBackend::unregister_subscriber( std::uint64_t id,
     {
         return;
     }
-    pimpl_->reg.remove_local( id );
-    pimpl_->broadcast_unsub( pattern );
-    pimpl_->sync_registry_topics();
+    pimpl_->reg.removeLocal( id );
+    pimpl_->broadcastUnsub( pattern );
+    pimpl_->syncRegistryTopics();
 }
 
-std::uint16_t CoreBackend::listen_port() const
+std::uint16_t CoreBackend::listenPort() const
 {
-    return pimpl_->tcp ? pimpl_->tcp->listen_port() : 0;
+    return pimpl_->tcp ? pimpl_->tcp->listenPort() : 0;
 }
 
-bool CoreBackend::has_remote_subscriber( const std::string& topic )
+bool CoreBackend::hasRemoteSubscriber( const std::string& topic )
 {
-    return !pimpl_->reg.peers_matching( topic ).empty();
+    return !pimpl_->reg.peersMatching( topic ).empty();
 }
 
-bool CoreBackend::has_remote_service( const std::string& service )
+bool CoreBackend::hasRemoteService( const std::string& service )
 {
     auto& I = *pimpl_;
     std::lock_guard<std::mutex> lk( I.rpc_m );
@@ -2463,7 +2463,7 @@ bool CoreBackend::has_remote_service( const std::string& service )
     return it != I.rpc_remote_svcs.end() && !it->second.empty();
 }
 
-std::unique_ptr<IBackendManager> create_core_backend( const Config& config )
+std::unique_ptr<IBackendManager> createCoreBackend( const Config& config )
 {
     return std::make_unique<CoreBackend>( config );
 }

@@ -25,7 +25,7 @@ Registry& Registry::instance()
     return registry;
 }
 
-void Registry::register_provider( ProviderPtr provider )
+void Registry::registerProvider( ProviderPtr provider )
 {
     if ( !provider )
     {
@@ -36,7 +36,7 @@ void Registry::register_provider( ProviderPtr provider )
     providers_[ key ] = std::move( provider );
 }
 
-void Registry::register_attacher( AttacherPtr attacher )
+void Registry::registerAttacher( AttacherPtr attacher )
 {
     if ( !attacher )
     {
@@ -47,13 +47,13 @@ void Registry::register_attacher( AttacherPtr attacher )
     attachers_[ key ] = std::move( attacher );
 }
 
-void Registry::unregister_provider( Protocol protocol )
+void Registry::unregisterProvider( Protocol protocol )
 {
     std::lock_guard<std::mutex> lk( mutex_ );
     providers_.erase( static_cast<std::uint32_t>( protocol ) );
 }
 
-void Registry::unregister_attacher( Protocol protocol )
+void Registry::unregisterAttacher( Protocol protocol )
 {
     std::lock_guard<std::mutex> lk( mutex_ );
     attachers_.erase( static_cast<std::uint32_t>( protocol ) );
@@ -73,14 +73,14 @@ Attacher* Registry::attacher( Protocol protocol ) const
     return it == attachers_.end() ? nullptr : it->second.get();
 }
 
-ProviderPtr Registry::provider_shared( Protocol protocol ) const
+ProviderPtr Registry::providerShared( Protocol protocol ) const
 {
     std::lock_guard<std::mutex> lk( mutex_ );
     const auto it = providers_.find( static_cast<std::uint32_t>( protocol ) );
     return it == providers_.end() ? nullptr : it->second;
 }
 
-AttacherPtr Registry::attacher_shared( Protocol protocol ) const
+AttacherPtr Registry::attacherShared( Protocol protocol ) const
 {
     std::lock_guard<std::mutex> lk( mutex_ );
     const auto it = attachers_.find( static_cast<std::uint32_t>( protocol ) );
@@ -112,15 +112,15 @@ bool Registry::bootstrap( const ProviderConfig& cfg, std::string* err )
 #if YYMW_PLATFORM_WINDOWS
     // Win32 命名映射对象：同一会话内按名字 attach，无需 fd 传递
     {
-        auto provider = make_win32_provider();
+        auto provider = makeWin32Provider();
         if ( !provider || !provider->init( cfg, err ) )
         {
             ok = false;
         }
         else
         {
-            register_provider( std::move( provider ) );
-            register_attacher( make_win32_attacher() );
+            registerProvider( std::move( provider ) );
+            registerAttacher( makeWin32Attacher() );
         }
     }
 #endif
@@ -129,15 +129,15 @@ bool Registry::bootstrap( const ProviderConfig& cfg, std::string* err )
     // POSIX shm：Linux/macOS 有 shm_open；Android 的 NDK 不暴露该接口，
     // 只注册 ashmem/memfd provider；QNX 走下方专用分支。
     {
-        auto provider = make_posix_provider();
+        auto provider = makePosixProvider();
         if ( !provider || !provider->init( cfg, err ) )
         {
             ok = false;
         }
         else
         {
-            register_provider( std::move( provider ) );
-            register_attacher( make_posix_attacher() );
+            registerProvider( std::move( provider ) );
+            registerAttacher( makePosixAttacher() );
         }
     }
 #endif
@@ -145,15 +145,15 @@ bool Registry::bootstrap( const ProviderConfig& cfg, std::string* err )
 #if YYMW_PLATFORM_QNX
     // QNX POSIX shm（/dev/shmem），协议号 QnxPosix
     {
-        auto provider = make_qnx_posix_provider();
+        auto provider = makeQnxPosixProvider();
         if ( !provider || !provider->init( cfg, err ) )
         {
             ok = false;
         }
         else
         {
-            register_provider( std::move( provider ) );
-            register_attacher( make_qnx_posix_attacher() );
+            registerProvider( std::move( provider ) );
+            registerAttacher( makeQnxPosixAttacher() );
         }
     }
 
@@ -171,7 +171,7 @@ bool Registry::bootstrap( const ProviderConfig& cfg, std::string* err )
             const char* path            = ::getenv( "YYMW_QNX_TYPED_MEM_PATH" );
             typed_cfg.device = path != nullptr ? path
                                                : "/dev/mem/ram/contig-64M";
-            auto provider    = make_qnx_typed_provider();
+            auto provider    = makeQnxTypedProvider();
             if ( !provider || !provider->init( typed_cfg, err ) )
             {
                 // typed mem 属可选能力，失败不阻塞整体初始化
@@ -179,8 +179,8 @@ bool Registry::bootstrap( const ProviderConfig& cfg, std::string* err )
             }
             else
             {
-                register_provider( std::move( provider ) );
-                register_attacher( make_qnx_typed_attacher() );
+                registerProvider( std::move( provider ) );
+                registerAttacher( makeQnxTypedAttacher() );
             }
         }
     }
@@ -191,30 +191,30 @@ bool Registry::bootstrap( const ProviderConfig& cfg, std::string* err )
     // dmabuf（dma-heap）：Linux 内核机制，Android 同样可用。
     // init 只创建 fd 通道、不触碰堆节点，设备无 dma-heap 时也不阻塞。
     {
-        auto provider = make_dmabuf_provider();
+        auto provider = makeDmabufProvider();
         if ( !provider || !provider->init( cfg, err ) )
         {
             ok = false;
         }
         else
         {
-            register_provider( std::move( provider ) );
-            register_attacher( make_dmabuf_attacher() );
+            registerProvider( std::move( provider ) );
+            registerAttacher( makeDmabufAttacher() );
         }
     }
 #endif
 
 #if YYMW_PLATFORM_ANDROID
     {
-        auto provider = make_ashmem_provider();
+        auto provider = makeAshmemProvider();
         if ( !provider || !provider->init( cfg, err ) )
         {
             ok = false;
         }
         else
         {
-            register_provider( std::move( provider ) );
-            register_attacher( make_ashmem_attacher() );
+            registerProvider( std::move( provider ) );
+            registerAttacher( makeAshmemAttacher() );
         }
     }
 #endif

@@ -29,7 +29,7 @@ using namespace std::chrono_literals;
 static constexpr std::uint16_t kPort = 17620;
 static constexpr std::size_t kFrame = 1ull << 20;  // 1MB 视频帧
 
-static std::string make_frame(std::size_t n, std::uint8_t seq)
+static std::string makeFrame(std::size_t n, std::uint8_t seq)
 {
     std::string s(n, '\0');
     for (std::size_t i = 0; i < n; ++i) {
@@ -62,7 +62,7 @@ struct Collector
 TEST_CASE( "pubsub fanout: same-host SHM + cross-host TCP per-subscriber routing" )
 {
     // ---- P：发布者（同机 SHM 数据面开启）----
-    yymw::Config cp = yymw::Config::create_default();
+    yymw::Config cp = yymw::Config::createDefault();
     cp.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cp.node_name = "fan-P";
     cp.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
@@ -78,7 +78,7 @@ TEST_CASE( "pubsub fanout: same-host SHM + cross-host TCP per-subscriber routing
     yymw::CoreBackend* rp = beP.get();
     auto P = std::make_unique<yymw::Middleware>(std::move(beP));
     CHECK(P->initialize(cp));
-    CHECK(rp->effective_shm_mode() == yymw::ShmMode::External);
+    CHECK(rp->effectiveShmMode() == yymw::ShmMode::External);
 
     // ---- L：同机订阅者（host_id 相同、SHM 能力开启 → 应走 SHM 描述符）----
     yymw::Config cl = cp;
@@ -89,7 +89,7 @@ TEST_CASE( "pubsub fanout: same-host SHM + cross-host TCP per-subscriber routing
     CHECK(L->initialize(cl));
 
     // ---- R：异机模拟（host_id 显式不同、SHM 关 → 应走网络拷贝）----
-    yymw::Config cr = yymw::Config::create_default();
+    yymw::Config cr = yymw::Config::createDefault();
     cr.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cr.node_name = "fan-R";
     cr.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
@@ -99,17 +99,17 @@ TEST_CASE( "pubsub fanout: same-host SHM + cross-host TCP per-subscriber routing
     CHECK(R->initialize(cr));
 
     Collector colL, colR;
-    auto subL = L->create_subscriber("cam/yuv", [&](const yymw::Message& m) { colL(m); });
-    auto subR = R->create_subscriber("cam/yuv", [&](const yymw::Message& m) { colR(m); });
+    auto subL = L->createSubscriber("cam/yuv", [&](const yymw::Message& m) { colL(m); });
+    auto subR = R->createSubscriber("cam/yuv", [&](const yymw::Message& m) { colR(m); });
     CHECK(subL != nullptr);
     CHECK(subR != nullptr);
-    auto pub = P->create_publisher("cam/yuv");
+    auto pub = P->createPublisher("cam/yuv");
     CHECK(pub != nullptr);
 
     // 等两个订阅者的 SUB 都传播到发布端
     bool both = false;
     for (int i = 0; i < 300 && !both; ++i) {
-        both = rp->has_remote_subscriber("cam/yuv");
+        both = rp->hasRemoteSubscriber("cam/yuv");
         std::this_thread::sleep_for(10ms);
     }
     // has_remote_subscriber 只要有任一远端命中即 true；再等 200ms 让第二个 SUB 到达
@@ -121,8 +121,8 @@ TEST_CASE( "pubsub fanout: same-host SHM + cross-host TCP per-subscriber routing
     for (int i = 0; i < N; ++i) {
         auto buf = pub->borrow(kFrame);
         CHECK(buf.valid());
-        CHECK(buf.is_shm());
-        std::string want = make_frame(kFrame, static_cast<std::uint8_t>(i));
+        CHECK(buf.isShm());
+        std::string want = makeFrame(kFrame, static_cast<std::uint8_t>(i));
         std::memcpy(buf.data(), want.data(), kFrame);
         CHECK(pub->publish(std::move(buf)));
         std::this_thread::sleep_for(120ms);  // 留出 attach/释放/复用窗口
@@ -135,7 +135,7 @@ TEST_CASE( "pubsub fanout: same-host SHM + cross-host TCP per-subscriber routing
     CHECK(colL.got.size() == static_cast<std::size_t>(N));
     for (int i = 0; i < N; ++i) {
         CHECK(colL.transports[static_cast<std::size_t>(i)] == "shm");
-        CHECK(colL.got[static_cast<std::size_t>(i)] == make_frame(kFrame, static_cast<std::uint8_t>(i)));
+        CHECK(colL.got[static_cast<std::size_t>(i)] == makeFrame(kFrame, static_cast<std::uint8_t>(i)));
     }
 
     // 异机订阅者：全部经 TCP 网络拷贝到达（fallback_copy）
@@ -143,7 +143,7 @@ TEST_CASE( "pubsub fanout: same-host SHM + cross-host TCP per-subscriber routing
     CHECK(colR.got.size() == static_cast<std::size_t>(N));
     for (int i = 0; i < N; ++i) {
         CHECK(colR.transports[static_cast<std::size_t>(i)] == "tcp");
-        CHECK(colR.got[static_cast<std::size_t>(i)] == make_frame(kFrame, static_cast<std::uint8_t>(i)));
+        CHECK(colR.got[static_cast<std::size_t>(i)] == makeFrame(kFrame, static_cast<std::uint8_t>(i)));
     }
 
     // 指标：发布端 shm_published、同机订阅端 shm_received 覆盖；异机端走 tcp。

@@ -70,7 +70,7 @@ bool wait_until(const std::function<bool()>& pred, int timeout_ms)
 TEST_CASE( "pubsub be e2e: best-effort topic routes via datagram channel" )
 {
     // A：监听端（发布者），全局默认 QoS 置 BestEffort → DATA 走 UDP
-    yymw::Config ca = yymw::Config::create_default();
+    yymw::Config ca = yymw::Config::createDefault();
     ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     ca.node_name = "be-node-A";
     ca.listen_endpoint = "tcp/127.0.0.1:0";
@@ -79,12 +79,12 @@ TEST_CASE( "pubsub be e2e: best-effort topic routes via datagram channel" )
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    CHECK(wait_until([&] { return ra->listen_port() != 0; }, 2000));
-    const std::uint16_t portA = ra->listen_port();
+    CHECK(wait_until([&] { return ra->listenPort() != 0; }, 2000));
+    const std::uint16_t portA = ra->listenPort();
     CHECK(portA != 0);
 
     // B：连接端（订阅者）
-    yymw::Config cb = yymw::Config::create_default();
+    yymw::Config cb = yymw::Config::createDefault();
     cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cb.node_name = "be-node-B";
     cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA);
@@ -94,13 +94,13 @@ TEST_CASE( "pubsub be e2e: best-effort topic routes via datagram channel" )
     CHECK(B.initialize(cb));
 
     Collector col;
-    auto sub = B.create_subscriber("be/topic", [&col](const yymw::Message& m) { col(m); });
+    auto sub = B.createSubscriber("be/topic", [&col](const yymw::Message& m) { col(m); });
     CHECK(sub != nullptr);
-    auto pub = A.create_publisher("be/topic");
+    auto pub = A.createPublisher("be/topic");
     CHECK(pub != nullptr);
 
     // 等待建连 + B 的订阅通告传播到 A（SUB 帧）——此时 HELLO 已交换，UDP 对端登记完成
-    CHECK(wait_until([&] { return ra->has_remote_subscriber("be/topic"); }, 3000));
+    CHECK(wait_until([&] { return ra->hasRemoteSubscriber("be/topic"); }, 3000));
 
     const int N = 40;
     for (int i = 0; i < N; ++i) {

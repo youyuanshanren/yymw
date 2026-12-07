@@ -24,7 +24,7 @@ namespace yymw {
 namespace core {
 namespace {
 
-bool ipv4_to_u32( const std::string& ip, std::uint32_t& out )
+bool ipv4ToU32( const std::string& ip, std::uint32_t& out )
 {
     in_addr a {};
     if ( ::inet_pton( AF_INET, ip.c_str(), &a ) != 1 )
@@ -45,7 +45,7 @@ void AclEngine::configure( const AclConfig& cfg )
     has_topic_ = !cfg_.allow_topics.empty() || !cfg_.deny_topics.empty();
 }
 
-bool AclEngine::wildcard_match( const std::string& pattern,
+bool AclEngine::wildcardMatch( const std::string& pattern,
                                 const std::string& text )
 {
     // 支持 '*' 匹配任意字符序列（含空）；用于节点名维度（如 "camera-*"）。
@@ -82,10 +82,10 @@ bool AclEngine::wildcard_match( const std::string& pattern,
     return *p == '\0';
 }
 
-bool AclEngine::ip_in_cidr( const std::string& ip, const std::string& cidr )
+bool AclEngine::ipInCidr( const std::string& ip, const std::string& cidr )
 {
     std::uint32_t ipv = 0;
-    if ( !ipv4_to_u32( ip, ipv ) )
+    if ( !ipv4ToU32( ip, ipv ) )
     {
         return false;
     }
@@ -102,7 +102,7 @@ bool AclEngine::ip_in_cidr( const std::string& ip, const std::string& cidr )
         }
     }
     std::uint32_t net = 0;
-    if ( !ipv4_to_u32( base, net ) )
+    if ( !ipv4ToU32( base, net ) )
     {
         return false;
     }
@@ -114,12 +114,12 @@ bool AclEngine::ip_in_cidr( const std::string& ip, const std::string& cidr )
     return ( ipv & mask ) == ( net & mask );
 }
 
-bool AclEngine::allow_node( const std::string& name ) const
+bool AclEngine::allowNode( const std::string& name ) const
 {
     // deny 优先
     for ( auto& d : cfg_.deny_nodes )
     {
-        if ( wildcard_match( d, name ) )
+        if ( wildcardMatch( d, name ) )
         {
             return false;
         }
@@ -128,7 +128,7 @@ bool AclEngine::allow_node( const std::string& name ) const
     {
         for ( auto& a : cfg_.allow_nodes )
         {
-            if ( wildcard_match( a, name ) )
+            if ( wildcardMatch( a, name ) )
             {
                 return true;
             }
@@ -138,11 +138,11 @@ bool AclEngine::allow_node( const std::string& name ) const
     return true;
 }
 
-bool AclEngine::allow_peer_ip( const std::string& ip ) const
+bool AclEngine::allowPeerIp( const std::string& ip ) const
 {
     for ( auto& d : cfg_.deny_cidrs )
     {
-        if ( ip_in_cidr( ip, d ) )
+        if ( ipInCidr( ip, d ) )
         {
             return false;
         }
@@ -151,7 +151,7 @@ bool AclEngine::allow_peer_ip( const std::string& ip ) const
     {
         for ( auto& a : cfg_.allow_cidrs )
         {
-            if ( ip_in_cidr( ip, a ) )
+            if ( ipInCidr( ip, a ) )
             {
                 return true;
             }
@@ -161,7 +161,7 @@ bool AclEngine::allow_peer_ip( const std::string& ip ) const
     return true;
 }
 
-bool AclEngine::allow_topic( const std::string& topic ) const
+bool AclEngine::allowTopic( const std::string& topic ) const
 {
     for ( auto& d : cfg_.deny_topics )
     {
@@ -184,10 +184,10 @@ bool AclEngine::allow_topic( const std::string& topic ) const
     return true;
 }
 
-bool AclEngine::allow_peer( const std::string& name,
+bool AclEngine::allowPeer( const std::string& name,
                             const std::string& ip ) const
 {
-    return allow_node( name ) && allow_peer_ip( ip );
+    return allowNode( name ) && allowPeerIp( ip );
 }
 
 }  // namespace core

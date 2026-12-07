@@ -48,8 +48,8 @@ TEST_CASE( "crash reap: subscriber crash recovers slot reference" )
 
     std::string err;
     CHECK(Registry::instance().bootstrap(raw_cfg, &err));
-    auto raw_provider = Registry::instance().provider_shared(kProto);
-    auto raw_attacher = Registry::instance().attacher_shared(kProto);
+    auto raw_provider = Registry::instance().providerShared(kProto);
+    auto raw_attacher = Registry::instance().attacherShared(kProto);
     CHECK(raw_provider != nullptr);
     CHECK(raw_attacher != nullptr);
 

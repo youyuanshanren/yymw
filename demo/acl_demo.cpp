@@ -33,9 +33,9 @@ int main()
     {
         AclEngine e;
         CHECK(e.empty());
-        CHECK(e.allow_node("anything"));
-        CHECK(e.allow_peer_ip("10.0.0.1"));
-        CHECK(e.allow_topic("a/b/c"));
+        CHECK(e.allowNode("anything"));
+        CHECK(e.allowPeerIp("10.0.0.1"));
+        CHECK(e.allowTopic("a/b/c"));
     }
 
     // ---- 节点名维度：allow 非空默认拒绝 + deny 优先 + 尾部 * 通配 ----
@@ -44,10 +44,10 @@ int main()
         c.allow_nodes = {"camera-*", "display-0"};
         c.deny_nodes = {"camera-bad"};
         AclEngine e(c);
-        CHECK(e.allow_node("camera-front"));  // 命中 allow 通配
-        CHECK(e.allow_node("display-0"));     // 命中精确
-        CHECK(!e.allow_node("radar1"));       // allow 非空且未命中 → 拒绝
-        CHECK(!e.allow_node("camera-bad"));   // deny 优先于 allow 通配
+        CHECK(e.allowNode("camera-front"));  // 命中 allow 通配
+        CHECK(e.allowNode("display-0"));     // 命中精确
+        CHECK(!e.allowNode("radar1"));       // allow 非空且未命中 → 拒绝
+        CHECK(!e.allowNode("camera-bad"));   // deny 优先于 allow 通配
     }
 
     // ---- 仅 deny：名单外仍放行 ----
@@ -55,24 +55,24 @@ int main()
         AclConfig c;
         c.deny_nodes = {"evil"};
         AclEngine e(c);
-        CHECK(!e.allow_node("evil"));
-        CHECK(e.allow_node("good"));
+        CHECK(!e.allowNode("evil"));
+        CHECK(e.allowNode("good"));
     }
 
     // ---- IP / CIDR 维度 ----
-    CHECK(AclEngine::ip_in_cidr("192.168.42.50", "192.168.42.0/24"));
-    CHECK(AclEngine::ip_in_cidr("192.168.42.50", "192.168.42.0/25"));    // 50 < 128
-    CHECK(!AclEngine::ip_in_cidr("192.168.42.200", "192.168.42.0/25"));  // 200 >= 128
-    CHECK(AclEngine::ip_in_cidr("10.0.0.7", "10.0.0.7"));                // 无 / 视为 /32
-    CHECK(AclEngine::ip_in_cidr("172.16.5.5", "0.0.0.0/0"));             // 全网
+    CHECK(AclEngine::ipInCidr("192.168.42.50", "192.168.42.0/24"));
+    CHECK(AclEngine::ipInCidr("192.168.42.50", "192.168.42.0/25"));    // 50 < 128
+    CHECK(!AclEngine::ipInCidr("192.168.42.200", "192.168.42.0/25"));  // 200 >= 128
+    CHECK(AclEngine::ipInCidr("10.0.0.7", "10.0.0.7"));                // 无 / 视为 /32
+    CHECK(AclEngine::ipInCidr("172.16.5.5", "0.0.0.0/0"));             // 全网
     {
         AclConfig c;
         c.allow_cidrs = {"192.168.42.0/24"};
         c.deny_cidrs = {"192.168.42.99"};
         AclEngine e(c);
-        CHECK(e.allow_peer_ip("192.168.42.10"));
-        CHECK(!e.allow_peer_ip("10.0.0.1"));       // allow 未命中
-        CHECK(!e.allow_peer_ip("192.168.42.99"));  // deny 优先
+        CHECK(e.allowPeerIp("192.168.42.10"));
+        CHECK(!e.allowPeerIp("10.0.0.1"));       // allow 未命中
+        CHECK(!e.allowPeerIp("192.168.42.99"));  // deny 优先
     }
 
     // ---- topic 维度：通配表达式 + deny 优先 ----
@@ -81,35 +81,35 @@ int main()
         c.allow_topics = {"sensor/**"};
         c.deny_topics = {"sensor/secret/**"};
         AclEngine e(c);
-        CHECK(e.allow_topic("sensor/temp/1"));
-        CHECK(e.allow_topic("sensor/temp/nested/2"));  // ** 任意层
-        CHECK(!e.allow_topic("actuator/move"));        // allow 未命中
-        CHECK(!e.allow_topic("sensor/secret/key"));    // deny 优先
+        CHECK(e.allowTopic("sensor/temp/1"));
+        CHECK(e.allowTopic("sensor/temp/nested/2"));  // ** 任意层
+        CHECK(!e.allowTopic("actuator/move"));        // allow 未命中
+        CHECK(!e.allowTopic("sensor/secret/key"));    // deny 优先
     }
 
     // =================================================================
     // Part2：运行时接入（Middleware 公开 API，同进程即可观察）
     // =================================================================
-    yymw::Config cfg = yymw::Config::create_default();
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.node_name = "acl-runtime";
     cfg.acl.deny_topics = {"secret/**"};
     auto mw = std::make_unique<yymw::Middleware>();
     CHECK(mw->initialize(cfg));
 
-    // 订阅层：deny pattern → create_subscriber 返回 nullptr
-    CHECK(mw->create_subscriber("secret/**", [](const yymw::Message&) {}) == nullptr);
-    CHECK(mw->create_subscriber("open/**", [](const yymw::Message&) {}) != nullptr);
+    // 订阅层：deny pattern → createSubscriber 返回 nullptr
+    CHECK(mw->createSubscriber("secret/**", [](const yymw::Message&) {}) == nullptr);
+    CHECK(mw->createSubscriber("open/**", [](const yymw::Message&) {}) != nullptr);
 
     // 发布层：deny topic → publish 返回 false；allow topic → true
-    auto pub_bad = mw->create_publisher("secret/key");
-    auto pub_ok = mw->create_publisher("open/evt");
+    auto pub_bad = mw->createPublisher("secret/key");
+    auto pub_ok = mw->createPublisher("open/evt");
     CHECK(pub_bad != nullptr && pub_ok != nullptr);
     CHECK(!pub_bad->publish("denied"));
     CHECK(pub_ok->publish("allowed"));
 
     // RPC：deny service → create_rpc_server 返回 nullptr
-    CHECK(mw->create_rpc_server("secret/api", [](const std::string& r) { return r; }) == nullptr);
-    CHECK(mw->create_rpc_server("open/api", [](const std::string& r) { return r; }) != nullptr);
+    CHECK(mw->createRpcServer("secret/api", [](const std::string& r) { return r; }) == nullptr);
+    CHECK(mw->createRpcServer("open/api", [](const std::string& r) { return r; }) != nullptr);
 
     pub_bad->shutdown();
     pub_ok->shutdown();

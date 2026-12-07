@@ -21,12 +21,12 @@ TEST_CASE( "frame codec: basic round-trip" )
     in.topic = "sensor/temp";
     in.payload = std::string( "hello yymw core backend" );
 
-    std::string bytes = encode_frame( in );
+    std::string bytes = encodeFrame( in );
     CHECK( bytes.size() == kFrameHeaderSize + in.topic.size() + in.payload.size() );
 
     Frame out;
     std::size_t consumed = 0;
-    CHECK( decode_frame( bytes.data(), bytes.size(), maxf, out, consumed ) == DecodeStatus::Ok );
+    CHECK( decodeFrame( bytes.data(), bytes.size(), maxf, out, consumed ) == DecodeStatus::Ok );
     CHECK( consumed == bytes.size() );
     CHECK( out.type == in.type );
     CHECK( out.flags == in.flags );
@@ -38,9 +38,9 @@ TEST_CASE( "frame codec: basic round-trip" )
     // 空 topic / 空 payload
     Frame e;
     e.type = MSG_PING;
-    std::string eb = encode_frame( e );
+    std::string eb = encodeFrame( e );
     Frame eo;
-    CHECK( decode_frame( eb.data(), eb.size(), maxf, eo, consumed ) == DecodeStatus::Ok );
+    CHECK( decodeFrame( eb.data(), eb.size(), maxf, eo, consumed ) == DecodeStatus::Ok );
     CHECK( eo.type == MSG_PING );
     CHECK( eo.topic.empty() );
     CHECK( eo.payload.empty() );
@@ -61,41 +61,41 @@ TEST_CASE( "frame codec: needmore / crc / magic / malformed length" )
         f.type = MSG_DATA;
         f.topic = "a/b";
         f.payload = std::string( 100, 'x' );
-        std::string b = encode_frame( f );
+        std::string b = encodeFrame( f );
         Frame o;
         std::size_t consumed = 0;
-        CHECK( decode_frame( b.data(), b.size() - 1, maxf, o, consumed ) == DecodeStatus::NeedMore );
+        CHECK( decodeFrame( b.data(), b.size() - 1, maxf, o, consumed ) == DecodeStatus::NeedMore );
         CHECK( consumed == 0 );
     }
 
     // CRC 损坏被拒
     {
-        std::string b = encode_frame( in );
+        std::string b = encodeFrame( in );
         b[b.size() - 1] = static_cast<char>( b[b.size() - 1] ^ 0xFF );
         Frame o;
         std::size_t consumed = 0;
-        CHECK( decode_frame( b.data(), b.size(), maxf, o, consumed ) == DecodeStatus::Bad );
+        CHECK( decodeFrame( b.data(), b.size(), maxf, o, consumed ) == DecodeStatus::Bad );
     }
 
     // magic 损坏被拒
     {
-        std::string b = encode_frame( in );
+        std::string b = encodeFrame( in );
         b[0] = static_cast<char>( b[0] ^ 0x55 );
         Frame o;
         std::size_t consumed = 0;
-        CHECK( decode_frame( b.data(), b.size(), maxf, o, consumed ) == DecodeStatus::Bad );
+        CHECK( decodeFrame( b.data(), b.size(), maxf, o, consumed ) == DecodeStatus::Bad );
     }
 
     // 畸形长度头防护（超 max_frame → Bad，不撑爆内存）
     {
-        std::string b = encode_frame( in );
+        std::string b = encodeFrame( in );
         b[16] = static_cast<char>( 0xFF );
         b[17] = static_cast<char>( 0xFF );
         b[18] = static_cast<char>( 0xFF );
         b[19] = static_cast<char>( 0xFF );
         Frame o;
         std::size_t consumed = 0;
-        CHECK( decode_frame( b.data(), b.size(), maxf, o, consumed ) == DecodeStatus::Bad );
+        CHECK( decodeFrame( b.data(), b.size(), maxf, o, consumed ) == DecodeStatus::Bad );
     }
 }
 
@@ -108,17 +108,17 @@ TEST_CASE( "frame codec: two glued frames consumed one by one" )
     in.topic = "sensor/temp";
     in.payload = std::string( "hello yymw core backend" );
 
-    std::string s = encode_frame( in );
+    std::string s = encodeFrame( in );
     Frame in2 = in;
     in2.topic = "a/2";
     in2.payload = "second";
-    s += encode_frame( in2 );
+    s += encodeFrame( in2 );
     std::size_t off = 0;
     Frame a, bfr;
     std::size_t consumed = 0;
-    CHECK( decode_frame( s.data() + off, s.size() - off, maxf, a, consumed ) == DecodeStatus::Ok );
+    CHECK( decodeFrame( s.data() + off, s.size() - off, maxf, a, consumed ) == DecodeStatus::Ok );
     off += consumed;
-    CHECK( decode_frame( s.data() + off, s.size() - off, maxf, bfr, consumed ) == DecodeStatus::Ok );
+    CHECK( decodeFrame( s.data() + off, s.size() - off, maxf, bfr, consumed ) == DecodeStatus::Ok );
     CHECK( bfr.topic == "a/2" );
     CHECK( bfr.payload == "second" );
     off += consumed;
@@ -130,9 +130,9 @@ TEST_CASE( "frame codec: hello / sub / unsub / data payload round-trips" )
     // HELLO 载荷往返
     {
         std::string uuid = Uuid::random().hex();
-        std::string p = encode_hello( "node-A", uuid, "host-1", kCapShm | kCapMcast, "tcp/1.2.3.4:7447" );
+        std::string p = encodeHello( "node-A", uuid, "host-1", kCapShm | kCapMcast, "tcp/1.2.3.4:7447" );
         HelloInfo h;
-        CHECK( decode_hello( p, h ) );
+        CHECK( decodeHello( p, h ) );
         CHECK( h.name == "node-A" );
         CHECK( h.uuid_hex == uuid );
         CHECK( h.host_id == "host-1" );
@@ -142,9 +142,9 @@ TEST_CASE( "frame codec: hello / sub / unsub / data payload round-trips" )
 
     // SUB 载荷往返
     {
-        std::string p = encode_sub( "a/**/b", 1, kTransTcp | kTransUdp, 7, 500 );
+        std::string p = encodeSub( "a/**/b", 1, kTransTcp | kTransUdp, 7, 500 );
         SubInfo s;
-        CHECK( decode_sub( p, s ) );
+        CHECK( decodeSub( p, s ) );
         CHECK( s.pattern == "a/**/b" );
         CHECK( s.reliability == 1 );
         CHECK( s.transports == ( kTransTcp | kTransUdp ) );
@@ -155,7 +155,7 @@ TEST_CASE( "frame codec: hello / sub / unsub / data payload round-trips" )
     // UNSUB 往返
     {
         std::string pat;
-        CHECK( decode_unsub( encode_unsub( "x/y" ), pat ) );
+        CHECK( decodeUnsub( encodeUnsub( "x/y" ), pat ) );
         CHECK( pat == "x/y" );
     }
 
@@ -163,9 +163,9 @@ TEST_CASE( "frame codec: hello / sub / unsub / data payload round-trips" )
     {
         std::string uuid = Uuid::random().hex();
         std::string body = "sensor-payload-0123456789";
-        std::string p = encode_data_payload( uuid, body.data(), body.size() );
+        std::string p = encodeDataPayload( uuid, body.data(), body.size() );
         std::string src, got;
-        CHECK( split_data_payload( p, src, got ) );
+        CHECK( splitDataPayload( p, src, got ) );
         CHECK( src == uuid );
         CHECK( got == body );
     }

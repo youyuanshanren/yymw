@@ -19,7 +19,7 @@
 using namespace yymw;
 using namespace yymw::core;
 
-static std::string make_payload(std::size_t n)
+static std::string makePayload(std::size_t n)
 {
     std::string s;
     s.resize(n);
@@ -30,20 +30,20 @@ static std::string make_payload(std::size_t n)
 }
 
 // 发送一帧：src → dst
-static std::string build_data_frame(const std::string& src_uuid, const std::string& topic,
+static std::string buildDataFrame(const std::string& src_uuid, const std::string& topic,
                                     const std::string& body, std::uint64_t seq)
 {
     Frame f;
     f.type = MSG_DATA;
     f.seq = seq;
     f.topic = topic;
-    f.payload = encode_data_payload(src_uuid, body.data(), body.size());
-    return encode_frame(f);
+    f.payload = encodeDataPayload(src_uuid, body.data(), body.size());
+    return encodeFrame(f);
 }
 
 // 通用往返：在给定发送/接收 transport 上验证一帧被完整重组并回填内容
 template <typename SendT, typename RecvT>
-static bool run_roundtrip(Config& cfg, SendT& a, RecvT& b, const NodeContext& ctxA,
+static bool runRoundtrip(Config& cfg, SendT& a, RecvT& b, const NodeContext& ctxA,
                           const std::string& dst_node, std::size_t payload_size)
 {
     struct Cap
@@ -53,9 +53,9 @@ static bool run_roundtrip(Config& cfg, SendT& a, RecvT& b, const NodeContext& ct
         std::uint64_t seq = 0;
         bool got = false;
     } cap;
-    b.set_frame_sink([&](const std::string& node, Frame& f) {
+    b.setFrameSink([&](const std::string& node, Frame& f) {
         std::string src, body;
-        if (!split_data_payload(f.payload, src, body)) {
+        if (!splitDataPayload(f.payload, src, body)) {
             return;
         }
         std::lock_guard<std::mutex> lk(cap.m);
@@ -66,9 +66,9 @@ static bool run_roundtrip(Config& cfg, SendT& a, RecvT& b, const NodeContext& ct
         cap.got = true;
     });
 
-    const std::string payload = make_payload(payload_size);
-    const std::string bytes = build_data_frame(ctxA.uuid_hex, "sensor/big", payload, 42);
-    CHECK(a.send_to_node(dst_node, bytes));
+    const std::string payload = makePayload(payload_size);
+    const std::string bytes = buildDataFrame(ctxA.uuid_hex, "sensor/big", payload, 42);
+    CHECK(a.sendToNode(dst_node, bytes));
 
     // 轮询等待（recv 线程无 cv）
     bool ok = false;
@@ -90,7 +90,7 @@ static bool run_roundtrip(Config& cfg, SendT& a, RecvT& b, const NodeContext& ct
 
 TEST_CASE( "pubsub datagram e2e: UDP loopback round-trip" )
 {
-    Config cfg = Config::create_default();
+    Config cfg = Config::createDefault();
 
     // 两个独立节点身份
     NodeContext ctxA, ctxB;
@@ -101,17 +101,17 @@ TEST_CASE( "pubsub datagram e2e: UDP loopback round-trip" )
     DatagramTransport a(ctxA, DatagramTransport::Mode::Udp);
     DatagramTransport b(ctxB, DatagramTransport::Mode::Udp);
     std::uint16_t ap = 0, bp = 0;
-    CHECK(a.open_bind("127.0.0.1", 0, &ap));
-    CHECK(b.open_bind("127.0.0.1", 0, &bp));
+    CHECK(a.openBind("127.0.0.1", 0, &ap));
+    CHECK(b.openBind("127.0.0.1", 0, &bp));
     CHECK(bp > 0);
     // a 知道 b 的单播地址；b 侧身份由数据报头自动携带
-    a.add_peer(ctxB.uuid_hex, "127.0.0.1", bp);
+    a.addPeer(ctxB.uuid_hex, "127.0.0.1", bp);
 
     // 小帧
-    CHECK(run_roundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 100));
+    CHECK(runRoundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 100));
     // 大帧（多数据报，重组）
-    CHECK(run_roundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 20000));
-    CHECK(a.sent_frames() >= 2);
+    CHECK(runRoundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 20000));
+    CHECK(a.sentFrames() >= 2);
 
     a.shutdown();
     b.shutdown();
@@ -119,7 +119,7 @@ TEST_CASE( "pubsub datagram e2e: UDP loopback round-trip" )
 
 TEST_CASE( "pubsub datagram e2e: AF_UNIX IPC round-trip" )
 {
-    Config cfg = Config::create_default();
+    Config cfg = Config::createDefault();
 
     NodeContext ctxA, ctxB;
     ctxA.init(cfg);
@@ -132,11 +132,11 @@ TEST_CASE( "pubsub datagram e2e: AF_UNIX IPC round-trip" )
     CHECK(a.open("", &apath));
     CHECK(b.open("", &bpath));
     CHECK(!bpath.empty());
-    a.add_peer(ctxB.uuid_hex, b.bound_path());
+    a.addPeer(ctxB.uuid_hex, b.boundPath());
 
-    CHECK(run_roundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 500));
-    CHECK(run_roundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 40000));  // 跨多数据报重组
-    CHECK(a.sent_frames() >= 2);
+    CHECK(runRoundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 500));
+    CHECK(runRoundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 40000));  // 跨多数据报重组
+    CHECK(a.sentFrames() >= 2);
 
     a.shutdown();
     b.shutdown();
@@ -144,7 +144,7 @@ TEST_CASE( "pubsub datagram e2e: AF_UNIX IPC round-trip" )
 
 TEST_CASE( "pubsub datagram e2e: multicast loopback round-trip" )
 {
-    Config cfg = Config::create_default();
+    Config cfg = Config::createDefault();
 
     NodeContext ctxA, ctxB;
     ctxA.init(cfg);
@@ -158,14 +158,14 @@ TEST_CASE( "pubsub datagram e2e: multicast loopback round-trip" )
     DatagramTransport b(ctxB, DatagramTransport::Mode::Multicast);
     std::uint16_t ap = 0, bp = 0;
     // 组播不可用（无组播路由环境）则跳过，不算失败
-    bool oa = a.open_multicast(mport, group, "", &ap);
-    bool ob = b.open_multicast(mport, group, "", &bp);
+    bool oa = a.openMulticast(mport, group, "", &ap);
+    bool ob = b.openMulticast(mport, group, "", &bp);
     if (oa && ob) {
         // 小帧
-        CHECK(run_roundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 128));
+        CHECK(runRoundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 128));
         // 大帧（多数据报重组）
-        CHECK(run_roundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 16000));
-        CHECK(a.sent_frames() >= 2);
+        CHECK(runRoundtrip(cfg, a, b, ctxA, ctxB.uuid_hex, 16000));
+        CHECK(a.sentFrames() >= 2);
     } else {
         WARN( "multicast unavailable, skipped" );
     }
