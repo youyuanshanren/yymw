@@ -8,6 +8,7 @@
 - **数据面**：同机大帧走自研共享内存（`ShmPool` / `ShmRing` / `RefCount` + `FdChannel`），同机小帧或无 SHM 能力订阅者走 UDS；远端按 QoS 走 TCP / UDP / 组播。同一条消息可同时命中本地 SHM 与远端网络订阅者（同机零拷贝 + 远端单发，`fanout_demo` 已验证）。
 - **发现**：本机全局注册表段（零配置同机 topic 自动建连）+ UDP beacon v2 / 静态单播 peer（跨机按 topic 匹配建连、进程崩溃后自动重连）。
 - **工程化**：内置迷你 JSON 解析器（零依赖全局配置）、ACL 三维度五生效点、逐主题 `TopicStats`、自研 `FrameCodec`（显式小端序列化）+ 大帧自动拆组包。
+- **错误码**：全局 `ErrorCode`（稳定数值 ID，按模块分段）+ 名称/文字描述映射、`ErrorInfo` 载体与日志流直打；`RpcStatus` / `FdStatus` 可桥接为统一错误码。
 
 > 主线即本实现。第三方 zenoh / nng 后端的最后状态保留在 `backend-thirdparty` 分支作历史存档，不再随主线演进。
 
@@ -55,6 +56,7 @@ yymw/
 │   │   ├── publisher.h / subscriber.h
 │   │   ├── message.h / shm_buffer.h
 │   │   ├── rpc_client.h / rpc_server.h / rpc_result.h
+│   │   ├── error_code.h          #   全局错误码、文字描述、RpcStatus/FdStatus 桥接
 │   │   ├── config.h / qos.h / acl.h / endpoint.h / stats.h
 │   │   ├── backend.h             #   传输插件接口（扩展点，默认后端即 core）
 │   │   ├── global_registry.h     #   本机全局节点表只读遍历
@@ -64,7 +66,7 @@ yymw/
 │                                 # segment / provider / attacher / registry / pool /
 │                                 # refcount / allocator / fd_channel / event_notifier / cache_ops
 ├── src/
-│   ├── mw/                       # 应用层实现：middleware / config_loader / endpoint /
+│   ├── mw/                       # 应用层实现：middleware / error_code / config_loader / endpoint /
 │   │                             # publisher / subscriber / message / shm_buffer / rpc_*
 │   ├── backend/core/             # 自研后端（主线）
 │   │   ├── core_backend.cpp/.h   #   后端总装：选路、组网、ACL、RPC、统计
@@ -97,7 +99,7 @@ yymw/
 │   ├── discovery_demo.cpp / registry_demo.cpp
 │   ├── fanout_demo.cpp           #   同机 SHM + 远端 TCP 多发
 │   └── reconnect_demo.cpp        #   跨机零配置按 key 建连 + 崩溃重启重连
-├── tests/                        # 24 个测试目标（单测 + 本机/跨机 e2e）
+├── tests/                        # 25 个测试目标（单测 + 本机/跨机 e2e）
 ├── scripts/
 │   ├── package.sh                #   三平台预编译包打包入口
 │   └── pkg/                      #   集成包 CMakeLists / README / USAGE / yymwConfig
@@ -146,6 +148,24 @@ mw->shutdown();
 ```
 
 从 JSON 文件初始化：`mw->initialize("/etc/yymw/config.json")` 或设置 `cfg.config_file`。`IBackendManager` 仍可从外部注入（`Middleware(std::unique_ptr<IBackendManager>)`），但主线不内置 zenoh / nng 实现。
+
+### 错误处理
+
+`yymw/error_code.h` 定义全局 `ErrorCode`（`std::uint32_t` 数值 ID，发布后不再变更）：`0` 成功；`1000~1999` 通用、`2000~2999` 配置、`3000~3999` 传输、`4000~4999` 发现、`5000~5999` 共享内存、`6000~6999` RPC、`7000~7999` ACL、`8000~8999` 分块/重组、`9000~9999` 中间件，`9999` 为未知。未登记数值统一按 `Unknown` 处理。
+
+```cpp
+#include "yymw/error_code.h"
+
+auto code = yymw::ErrorCode::ShmAttachFailed;
+yymw::error_name(code);               // "ShmAttachFailed"
+yymw::error_message(code);            // "附加共享内存段失败"
+yymw::format_error(code, "seg=42");   // "[5003 ShmAttachFailed] 附加共享内存段失败: seg=42"
+// 日志流可直接输出：os << code;
+
+yymw::ErrorInfo err{code, "seg=42"};  // 可保存后统一打印：err.message()
+auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::RpcTimeout
+// RpcResult 亦可直接取：result.error_code() / result.message()
+```
 
 ---
 

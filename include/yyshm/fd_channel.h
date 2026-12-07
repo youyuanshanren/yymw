@@ -1,3 +1,16 @@
+/************************************************************************
+ * @copyright Copyright (c) 2026
+ *            All rights reserved.
+ * **********************************************************************
+ * @brief   fd 传递通道（AF_UNIX + SOCK_SEQPACKET + SCM_RIGHTS）
+ * @file    fd_channel.h
+ * @author  yongliang.wang (youyuanshanren@163.com)
+ * @version 0.0.1
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+
 #pragma once
 
 #include <cstdint>
@@ -53,11 +66,12 @@ struct FdResponse
 };
 
 /************************************************************************
- * @brief fd 传递通道（AF_UNIX + SOCK_SEQPACKET + SCM_RIGHTS）
- *
+ * @brief   fd 传递通道（AF_UNIX + SOCK_SEQPACKET + SCM_RIGHTS）
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
  * 每个进程一个服务端；发布端把共享内存 fd 注册到服务端，
  * 订阅端按 (segment_id, generation) 请求 fd。
- *
  * Android 上 ashmem 名字不可跨进程寻址，必须走该通道。
  * QNX 若无 SCM_RIGHTS 支持，可仅使用 name attach。
  ************************************************************************/

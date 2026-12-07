@@ -1,3 +1,17 @@
+/************************************************************************
+ * @copyright Copyright (c) 2026
+ *            All rights reserved.
+ * **********************************************************************
+ * @brief   传输层接口（DESIGN §6.1）。M1 仅 TcpTransport 实现；UDP/组播/广播/IPC 于 M2
+ *           接入。
+ * @file    itransport.h
+ * @author  yongliang.wang (youyuanshanren@163.com)
+ * @version 0.0.1
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+
 #pragma once
 // 传输层接口（DESIGN §6.1）。M1 仅 TcpTransport 实现；UDP/组播/广播/IPC 于 M2 接入。
 #include <cstdint>

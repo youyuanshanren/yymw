@@ -1,3 +1,16 @@
+/************************************************************************
+ * @copyright Copyright (c) 2026
+ *            All rights reserved.
+ * **********************************************************************
+ * @brief   dma-heap / dmabuf 段
+ * @file    dmabuf_shm.cpp
+ * @author  yongliang.wang (youyuanshanren@163.com)
+ * @version 0.0.1
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+
 #include "../common/platform_factories.h"
 
 // dma-heap 是 Linux 内核标准机制，Android（Linux 内核）同样可用；
@@ -49,8 +62,10 @@ std::uint64_t next_generation()
 }
 
 /************************************************************************
- * @brief dma-heap / dmabuf 段
- *
+ * @brief   dma-heap / dmabuf 段
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
  * 与 ashmem 段同构：fd 是唯一的跨进程标识，随最后一个持有者关闭由
  * 内核回收，release() 只做 munmap + close。
  * 段持有原生 dmabuf fd，调用方可取 native_fd() 直接交
@@ -145,8 +160,10 @@ private:
 };
 
 /************************************************************************
- * @brief dma-heap / dmabuf 分配端
- *
+ * @brief   dma-heap / dmabuf 分配端
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
  * 两种形态：
  *  1) allocate()：从 dma-heap 堆节点分配 dmabuf（Linux 通用）；
  *  2) allocate_from_fd()：接管外部创建的 dmabuf / gralloc

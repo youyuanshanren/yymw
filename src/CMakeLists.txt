@@ -12,6 +12,7 @@ set(YYMW_SHM_SOURCES
 
 set(YYMW_SOURCES
     mw/middleware.cpp
+    mw/error_code.cpp
     mw/config_loader.cpp
     mw/endpoint.cpp
     mw/publisher.cpp

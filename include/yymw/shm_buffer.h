@@ -1,3 +1,16 @@
+/************************************************************************
+ * @copyright Copyright (c) 2026
+ *            All rights reserved.
+ * **********************************************************************
+ * @brief   可写缓冲区 — borrow() 借出，publish() 转移所有权
+ * @file    shm_buffer.h
+ * @author  yongliang.wang (youyuanshanren@163.com)
+ * @version 0.0.1
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+
 #pragma once
 
 #include <cstddef>
@@ -21,17 +34,17 @@ struct ShmBufferAccess;
 }
 
 /************************************************************************
- * @brief 可写缓冲区 — borrow() 借出，publish() 转移所有权
- *
+ * @brief   可写缓冲区 — borrow() 借出，publish() 转移所有权
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
  * 两种来源：
  *   - 共享内存（is_shm() == true）：数据直接写在段内，publish 后零拷贝发送；
  *   - 堆内存（is_shm() == false）：provider 不可用或未达阈值时的兜底。
- *
  * 使用：
  *   auto buf = pub->borrow(1 << 20);
  *   std::memcpy(buf.data(), src, buf.size());
  *   pub->publish(std::move(buf));
- *
  * 注意：
  *   - move-only；
  *   - publish(std::move(buf)) 之后不可再访问 buf；

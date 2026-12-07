@@ -1,3 +1,17 @@
+/************************************************************************
+ * @copyright Copyright (c) 2026
+ *            All rights reserved.
+ * **********************************************************************
+ * @brief   POSIX shm_open 全局注册表在 Linux/QNX 可用；Android（bionic 无
+ *           shm_open/
+ * @file    shm_global_registry.cpp
+ * @author  yongliang.wang (youyuanshanren@163.com)
+ * @version 0.0.1
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+
 #include "shm_global_registry.h"
 
 #include <cerrno>

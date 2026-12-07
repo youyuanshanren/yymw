@@ -1,6 +1,7 @@
 # M1 单测 + 本机 e2e。链接自研后端静态/动态库 yymw::yymw。
 # 内部头（topic_matcher/frame_codec/dedup_window/core_backend）经 -Isrc/backend/core 暴露。
 set(YYMW_TEST_LIST
+    test_error_code
     test_topic_matcher
     test_frame_codec
     test_endpoint

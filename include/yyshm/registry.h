@@ -1,3 +1,16 @@
+/************************************************************************
+ * @copyright Copyright (c) 2026
+ *            All rights reserved.
+ * **********************************************************************
+ * @brief   进程级 Provider / Attacher 注册表
+ * @file    registry.h
+ * @author  yongliang.wang (youyuanshanren@163.com)
+ * @version 0.0.1
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+
 #pragma once
 
 #include <cstdint>
@@ -13,13 +26,14 @@
 namespace yyshm {
 
 /************************************************************************
- * @brief 进程级 Provider / Attacher 注册表
- *
+ * @brief   进程级 Provider / Attacher 注册表
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
  * 使用方式：
  *   1. 平台启动时调用 bootstrap()，按当前平台注册默认实现；
  *   2. 第三方通过 register_provider()/register_attacher() 追加；
  *   3. 通信层按描述符的 protocol 查找对应实现。
- *
  * 线程安全：所有方法内部加锁；返回的裸指针在 Registry 生命周期内有效。
  ************************************************************************/
 class Registry
@@ -54,13 +68,14 @@ public:
     [[nodiscard]] bool supports(Protocol protocol) const;
 
     /************************************************************************
-     * @brief 按当前编译平台注册默认 Provider / Attacher
-     *
+     * @brief   按当前编译平台注册默认 Provider / Attacher
+     * @date    2026-12-07
+     * **********************************************************************
+     * @remarks
      * Linux   : Posix(+Memfd)
      * Windows : Win32（命名映射对象）
      * Android : Ashmem/Memfd
      * QNX     : QnxPosix(+QnxTypedMem)
-     *
      * 返回 false 表示至少一个默认实现初始化失败，或本平台没有任何可用
      * provider（providers_ 为空），err 给出原因。
      ************************************************************************/

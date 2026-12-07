@@ -1,3 +1,16 @@
+/************************************************************************
+ * @copyright Copyright (c) 2026
+ *            All rights reserved.
+ * **********************************************************************
+ * @brief   PAL socket 封装：BSD socket + poll（Linux/Android/QNX 同构）。
+ * @file    pal_socket.h
+ * @author  yongliang.wang (youyuanshanren@163.com)
+ * @version 0.0.1
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+
 #pragma once
 // PAL socket 封装：BSD socket + poll（Linux/Android/QNX 同构）。
 // Windows 本轮不实现（DESIGN §10 允许后置）。

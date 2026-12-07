@@ -1,3 +1,16 @@
+/************************************************************************
+ * @copyright Copyright (c) 2026
+ *            All rights reserved.
+ * **********************************************************************
+ * @brief   池化共享内存
+ * @file    pool.h
+ * @author  yongliang.wang (youyuanshanren@163.com)
+ * @version 0.0.1
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+
 #pragma once
 
 #include <atomic>
@@ -23,10 +36,11 @@ namespace yyshm {
 inline constexpr std::uint32_t kMaxPoolSlots = 64;
 
 /************************************************************************
- * @brief 池化共享内存
- *
+ * @brief   池化共享内存
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
  * 布局（inner one-shot 段内部）：
- *
  *   inner ShmHeader (256B)
  *   PoolHeader {
  *       magic/version/header_size
@@ -37,7 +51,6 @@ inline constexpr std::uint32_t kMaxPoolSlots = 64;
  *   slot 0
  *   slot 1
  *   ...
- *
  * - 每个 slot 有自己的跨进程 refcount / generation / length；
  * - producer allocate 时 CAS refcount 0→1，generation++；
  * - consumer attach 时校验 generation，再 CAS refcount +1，并注册 PID；
@@ -46,12 +59,13 @@ inline constexpr std::uint32_t kMaxPoolSlots = 64;
  * - reaper 定期扫描 holders，kill(pid,0) 探活，清理崩溃进程的引用。
  ************************************************************************/
 /************************************************************************
- * @brief 每个 slot 的持有者 PID 记录（用于崩溃回收）
- *
+ * @brief   每个 slot 的持有者 PID 记录（用于崩溃回收）
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
  * 当订阅者 attach 成功后，把自己的 PID 写入对应 slot 的 holders 数组。
  * release 时清除。发布者 reaper 定期扫描：对每个非空 PID 执行
  * kill(pid, 0)，若 ESRCH 则代理 release。
- *
  * 容量 kMaxHolders=16：同一 slot 最多被 16 个进程同时持有（超出时
  * 仍允许 attach 但不记录，退化为依赖 grace timeout 兜底）。
  ************************************************************************/
@@ -152,11 +166,12 @@ bool init_pool_header(PoolHeader* header, std::size_t slot_size, std::uint32_t s
 bool validate_pool_header(const PoolHeader* header, std::string* err);
 
 /************************************************************************
- * @brief 池化 Provider — 包装平台 one-shot Provider
- *
+ * @brief   池化 Provider — 包装平台 one-shot Provider
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
  * init() 只保存配置，真正的池段在首次 allocate() 时创建（lazy），
  * 因此纯订阅进程不会白白分配一个大段。
- *
  * slot 大小：cfg.pool_slot_size 显式配置优先；为 0 时按首次 allocate
  * 的帧大小向上取整（64B 对齐）自动决定。
  ************************************************************************/
@@ -216,7 +231,10 @@ private:
 };
 
 /************************************************************************
- * @brief 池化 Attacher — 按池段缓存映射，按 slot 做引用计数
+ * @brief   池化 Attacher — 按池段缓存映射，按 slot 做引用计数
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
  ************************************************************************/
 class PooledAttacher final : public Attacher
 {

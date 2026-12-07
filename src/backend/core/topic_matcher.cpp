@@ -1,3 +1,16 @@
+/************************************************************************
+ * @copyright Copyright (c) 2026
+ *            All rights reserved.
+ * **********************************************************************
+ * @brief   与 TopicMatcher::split 同构的文件内版本，供自由函数 is_valid_pattern 使用。
+ * @file    topic_matcher.cpp
+ * @author  yongliang.wang (youyuanshanren@163.com)
+ * @version 0.0.1
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+
 #include "topic_matcher.h"
 
 #include <algorithm>
