@@ -2,26 +2,22 @@
  * @copyright Copyright (c) 2026
  *            All rights reserved.
  * **********************************************************************
- * @brief   yymw 自研后端（core）— 可注入的 IBackendManager 实现（DESIGN §4）。
+ * @brief   yymw 自研后端（core）— 可注入的 IBackendManager 实现（DESIGN §4）
  * @file    core_backend.h
  * @author  yongliang.wang (youyuanshanren@163.com)
  * @version 0.0.1
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
+ * 以 yymw 公开层不变为前提，替换 zenoh/nng：CoreBackend 编排
+ * NodeContext / TcpTransport / Router / TopicRegistry / DedupWindow /
+ * CallbackExecutor，实现 pub/sub 的 TCP 闭环（M1）。UDP/组播/IPC/QoS/分块/
+ * ACL 于 M2 接入；SHM 数据面 M3；发现/全局注册表 M4；RPC M5。
+ * 命名一律 yymw（不使用原型工程的标识符）。
  ************************************************************************/
 
 #pragma once
-// =============================================================================
-// yymw 自研后端（core）— 可注入的 IBackendManager 实现（DESIGN §4）。
-//
-// 以 yymw 公开层不变为前提，替换 zenoh/nng：CoreBackend 编排
-//   NodeContext / TcpTransport / Router / TopicRegistry / DedupWindow /
-//   CallbackExecutor，实现 pub/sub 的 TCP 闭环（M1）。UDP/组播/IPC/QoS/分块/
-//   ACL 于 M2 接入；SHM 数据面 M3；发现/全局注册表 M4；RPC M5。
-//
-// 命名一律 yymw（不使用原型工程的标识符）。
-// =============================================================================
+
 #include <memory>
 #include <string>
 
@@ -29,16 +25,23 @@
 
 namespace yymw {
 
+/************************************************************************
+ * @brief   yymw 自研后端（core），编排各子模块实现 IBackendManager 接口
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
 class CoreBackend final : public IBackendManager
 {
 public:
     /************************************************************************
      * @brief   构造 CoreBackend 对象
-     * @param   config
+     * @param   config 后端配置
      * **********************************************************************
      * @remarks
      ************************************************************************/
     explicit CoreBackend( const Config& config );
+
     /************************************************************************
      * @brief   销毁 CoreBackend 对象
      * **********************************************************************
@@ -47,8 +50,8 @@ public:
     ~CoreBackend() override;
 
     /************************************************************************
-     * @brief   构造 CoreBackend 对象
-     * @param   CoreBackend
+     * @brief   禁用拷贝构造与拷贝赋值
+     * @param   CoreBackend 被禁用拷贝的源对象
      * **********************************************************************
      * @remarks
      ************************************************************************/
@@ -56,91 +59,96 @@ public:
     CoreBackend& operator=( const CoreBackend& ) = delete;
 
     /************************************************************************
-     * @brief   initialize
-     * @return  true
-     * @return  false
+     * @brief   初始化后端并启动内部各子模块
+     * @return  true 表示成功；false 表示失败
      * **********************************************************************
      * @remarks
      ************************************************************************/
     bool initialize() override;
+
     /************************************************************************
-     * @brief   shutdown
+     * @brief   关闭后端并释放内部资源
      * **********************************************************************
      * @remarks
      ************************************************************************/
     void shutdown() override;
 
     /************************************************************************
-     * @brief   是否 initialized
-     * @return  true
-     * @return  false
+     * @brief   查询后端是否已初始化
+     * @return  true 表示已初始化；false 表示未初始化
      * **********************************************************************
      * @remarks
      ************************************************************************/
     [[nodiscard]] bool is_initialized() const override;
+
     /************************************************************************
-     * @brief   获取 config
-     * @return  const Config&
+     * @brief   获取后端配置
+     * @return  保存的 Config 常量引用
      * **********************************************************************
      * @remarks
      ************************************************************************/
     [[nodiscard]] const Config& get_config() const override;
 
     /************************************************************************
-     * @brief   backend name
-     * @return  const char*
+     * @brief   获取后端名称
+     * @return  后端名称字符串
      * **********************************************************************
      * @remarks
      ************************************************************************/
     [[nodiscard]] const char* backend_name() const override;
+
     /************************************************************************
-     * @brief   effective shm mode
-     * @return  ShmMode
+     * @brief   获取当前生效的共享内存模式
+     * @return  ShmMode 枚举值
      * **********************************************************************
      * @remarks
      ************************************************************************/
     [[nodiscard]] ShmMode effective_shm_mode() const override;
+
     /************************************************************************
-     * @brief   shm capability
-     * @return  yyshm::ShmCapability
+     * @brief   获取共享内存能力描述
+     * @return  yyshm::ShmCapability 能力结构
      * **********************************************************************
      * @remarks
      ************************************************************************/
     [[nodiscard]] yyshm::ShmCapability shm_capability() const override;
+
     /************************************************************************
-     * @brief   shm provider
-     * @return  yyshm::Provider*
+     * @brief   获取共享内存 Provider 实例
+     * @return  yyshm::Provider 指针
      * **********************************************************************
      * @remarks
      ************************************************************************/
     [[nodiscard]] yyshm::Provider* shm_provider() override;
 
     /************************************************************************
-     * @brief   create publisher
-     * @param   topic
-     * @return  std::unique_ptr<IPublisherBackend>
+     * @brief   创建指定主题的发布器后端
+     * @param   topic 主题名
+     * @return  发布器后端的 std::unique_ptr
      * **********************************************************************
      * @remarks
      ************************************************************************/
     std::unique_ptr<IPublisherBackend> create_publisher(
         const std::string& topic ) override;
+
     /************************************************************************
-     * @brief   create subscriber
-     * @param   topic
-     * @param   handler
-     * @return  std::unique_ptr<ISubscriberBackend>
+     * @brief   创建指定主题的订阅器后端
+     * @param   topic 主题名
+     * @param   handler 消息回调
+     * @return  订阅器后端的 std::unique_ptr
      * **********************************************************************
      * @remarks
      ************************************************************************/
     std::unique_ptr<ISubscriberBackend> create_subscriber(
         const std::string& topic,
         Subscriber::MessageHandler handler ) override;
+
     /************************************************************************
-     * @brief   create subscriber
-     * @param   topic
-     * @param   handler
-     * @param   connect_endpoint
-     * @return  std::unique_ptr<ISubscriberBackend>
+     * @brief   创建指定主题并连接指定端点的订阅器后端
+     * @param   topic 主题名
+     * @param   handler 消息回调
+     * @param   connect_endpoint 要连接的对端端点
+     * @return  订阅器后端的 std::unique_ptr
      * **********************************************************************
      * @remarks
      ************************************************************************/
@@ -148,21 +156,23 @@ public:
         const std::string& topic,
         Subscriber::MessageHandler handler,
         const std::string& connect_endpoint ) override;
+
     /************************************************************************
-     * @brief   create rpc server
-     * @param   service
-     * @param   handler
-     * @return  std::unique_ptr<IRpcServerBackend>
+     * @brief   创建 RPC 服务端后端
+     * @param   service 服务名
+     * @param   handler 请求处理函数
+     * @return  RPC 服务端后端的 std::unique_ptr
      * **********************************************************************
      * @remarks
      ************************************************************************/
     std::unique_ptr<IRpcServerBackend> create_rpc_server(
         const std::string& service,
         std::function<std::string( const std::string& )> handler ) override;
+
     /************************************************************************
-     * @brief   create rpc client
-     * @param   service
-     * @return  std::unique_ptr<IRpcClientBackend>
+     * @brief   创建 RPC 客户端后端
+     * @param   service 目标服务名
+     * @return  RPC 客户端后端的 std::unique_ptr
      * **********************************************************************
      * @remarks
      ************************************************************************/
@@ -170,119 +180,121 @@ public:
         const std::string& service ) override;
 
     /************************************************************************
-     * @brief   enable discovery
-     * @param   metadata
-     * @param   on_alive
-     * @param   on_dead
-     * @return  true
-     * @return  false
+     * @brief   开启节点自动发现并注册对端上下线回调
+     * @param   metadata 本节点元数据
+     * @param   on_alive 对端上线回调
+     * @param   on_dead 对端下线回调
+     * @return  true 表示成功；false 表示失败
      * **********************************************************************
      * @remarks
      ************************************************************************/
     bool enable_discovery( const std::string& metadata,
                            PeerAliveHandler on_alive,
                            PeerDeadHandler on_dead ) override;
+
     /************************************************************************
-     * @brief   update discovery metadata
-     * @param   metadata
-     * @return  true
-     * @return  false
+     * @brief   更新发现通告中的本节点元数据
+     * @param   metadata 新的本节点元数据
+     * @return  true 表示成功；false 表示失败
      * **********************************************************************
      * @remarks
      ************************************************************************/
     bool update_discovery_metadata( const std::string& metadata ) override;
+
     /************************************************************************
-     * @brief   disable discovery
+     * @brief   关闭节点自动发现
      * **********************************************************************
      * @remarks
      ************************************************************************/
     void disable_discovery() override;
 
     /************************************************************************
-     * @brief   flush
-     * @param   timeout_ms
-     * @return  true
-     * @return  false
+     * @brief   阻塞等待已发布的消息全部发送完成
+     * @param   timeout_ms 超时时间（毫秒）
+     * @return  true 表示在超时前完成；false 表示超时未完成
      * **********************************************************************
      * @remarks
      ************************************************************************/
     bool flush( int timeout_ms ) override;
+
     /************************************************************************
-     * @brief   stats
-     * @return  NodeStats
+     * @brief   获取节点统计信息
+     * @return  NodeStats 统计结构
      * **********************************************************************
      * @remarks
      ************************************************************************/
     NodeStats stats() const override;
+
     /************************************************************************
-     * @brief   local nodes
-     * @return  std::vector<LocalNodeInfo>
+     * @brief   获取本地节点信息列表
+     * @return  LocalNodeInfo 列表
      * **********************************************************************
      * @remarks
      ************************************************************************/
     std::vector<LocalNodeInfo> local_nodes() const override;
 
     // ---- 供 pub/sub 后端调用的内部接口（CoreBackend 生命周期由 Middleware
-    // 保证
-    //      长于其创建的 Publisher/Subscriber）----
+    //      保证长于其创建的 Publisher/Subscriber）----
+
     /************************************************************************
-     * @brief   route publish
-     * @param   topic
-     * @param   data
-     * @param   size
-     * @return  true
-     * @return  false
+     * @brief   将消息发布到内部路由器
+     * @param   topic 主题名
+     * @param   data 数据指针
+     * @param   size 数据字节数
+     * @return  true 表示成功；false 表示失败
      * **********************************************************************
      * @remarks
      ************************************************************************/
     bool route_publish( const std::string& topic,
                         const void* data,
                         std::size_t size );
-    /// 零拷贝发布：同机远端搬运描述符，异机回退拷贝，本机直接投递。DESIGN §7。
+
     /************************************************************************
-     * @brief   route publish shm
-     * @param   topic
-     * @param   buf
-     * @return  true
-     * @return  false
+     * @brief   通过共享内存零拷贝发布消息
+     * @param   topic 主题名
+     * @param   buf 共享内存缓冲描述符
+     * @return  true 表示成功；false 表示失败
      * **********************************************************************
      * @remarks
+     * 零拷贝发布：同机远端搬运描述符，异机回退拷贝，本机直接投递（DESIGN §7）
      ************************************************************************/
     bool route_publish_shm( const std::string& topic, ShmBuffer& buf );
-    /// 注销本机发布 topic（Publisher 后端关闭时调用；同步注册表槽主题集合）。
+
     /************************************************************************
-     * @brief   unregister publisher
-     * @param   topic
+     * @brief   注销本机发布主题，同步注册表槽主题集合
+     * @param   topic 主题名
      * **********************************************************************
      * @remarks
+     * Publisher 后端关闭时调用
      ************************************************************************/
     void unregister_publisher( const std::string& topic );
-    /// 登记/注销 RPC 客户端关心的服务名（通告为 sub pattern，跨机 RPC 按 key
-    /// 建连）。
+
     /************************************************************************
-     * @brief   register rpc client
-     * @param   service
+     * @brief   登记 RPC 客户端关心的服务名并通告为 sub pattern
+     * @param   service 服务名
      * **********************************************************************
      * @remarks
+     * 跨机 RPC 按该服务名建连
      ************************************************************************/
     void register_rpc_client( const std::string& service );
+
     /************************************************************************
-     * @brief   unregister rpc client
-     * @param   service
+     * @brief   注销 RPC 客户端登记的服务名
+     * @param   service 服务名
      * **********************************************************************
      * @remarks
      ************************************************************************/
     void unregister_rpc_client( const std::string& service );
-    /// 登记本机订阅并把 SUB 通告给已连接对端；返回订阅 id。
+
     /************************************************************************
-     * @brief   register subscriber
-     * @param   pattern
-     * @param   reliability
-     * @param   transports
-     * @param   priority
-     * @param   deadline_ms
-     * @param   handler
-     * @return  std::uint64_t
+     * @brief   登记本机订阅并把 SUB 通告给已连接对端
+     * @param   pattern 订阅匹配模式
+     * @param   reliability 可靠性等级
+     * @param   transports 允许的传输方式位图
+     * @param   priority 优先级
+     * @param   deadline_ms 截止时间（毫秒）
+     * @param   handler 消息回调
+     * @return  分配的订阅 id
      * **********************************************************************
      * @remarks
      ************************************************************************/
@@ -293,51 +305,56 @@ public:
         std::uint8_t priority,
         std::uint16_t deadline_ms,
         std::function<void( const Message& )> handler );
+
     /************************************************************************
-     * @brief   unregister subscriber
-     * @param   id
-     * @param   pattern
+     * @brief   注销本机订阅
+     * @param   id 订阅 id
+     * @param   pattern 订阅匹配模式
      * **********************************************************************
      * @remarks
      ************************************************************************/
     void unregister_subscriber( std::uint64_t id, const std::string& pattern );
 
     // ---- RPC 内部接口（供 rpc 后端调用，DESIGN §8）----
+
     /************************************************************************
-     * @brief   register rpc service
-     * @param   service
-     * @param   fn
+     * @brief   注册 RPC 服务处理函数
+     * @param   service 服务名
+     * @param   fn 请求处理函数
      * **********************************************************************
      * @remarks
      ************************************************************************/
     void register_rpc_service(
         const std::string& service,
         std::function<std::string( const std::string& )> fn );
+
     /************************************************************************
-     * @brief   unregister rpc service
-     * @param   service
+     * @brief   注销 RPC 服务处理函数
+     * @param   service 服务名
      * **********************************************************************
      * @remarks
      ************************************************************************/
     void unregister_rpc_service( const std::string& service );
+
     /************************************************************************
-     * @brief   rpc call
-     * @param   service
-     * @param   request
-     * @param   timeout_ms
-     * @return  RpcResult
+     * @brief   同步发起 RPC 调用并等待结果
+     * @param   service 服务名
+     * @param   request 请求数据
+     * @param   timeout_ms 超时时间（毫秒）
+     * @return  RpcResult 调用结果
      * **********************************************************************
      * @remarks
      ************************************************************************/
     RpcResult rpc_call( const std::string& service,
                         const std::string& request,
                         std::uint64_t timeout_ms );
+
     /************************************************************************
-     * @brief   rpc call async
-     * @param   service
-     * @param   request
-     * @param   cb
-     * @param   timeout_ms
+     * @brief   异步发起 RPC 调用，结果通过回调返回
+     * @param   service 服务名
+     * @param   request 请求数据
+     * @param   cb 结果回调
+     * @param   timeout_ms 超时时间（毫秒）
      * **********************************************************************
      * @remarks
      ************************************************************************/
@@ -346,34 +363,31 @@ public:
                          std::function<void( const RpcResult& )> cb,
                          std::uint64_t timeout_ms );
 
-    /// 实际 TCP 监听端口（0=未启用监听）；测试/诊断用。
     /************************************************************************
-     * @brief   listen port
-     * @return  std::uint16_t
+     * @brief   获取实际 TCP 监听端口，测试与诊断用
+     * @return  监听端口号；0 表示未启用监听
      * **********************************************************************
      * @remarks
      ************************************************************************/
     [[nodiscard]] std::uint16_t listen_port() const;
 
-    /// 是否存在订阅了该精确主题的已连接远端节点（e2e 同步/诊断用）。
     /************************************************************************
-     * @brief   是否 remote subscriber
-     * @param   topic
-     * @return  true
-     * @return  false
+     * @brief   查询是否存在订阅了该精确主题的已连接远端节点
+     * @param   topic 主题名
+     * @return  true 表示存在；false 表示不存在
      * **********************************************************************
      * @remarks
+     * e2e 同步与诊断用
      ************************************************************************/
     [[nodiscard]] bool has_remote_subscriber( const std::string& topic );
 
-    /// 是否已收到某服务的对端通告（RPC e2e 同步/诊断用）。
     /************************************************************************
-     * @brief   是否 remote service
-     * @param   service
-     * @return  true
-     * @return  false
+     * @brief   查询是否已收到某服务的对端通告
+     * @param   service 服务名
+     * @return  true 表示存在；false 表示不存在
      * **********************************************************************
      * @remarks
+     * RPC e2e 同步与诊断用
      ************************************************************************/
     [[nodiscard]] bool has_remote_service( const std::string& service );
 
@@ -389,7 +403,7 @@ public:
     bool set_peer_event_callback( PeerEventCallback cb ) override;
 
     /************************************************************************
-     * @brief   最近一次传输层错误码（诊断用）
+     * @brief   获取最近一次传输层错误码，诊断用
      * @return  错误码；Ok 表示无未恢复的网络错误
      * **********************************************************************
      * @remarks
@@ -403,9 +417,9 @@ private:
 };
 
 /************************************************************************
- * @brief   create core backend
- * @param   config
- * @return  std::unique_ptr<IBackendManager>
+ * @brief   创建 CoreBackend 后端实例
+ * @param   config 后端配置
+ * @return  IBackendManager 的 std::unique_ptr
  * **********************************************************************
  * @remarks
  ************************************************************************/

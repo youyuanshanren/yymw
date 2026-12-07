@@ -18,7 +18,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/lib")
 # （不链接 zenoh / nng / 3rdpart）。仅 Threads + Linux rt。
 # ======================================================================
 option(YYMW_BUILD_SHARED "Build shared library" OFF)
-option(YYMW_BUILD_TESTS "Build Catch2 unit tests" ON)
+option(YYMW_BUILD_TESTS "Build Catch2 unit tests" OFF)
 option(YYMW_BUILD_DEMO "Build demo programs" OFF)
 
 # ---- 传输后端（编译期单选；自研后端为默认且唯一实现）----

@@ -10,16 +10,15 @@
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
+ * 帧头 24 字节：
+ *   magic u16 | version u8 | type u8 | flags u8 | reserved u8
+ *   topic_len u16 | corr_id u32 | seq u32 | payload_len u32 | crc32 u32
+ *   topic bytes | payload bytes
+ * crc32 覆盖 topic + payload（头部自身除外）。
  ************************************************************************/
 
 #pragma once
-// 线协议帧编解码（DESIGN §6.1）。显式小端序列化，禁止 memcpy 结构体上线。
-//
-// 帧头 24 字节：
-//   magic u16 | version u8 | type u8 | flags u8 | reserved u8
-//   topic_len u16 | corr_id u32 | seq u32 | payload_len u32 | crc32 u32
-//   topic bytes | payload bytes
-// crc32 覆盖 topic + payload（头部自身除外）。
+
 #include <cstdint>
 #include <string>
 
@@ -33,6 +32,12 @@ constexpr std::uint8_t kFrameVersion   = 1;
 constexpr std::size_t kFrameHeaderSize = 24;
 constexpr std::size_t kUuidSize        = 16;
 
+/************************************************************************
+ * @brief   帧消息类型
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
 enum MsgType : std::uint8_t
 {
     MSG_HELLO         = 1,
@@ -51,19 +56,35 @@ enum MsgType : std::uint8_t
     MSG_SHM_DATA = 14,  ///< 同机零拷贝：携带共享内存描述符的数据帧（DESIGN §7）
 };
 
-// 能力位
+/************************************************************************
+ * @brief   能力位
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
 constexpr std::uint32_t kCapShm   = 1u;
 constexpr std::uint32_t kCapWs    = 2u;
 constexpr std::uint32_t kCapMcast = 4u;
 constexpr std::uint32_t kCapIpc   = 8u;  ///< 同机 UDS 数据通道（DESIGN §6.2）
 
-// 传输位（订阅者声明期望通道）
+/************************************************************************
+ * @brief   传输位（订阅者声明期望通道）
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
 constexpr std::uint8_t kTransTcp   = 1u;
 constexpr std::uint8_t kTransUdp   = 2u;
 constexpr std::uint8_t kTransWs    = 4u;
 constexpr std::uint8_t kTransShm   = 8u;
 constexpr std::uint8_t kTransMcast = 16u;
 
+/************************************************************************
+ * @brief   线协议帧（解码后的内存表示）
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
 struct Frame
 {
     std::uint8_t type     = 0;
@@ -74,17 +95,22 @@ struct Frame
     std::string payload;
 };
 
-// 编码整帧（含头）。seq 低 32 位写入头部，高 32 位通过 payload 内 src
-// 承载（DATA）或忽略。
 /************************************************************************
- * @brief   encode frame
- * @param   f
- * @return  std::string
+ * @brief   将帧编码为线协议字节序列（含帧头）
+ * @param   f 待编码的帧
+ * @return  返回编码后的字节字符串
  * **********************************************************************
  * @remarks
+ * seq 低 32 位写入帧头，高 32 位通过 payload 内 src 承载（DATA）或忽略
  ************************************************************************/
 std::string encode_frame( const Frame& f );
 
+/************************************************************************
+ * @brief   帧解析结果状态
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
 enum class DecodeStatus : std::uint8_t
 {
     Ok,
@@ -92,18 +118,17 @@ enum class DecodeStatus : std::uint8_t
     Bad
 };
 
-// 从累积缓冲解析一帧；成功回填 out 并置 consumed。Bad
-// 表示数据损坏（应断开连接）。
 /************************************************************************
- * @brief   decode frame
- * @param   data
- * @param   len
- * @param   max_frame
- * @param   out
- * @param   consumed
- * @return  DecodeStatus
+ * @brief   从累积缓冲解析一帧
+ * @param   data 累积缓冲区指针
+ * @param   len 缓冲区字节长度
+ * @param   max_frame 单帧最大字节数
+ * @param   out 成功时回填的帧
+ * @param   consumed 成功时回填已消耗的字节数
+ * @return  Ok 表示解析成功；NeedMore 表示数据不足；Bad 表示数据损坏
  * **********************************************************************
  * @remarks
+ * 数据损坏（Bad）时应断开连接
  ************************************************************************/
 DecodeStatus decode_frame( const char* data,
                            std::size_t len,
@@ -112,23 +137,24 @@ DecodeStatus decode_frame( const char* data,
                            std::size_t& consumed );
 
 // ---- 载荷构造/解析 ----
-// HELLO/WELCOME: name_len u8 | name | uuid16 | host_id(u16+bytes) | caps u32 |
-// endpoint(u16+bytes)
-//                 | udp_endpoint(u16+bytes, 可选尾字段, 缺省=空)
-//                 | ipc_endpoint(u16+bytes, 可选尾字段, 缺省=空)  //
-//                 "ipc/<socket 路径>"
+
 /************************************************************************
- * @brief   encode hello
- * @param   name
- * @param   uuid_hex
- * @param   host_id
- * @param   caps
- * @param   endpoint
- * @param   udp_endpoint
- * @param   ipc_endpoint
- * @return  std::string
+ * @brief   构造 HELLO 载荷
+ * @param   name 节点名称
+ * @param   uuid_hex 节点 UUID 十六进制字符串
+ * @param   host_id 共享内存域 ID
+ * @param   caps 能力位集合
+ * @param   endpoint 主通告端点
+ * @param   udp_endpoint UDP 单播通告端点，缺省为空
+ * @param   ipc_endpoint UDS 通告端点，缺省为空
+ * @return  返回构造好的载荷字节字符串
  * **********************************************************************
  * @remarks
+ * HELLO/WELCOME 线格式：
+ *   name_len u8 | name | uuid16 | host_id(u16+bytes) | caps u32
+ *   | endpoint(u16+bytes)
+ *   | udp_endpoint(u16+bytes, 可选尾字段, 缺省=空)
+ *   | ipc_endpoint(u16+bytes, 可选尾字段, 缺省=空)  // "ipc/<socket 路径>"
  ************************************************************************/
 std::string encode_hello( const std::string& name,
                           const std::string& uuid_hex,
@@ -138,6 +164,12 @@ std::string encode_hello( const std::string& name,
                           const std::string& udp_endpoint = {},
                           const std::string& ipc_endpoint = {} );
 
+/************************************************************************
+ * @brief   HELLO 载荷解析结果
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
 struct HelloInfo
 {
     std::string name;
@@ -151,28 +183,27 @@ struct HelloInfo
 };
 
 /************************************************************************
- * @brief   decode hello
- * @param   p
- * @param   out
- * @return  true
- * @return  false
+ * @brief   解析 HELLO 载荷
+ * @param   p 载荷字节字符串
+ * @param   out 成功时回填的解析结果
+ * @return  true 表示解析成功；false 表示载荷非法
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool decode_hello( const std::string& p, HelloInfo& out );
 
-// SUB: topic(u16+bytes) | rel u8 | transports u8 | prio u8 | deadline u16 |
-// seq_hint u32
 /************************************************************************
- * @brief   encode sub
- * @param   pattern
- * @param   reliability
- * @param   transports
- * @param   priority
- * @param   deadline_ms
- * @return  std::string
+ * @brief   构造 SUB 载荷
+ * @param   pattern 订阅主题表达式
+ * @param   reliability 可靠性等级
+ * @param   transports 期望传输通道位集合
+ * @param   priority 优先级
+ * @param   deadline_ms 投递时限（毫秒）
+ * @return  返回构造好的载荷字节字符串
  * **********************************************************************
  * @remarks
+ * SUB 线格式：topic(u16+bytes) | rel u8 | transports u8 | prio u8
+ *   | deadline u16 | seq_hint u32
  ************************************************************************/
 std::string encode_sub( const std::string& pattern,
                         std::uint8_t reliability,
@@ -180,6 +211,12 @@ std::string encode_sub( const std::string& pattern,
                         std::uint8_t priority,
                         std::uint16_t deadline_ms );
 
+/************************************************************************
+ * @brief   SUB 载荷解析结果
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
 struct SubInfo
 {
     std::string pattern;
@@ -190,56 +227,55 @@ struct SubInfo
 };
 
 /************************************************************************
- * @brief   decode sub
- * @param   p
- * @param   out
- * @return  true
- * @return  false
+ * @brief   解析 SUB 载荷
+ * @param   p 载荷字节字符串
+ * @param   out 成功时回填的解析结果
+ * @return  true 表示解析成功；false 表示载荷非法
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool decode_sub( const std::string& p, SubInfo& out );
 
-// UNSUB: topic(u16+bytes)
 /************************************************************************
- * @brief   encode unsub
- * @param   pattern
- * @return  std::string
+ * @brief   构造 UNSUB 载荷
+ * @param   pattern 要取消订阅的主题表达式
+ * @return  返回构造好的载荷字节字符串
  * **********************************************************************
  * @remarks
+ * UNSUB 线格式：topic(u16+bytes)
  ************************************************************************/
 std::string encode_unsub( const std::string& pattern );
+
 /************************************************************************
- * @brief   decode unsub
- * @param   p
- * @param   pattern
- * @return  true
- * @return  false
+ * @brief   解析 UNSUB 载荷
+ * @param   p 载荷字节字符串
+ * @param   pattern 成功时回填的主题表达式
+ * @return  true 表示解析成功；false 表示载荷非法
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool decode_unsub( const std::string& p, std::string& pattern );
 
-// DATA: src uuid16 | user bytes
 /************************************************************************
- * @brief   encode data payload
- * @param   src_uuid_hex
- * @param   data
- * @param   len
- * @return  std::string
+ * @brief   构造 DATA 载荷
+ * @param   src_uuid_hex 发送者 UUID 十六进制字符串
+ * @param   data 用户数据指针
+ * @param   len 用户数据字节长度
+ * @return  返回构造好的载荷字节字符串
  * **********************************************************************
  * @remarks
+ * DATA 线格式：src uuid16 | user bytes
  ************************************************************************/
 std::string encode_data_payload( const std::string& src_uuid_hex,
                                  const void* data,
                                  std::size_t len );
+
 /************************************************************************
- * @brief   split data payload
- * @param   p
- * @param   src_uuid_hex
- * @param   body
- * @return  true
- * @return  false
+ * @brief   拆解 DATA 载荷
+ * @param   p 载荷字节字符串
+ * @param   src_uuid_hex 成功时回填的发送者 UUID 十六进制字符串
+ * @param   body 成功时回填的用户数据
+ * @return  true 表示拆解成功；false 表示载荷非法
  * **********************************************************************
  * @remarks
  ************************************************************************/
@@ -247,27 +283,27 @@ bool split_data_payload( const std::string& p,
                          std::string& src_uuid_hex,
                          std::string& body );
 
-// SHM_DATA: src uuid16 | yyshm::Descriptor 定长字节（仅同机传递，同 ABI
-// 直存，DESIGN §7）
 /************************************************************************
- * @brief   encode shm payload
- * @param   src_uuid_hex
- * @param   desc_bytes
- * @param   desc_len
- * @return  std::string
+ * @brief   构造 SHM_DATA 载荷
+ * @param   src_uuid_hex 发送者 UUID 十六进制字符串
+ * @param   desc_bytes 共享内存描述符定长字节指针
+ * @param   desc_len 描述符字节长度
+ * @return  返回构造好的载荷字节字符串
  * **********************************************************************
  * @remarks
+ * SHM_DATA 线格式：src uuid16 | yyshm::Descriptor 定长字节
+ * （仅同机传递，同 ABI 直存，DESIGN §7）
  ************************************************************************/
 std::string encode_shm_payload( const std::string& src_uuid_hex,
                                 const void* desc_bytes,
                                 std::size_t desc_len );
+
 /************************************************************************
- * @brief   split shm payload
- * @param   p
- * @param   src_uuid_hex
- * @param   desc_bytes
- * @return  true
- * @return  false
+ * @brief   拆解 SHM_DATA 载荷
+ * @param   p 载荷字节字符串
+ * @param   src_uuid_hex 成功时回填的发送者 UUID 十六进制字符串
+ * @param   desc_bytes 成功时回填的描述符定长字节
+ * @return  true 表示拆解成功；false 表示载荷非法
  * **********************************************************************
  * @remarks
  ************************************************************************/
@@ -275,48 +311,50 @@ bool split_shm_payload( const std::string& p,
                         std::string& src_uuid_hex,
                         std::string& desc_bytes );
 
-// RPC_REQ: src uuid16 | request bytes（service 走帧 topic，call id 走帧
-// corr_id）
 /************************************************************************
- * @brief   encode rpc req
- * @param   src_uuid_hex
- * @param   request
- * @return  std::string
+ * @brief   构造 RPC_REQ 载荷
+ * @param   src_uuid_hex 发送者 UUID 十六进制字符串
+ * @param   request 请求字节序列
+ * @return  返回构造好的载荷字节字符串
  * **********************************************************************
  * @remarks
+ * RPC_REQ 线格式：src uuid16 | request bytes
+ * （service 走帧 topic，call id 走帧 corr_id）
  ************************************************************************/
 std::string encode_rpc_req( const std::string& src_uuid_hex,
                             const std::string& request );
+
 /************************************************************************
- * @brief   split rpc req
- * @param   p
- * @param   src_uuid_hex
- * @param   request
- * @return  true
- * @return  false
+ * @brief   拆解 RPC_REQ 载荷
+ * @param   p 载荷字节字符串
+ * @param   src_uuid_hex 成功时回填的发送者 UUID 十六进制字符串
+ * @param   request 成功时回填的请求字节序列
+ * @return  true 表示拆解成功；false 表示载荷非法
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool split_rpc_req( const std::string& p,
                     std::string& src_uuid_hex,
                     std::string& request );
-// RPC_REP: status u8 | reply bytes（status 数值 == yymw::RpcStatus，DESIGN §8）
+
 /************************************************************************
- * @brief   encode rpc rep
- * @param   status
- * @param   reply
- * @return  std::string
+ * @brief   构造 RPC_REP 载荷
+ * @param   status 应答状态码（数值 == yymw::RpcStatus）
+ * @param   reply 应答字节序列
+ * @return  返回构造好的载荷字节字符串
  * **********************************************************************
  * @remarks
+ * RPC_REP 线格式：status u8 | reply bytes（status 数值 == yymw::RpcStatus，
+ * DESIGN §8）
  ************************************************************************/
 std::string encode_rpc_rep( std::uint8_t status, const std::string& reply );
+
 /************************************************************************
- * @brief   parse rpc rep
- * @param   p
- * @param   status
- * @param   reply
- * @return  true
- * @return  false
+ * @brief   解析 RPC_REP 载荷
+ * @param   p 载荷字节字符串
+ * @param   status 成功时回填的应答状态码
+ * @param   reply 成功时回填的应答字节序列
+ * @return  true 表示解析成功；false 表示载荷非法
  * **********************************************************************
  * @remarks
  ************************************************************************/

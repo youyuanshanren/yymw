@@ -12,7 +12,6 @@
  ************************************************************************/
 
 #pragma once
-// PAL socket 封装：BSD socket + poll（Linux/Android/QNX 同构）。
 // Windows 本轮不实现（DESIGN §10 允许后置）。
 #include <cstdint>
 #include <string>
@@ -22,47 +21,47 @@ namespace yymw {
 namespace pal {
 
 // ---- 通用 ----
+
 /************************************************************************
- * @brief   停止 fd
- * @param   fd
+ * @brief   关闭 socket fd 并将其置为 -1
+ * @param   fd 待关闭的 fd 引用，关闭后被置为 -1
  * **********************************************************************
  * @remarks
  ************************************************************************/
 void close_fd( int& fd );
+
 /************************************************************************
- * @brief   设置 nonblock
- * @param   fd
- * @param   on
- * @return  true
- * @return  false
+ * @brief   设置 socket 为非阻塞或阻塞模式
+ * @param   fd socket fd
+ * @param   on true 表示设为非阻塞；false 表示恢复阻塞
+ * @return  true 表示成功；false 表示失败
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool set_nonblock( int fd, bool on );
 
 // ---- TCP ----
-// 监听；port=0 时随机绑定，actual_port 回填。返回 fd 或 -1。
+
 /************************************************************************
- * @brief   tcp listen
- * @param   bind_ip
- * @param   port
- * @param   actual_port
- * @return  int
+ * @brief   创建 TCP 监听 socket 并绑定到 bind_ip:port
+ * @param   bind_ip 绑定的本机 IP 地址
+ * @param   port 绑定端口，0 表示由系统随机分配
+ * @param   actual_port 回填实际绑定的端口
+ * @return  返回监听 socket fd；失败返回 -1
  * **********************************************************************
  * @remarks
  ************************************************************************/
 int tcp_listen( const std::string& bind_ip,
                 std::uint16_t port,
                 std::uint16_t* actual_port );
-// accept，timeout_ms<0 阻塞；成功返回连接 fd 并回填 peer_ip/port，超时/失败返回
-// -1。
+
 /************************************************************************
- * @brief   tcp accept
- * @param   lfd
- * @param   peer_ip
- * @param   peer_port
- * @param   timeout_ms
- * @return  int
+ * @brief   在监听 socket 上接受一个 TCP 连接
+ * @param   lfd 监听 socket fd
+ * @param   peer_ip 回填对端 IP 地址
+ * @param   peer_port 回填对端端口
+ * @param   timeout_ms 超时毫秒数，小于 0 表示阻塞等待
+ * @return  成功返回连接 fd；超时或失败返回 -1
  * **********************************************************************
  * @remarks
  ************************************************************************/
@@ -70,50 +69,49 @@ int tcp_accept( int lfd,
                 std::string& peer_ip,
                 std::uint16_t& peer_port,
                 int timeout_ms );
-// 带超时连接，成功返回 fd，失败 -1。
+
 /************************************************************************
- * @brief   tcp connect
- * @param   ip
- * @param   port
- * @param   timeout_ms
- * @return  int
+ * @brief   带超时地发起 TCP 连接
+ * @param   ip 对端 IP 地址
+ * @param   port 对端端口
+ * @param   timeout_ms 连接超时毫秒数
+ * @return  成功返回连接 fd；失败返回 -1
  * **********************************************************************
  * @remarks
  ************************************************************************/
 int tcp_connect( const std::string& ip, std::uint16_t port, int timeout_ms );
-// 可靠发送全部字节；失败返回 false。
+
 /************************************************************************
- * @brief   send all
- * @param   fd
- * @param   buf
- * @param   len
- * @return  true
- * @return  false
+ * @brief   可靠发送全部字节，循环处理部分写直至发完
+ * @param   fd socket fd
+ * @param   buf 待发送数据缓冲区
+ * @param   len 待发送字节数
+ * @return  true 表示全部发送成功；false 表示失败
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool send_all( int fd, const void* buf, std::size_t len );
-// 读取到 acc 尾部；返回 1=有数据，0=超时(fd 仍开)，-1=错误/对端关闭。
+
 /************************************************************************
- * @brief   recv some
- * @param   fd
- * @param   acc
- * @param   timeout_ms
- * @return  int
+ * @brief   接收一次数据并追加到 acc 尾部
+ * @param   fd socket fd
+ * @param   acc 接收数据追加的目标字符串
+ * @param   timeout_ms 超时毫秒数
+ * @return  1 表示有数据；0 表示超时（fd 仍开启）；-1 表示错误或对端关闭
  * **********************************************************************
  * @remarks
  ************************************************************************/
 int recv_some( int fd, std::string& acc, int timeout_ms );
 
 // ---- UDP ----
-// 打开数据报 socket 并 bind 到 port（0=随机）；reuse 设 SO_REUSEADDR。
+
 /************************************************************************
- * @brief   udp open
- * @param   bind_ip
- * @param   port
- * @param   reuse
- * @param   actual
- * @return  int
+ * @brief   打开 UDP 数据报 socket 并绑定到 bind_ip:port
+ * @param   bind_ip 绑定的本机 IP 地址
+ * @param   port 绑定端口，0 表示由系统随机分配
+ * @param   reuse 是否设置 SO_REUSEADDR 端口复用
+ * @param   actual 回填实际绑定的端口
+ * @return  返回 socket fd；失败返回 -1
  * **********************************************************************
  * @remarks
  ************************************************************************/
@@ -121,15 +119,15 @@ int udp_open( const std::string& bind_ip,
               std::uint16_t port,
               bool reuse,
               std::uint16_t* actual );
+
 /************************************************************************
- * @brief   udp sendto
- * @param   fd
- * @param   ip
- * @param   port
- * @param   buf
- * @param   len
- * @return  true
- * @return  false
+ * @brief   向指定 ip:port 发送一个 UDP 数据报
+ * @param   fd socket fd
+ * @param   ip 目标 IP 地址
+ * @param   port 目标端口
+ * @param   buf 待发送数据缓冲区
+ * @param   len 待发送字节数
+ * @return  true 表示成功；false 表示失败
  * **********************************************************************
  * @remarks
  ************************************************************************/
@@ -138,16 +136,16 @@ bool udp_sendto( int fd,
                  std::uint16_t port,
                  const void* buf,
                  std::size_t len );
-// 收一个数据报；返回字节数，0=超时，-1=错误。回填 from ip/port。
+
 /************************************************************************
- * @brief   udp recvfrom
- * @param   fd
- * @param   buf
- * @param   buflen
- * @param   ip
- * @param   port
- * @param   timeout_ms
- * @return  int
+ * @brief   接收一个 UDP 数据报
+ * @param   fd socket fd
+ * @param   buf 接收缓冲区
+ * @param   buflen 接收缓冲区大小
+ * @param   ip 回填发送方 IP 地址
+ * @param   port 回填发送方端口
+ * @param   timeout_ms 超时毫秒数
+ * @return  返回接收字节数；0 表示超时；-1 表示错误
  * **********************************************************************
  * @remarks
  ************************************************************************/
@@ -157,14 +155,14 @@ int udp_recvfrom( int fd,
                   std::string& ip,
                   std::uint16_t& port,
                   int timeout_ms );
-// 加入组播组（含 IP_MULTICAST_IF 绑卡）；返回 fd 或 -1。
+
 /************************************************************************
- * @brief   udp join multicast
- * @param   port
- * @param   group
- * @param   itf_ip
- * @param   actual
- * @return  int
+ * @brief   打开 socket 并加入组播组（含 IP_MULTICAST_IF 绑定网卡）
+ * @param   port 绑定端口
+ * @param   group 组播组地址
+ * @param   itf_ip 使用的本机网卡 IP 地址
+ * @param   actual 回填实际绑定的端口
+ * @return  返回 socket fd；失败返回 -1
  * **********************************************************************
  * @remarks
  ************************************************************************/
@@ -172,77 +170,75 @@ int udp_join_multicast( std::uint16_t port,
                         const std::string& group,
                         const std::string& itf_ip,
                         std::uint16_t* actual );
-// 设置组播发送网卡与回环（供已存在的发送 socket 使用）。
+
 /************************************************************************
- * @brief   udp set multicast out
- * @param   fd
- * @param   itf_ip
- * @param   loop
- * @return  true
- * @return  false
+ * @brief   设置组播发送网卡与回环（供已存在的发送 socket 使用）
+ * @param   fd socket fd
+ * @param   itf_ip 组播发送使用的本机网卡 IP 地址
+ * @param   loop 是否开启组播回环
+ * @return  true 表示成功；false 表示失败
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool udp_set_multicast_out( int fd, const std::string& itf_ip, bool loop );
-// 开启 SO_BROADCAST。
+
 /************************************************************************
- * @brief   udp enable broadcast
- * @param   fd
- * @return  true
- * @return  false
+ * @brief   开启 SO_BROADCAST 广播选项
+ * @param   fd socket fd
+ * @return  true 表示成功；false 表示失败
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool udp_enable_broadcast( int fd );
-// 设置接收缓冲。
+
 /************************************************************************
- * @brief   设置 recv buffer
- * @param   fd
- * @param   bytes
- * @return  true
- * @return  false
+ * @brief   设置 socket 接收缓冲区大小
+ * @param   fd socket fd
+ * @param   bytes 缓冲区大小（字节）
+ * @return  true 表示成功；false 表示失败
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool set_recv_buffer( int fd, std::uint32_t bytes );
+
 /************************************************************************
- * @brief   设置 send buffer
- * @param   fd
- * @param   bytes
- * @return  true
- * @return  false
+ * @brief   设置 socket 发送缓冲区大小
+ * @param   fd socket fd
+ * @param   bytes 缓冲区大小（字节）
+ * @return  true 表示成功；false 表示失败
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool set_send_buffer( int fd, std::uint32_t bytes );
-// 设置 TCP_NODELAY。
+
 /************************************************************************
- * @brief   设置 tcp nodelay
- * @param   fd
- * @return  true
- * @return  false
+ * @brief   开启 TCP_NODELAY，禁用 Nagle 算法
+ * @param   fd socket fd
+ * @return  true 表示成功；false 表示失败
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool set_tcp_nodelay( int fd );
+
 /************************************************************************
- * @brief   send_all 带错误码输出：失败时 *err（可为 nullptr）写入 errno
- * @param   fd
- * @param   buf
- * @param   len
- * @param   err
+ * @brief   可靠发送全部字节，失败时输出错误码
+ * @param   fd socket fd
+ * @param   buf 待发送数据缓冲区
+ * @param   len 待发送字节数
+ * @param   err 回填失败时的 errno，可为 nullptr
  * @return  true 表示成功；false 表示失败
  * **********************************************************************
  * @remarks
  * 链路错误映射（DESIGN LINK_MONITOR §4.3 路径 C）依据 errno 判定断线原因。
  ************************************************************************/
 bool send_all( int fd, const void* buf, std::size_t len, int* err );
+
 /************************************************************************
  * @brief   启用 TCP keepalive：idle_s 秒空闲后以 intvl_s 秒间隔探 cnt_s 次
- * @param   fd
- * @param   idle_s
- * @param   intvl_s
- * @param   cnt_s
+ * @param   fd socket fd
+ * @param   idle_s 空闲多少秒后开始探测
+ * @param   intvl_s 探测间隔秒数
+ * @param   cnt_s 探测次数
  * @return  true 表示成功；false 表示失败（平台不支持 TCP_KEEP* 也返回 false）
  * **********************************************************************
  * @remarks
@@ -253,7 +249,12 @@ bool set_tcp_keepalive( int fd, int idle_s, int intvl_s, int cnt_s );
 
 // ---- 网络链路状态（链路监控，DESIGN LINK_MONITOR §4.1）----
 
-/// 单网卡状态快照（getifaddrs 聚合）。
+/************************************************************************
+ * @brief   单网卡状态快照（getifaddrs 聚合）
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
 struct IfaceState
 {
     std::string name;     ///< 网卡名（"eth0"）
@@ -262,18 +263,20 @@ struct IfaceState
     bool running = false; ///< IFF_RUNNING（链路协商成功，网线插着）
     bool loopback = false; ///< 回环接口
 };
+
 /************************************************************************
  * @brief   枚举网卡状态（Linux/Android/QNX 用 getifaddrs；Windows 返回 false）
- * @param   out
+ * @param   out 回填各网卡状态快照列表
  * @return  true 表示成功；false 表示失败
  * **********************************************************************
  * @remarks
  ************************************************************************/
 bool list_iface_states( std::vector<IfaceState>& out );
+
 /************************************************************************
  * @brief   查询 IPv4 默认路由（/proc/net/route；QNX 无该文件返回 false）
- * @param   iface
- * @param   gateway
+ * @param   iface 回填默认路由网卡名
+ * @param   gateway 回填默认网关地址
  * @return  true 表示存在默认路由；false 表示无或平台不支持
  * **********************************************************************
  * @remarks
@@ -281,32 +284,32 @@ bool list_iface_states( std::vector<IfaceState>& out );
 bool default_route( std::string& iface, std::string& gateway );
 
 // ---- IPC（AF_UNIX 数据报，同机可靠小消息；DESIGN §6.2）----
-// 绑定一个 AF_UNIX SOCK_DGRAM 到 path（先 unlink 残留）；返回 fd 或 -1。
+
 /************************************************************************
- * @brief   ipc bind
- * @param   path
- * @return  int
+ * @brief   绑定 AF_UNIX 数据报 socket 到指定路径
+ * @param   path socket 路径，绑定前先 unlink 清理残留
+ * @return  返回 socket fd；失败返回 -1
  * **********************************************************************
  * @remarks
  ************************************************************************/
 int ipc_bind( const std::string& path );
-// 绑定到系统分配的抽象/临时路径，回填 actual_path；返回 fd 或 -1。
+
 /************************************************************************
- * @brief   ipc bind auto
- * @param   actual_path
- * @return  int
+ * @brief   绑定到系统自动分配的抽象/临时路径
+ * @param   actual_path 回填实际绑定的路径
+ * @return  返回 socket fd；失败返回 -1
  * **********************************************************************
  * @remarks
  ************************************************************************/
 int ipc_bind_auto( std::string& actual_path );
+
 /************************************************************************
- * @brief   ipc sendto
- * @param   fd
- * @param   path
- * @param   buf
- * @param   len
- * @return  true
- * @return  false
+ * @brief   向指定路径的 socket 发送一个数据报
+ * @param   fd socket fd
+ * @param   path 目标 socket 路径
+ * @param   buf 待发送数据缓冲区
+ * @param   len 待发送字节数
+ * @return  true 表示成功；false 表示失败
  * **********************************************************************
  * @remarks
  ************************************************************************/
@@ -314,15 +317,15 @@ bool ipc_sendto( int fd,
                  const std::string& path,
                  const void* buf,
                  std::size_t len );
-// 收一个数据报；返回字节数，0=超时，-1=错误。回填 from path（可能为空）。
+
 /************************************************************************
- * @brief   ipc recvfrom
- * @param   fd
- * @param   buf
- * @param   buflen
- * @param   from_path
- * @param   timeout_ms
- * @return  int
+ * @brief   接收一个数据报
+ * @param   fd socket fd
+ * @param   buf 接收缓冲区
+ * @param   buflen 接收缓冲区大小
+ * @param   from_path 回填发送方路径（可能为空）
+ * @param   timeout_ms 超时毫秒数
+ * @return  返回接收字节数；0 表示超时；-1 表示错误
  * **********************************************************************
  * @remarks
  ************************************************************************/

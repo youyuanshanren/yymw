@@ -36,29 +36,6 @@ namespace yyshm {
 inline constexpr std::uint32_t kMaxPoolSlots = 64;
 
 /************************************************************************
- * @brief   池化共享内存
- * @date    2026-12-07
- * **********************************************************************
- * @remarks
- * 布局（inner one-shot 段内部）：
- *   inner ShmHeader (256B)
- *   PoolHeader {
- *       magic/version/header_size
- *       slot_size / slot_count
- *       SlotMeta slots[kMaxPoolSlots]
- *       SlotHolders holders[kMaxPoolSlots]
- *   }
- *   slot 0
- *   slot 1
- *   ...
- * - 每个 slot 有自己的跨进程 refcount / generation / length；
- * - producer allocate 时 CAS refcount 0→1，generation++；
- * - consumer attach 时校验 generation，再 CAS refcount +1，并注册 PID；
- * - producer 侧 deallocate 延迟 retire_grace_ms 后释放自己的引用；
- * - 所有引用归零时 slot 重新可用；
- * - reaper 定期扫描 holders，kill(pid,0) 探活，清理崩溃进程的引用。
- ************************************************************************/
-/************************************************************************
  * @brief   每个 slot 的持有者 PID 记录（用于崩溃回收）
  * @date    2026-12-07
  * **********************************************************************
@@ -175,6 +152,29 @@ struct SlotMeta
     std::atomic<std::uint64_t> length { 0 };
 };
 
+/************************************************************************
+ * @brief   池化共享内存
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ * 布局（inner one-shot 段内部）：
+ *   inner ShmHeader (256B)
+ *   PoolHeader {
+ *       magic/version/header_size
+ *       slot_size / slot_count
+ *       SlotMeta slots[kMaxPoolSlots]
+ *       SlotHolders holders[kMaxPoolSlots]
+ *   }
+ *   slot 0
+ *   slot 1
+ *   ...
+ * - 每个 slot 有自己的跨进程 refcount / generation / length；
+ * - producer allocate 时 CAS refcount 0→1，generation++；
+ * - consumer attach 时校验 generation，再 CAS refcount +1，并注册 PID；
+ * - producer 侧 deallocate 延迟 retire_grace_ms 后释放自己的引用；
+ * - 所有引用归零时 slot 重新可用；
+ * - reaper 定期扫描 holders，kill(pid,0) 探活，清理崩溃进程的引用。
+ ************************************************************************/
 struct alignas( 64 ) PoolHeader
 {
     static constexpr std::uint32_t kMagic   = 0x5A504F4Fu;  // "ZPOO"

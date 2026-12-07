@@ -2,7 +2,7 @@
  * @copyright Copyright (c) 2026
  *            All rights reserved.
  * **********************************************************************
- * @brief   节点本体（DESIGN §2）：uuid、host_id、名称、配置、能力位、监听端点。
+ * @brief   节点本体（DESIGN §2）：uuid、host_id、名称、配置、能力位、监听端点
  * @file    node_context.h
  * @author  yongliang.wang (youyuanshanren@163.com)
  * @version 0.0.1
@@ -12,7 +12,7 @@
  ************************************************************************/
 
 #pragma once
-// 节点本体（DESIGN §2）：uuid、host_id、名称、配置、能力位、监听端点。
+
 #include <string>
 
 #include "yymw/config.h"
@@ -20,6 +20,12 @@
 namespace yymw {
 namespace core {
 
+/************************************************************************
+ * @brief   节点本体上下文，持有节点身份与监听端点等信息
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
 struct NodeContext
 {
     std::string uuid_hex;        // 16B 节点标识（hex）
@@ -34,7 +40,13 @@ struct NodeContext
 
     const Config* config = nullptr;  // 指向 Middleware 生命周期内的配置
 
-    /// 从 Config 初始化（uuid 为空则随机；host_id 解析）。
+    /************************************************************************
+     * @brief   从配置初始化节点上下文
+     * @param   cfg 中间件配置
+     * **********************************************************************
+     * @remarks
+     * uuid 为空则随机生成；host_id 由配置解析而来
+     ************************************************************************/
     void init( const Config& cfg );
 };
 
