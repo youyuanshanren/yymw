@@ -23,7 +23,7 @@
 //
 // 2. QnxTypedMem（Protocol::QnxTypedMem）
 //    QNX 专有的 typed memory object：
-//      fd = posixTypedMemOpen(path, O_RDWR,
+//      fd = posix_typed_mem_open(path, O_RDWR,
 //      POSIX_TYPED_MEM_ALLOCATE_CONTIG); ptr = mmap(nullptr, size,
 //      PROT_READ|PROT_WRITE,
 //                 MAP_SHARED | MAP_PHYS, fd, 0);
@@ -719,13 +719,13 @@ public:
         }
 
         region_     = std::make_shared<TypedRegion>();
-        region_->fd = ::posixTypedMemOpen(
+        region_->fd = ::posix_typed_mem_open(
             cfg_.device.c_str(), O_RDWR, POSIX_TYPED_MEM_ALLOCATE_CONTIG );
         if ( region_->fd < 0 )
         {
             if ( err )
             {
-                *err = std::string( "qnx-typed: posixTypedMemOpen(" )
+                *err = std::string( "qnx-typed: posix_typed_mem_open(" )
                        + cfg_.device + ") failed: " + std::strerror( errno );
             }
             region_.reset();
@@ -944,7 +944,7 @@ public:
         const std::string path = desc.nameString();
         auto region            = std::make_shared<TypedRegion>();
 
-        region->fd = ::posixTypedMemOpen(
+        region->fd = ::posix_typed_mem_open(
             path.c_str(), O_RDWR, POSIX_TYPED_MEM_ALLOCATE_CONTIG );
         if ( region->fd < 0 )
         {
