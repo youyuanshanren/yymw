@@ -1,15 +1,333 @@
-# yymw — 自研后端（backend-selfbuilt 分支）
+# yymw
 
-本分支是 yymw 的完全自研通信中间件实现：传输后端为自研 core 网络层，零第三方传输依赖，不链接 zenoh / nng，也不包含 `3rdpart/`。
+跨平台（Linux / Android / QNX / Windows）通信中间件**主线实现**：完全自研 `core` 后端，零第三方传输依赖。
 
-- `master` 与 `backend-thirdparty` 分支保留基于第三方库（zenoh / nng）的后端实现。
-- 设计说明见 `docs/DESIGN.md`。
-- 共享内存实现见 `include/yyshm`、`src/shm`；平台适配见 `src/pal`。
+- **后端选型**：编译期单选 `YYMW_TRANSPORT=core`（默认且唯一合法值）；不链接 zenoh / nng，仓库内不含 `3rdpart/`。`IBackendManager` 保留为外部传输插件扩展点。
+- **控制面**：统一 `Middleware / Publisher / Subscriber / RpcClient / RpcServer` 公开 API；内部 `NodeContext → TopicRegistry → Router → ITransport` 分层，传输线程不直接执行业务回调，统一派发到回调线程池。
+- **传输面**：TCP（可靠）、UDP / 组播 / 广播（BestEffort）、UDS 同机数据通道（`net.ipc_mode=uds`，默认）；WebSocket 为设计可选扩展，当前未实现。
+- **数据面**：同机大帧走自研共享内存（`ShmPool` / `ShmRing` / `RefCount` + `FdChannel`），同机小帧或无 SHM 能力订阅者走 UDS；远端按 QoS 走 TCP / UDP / 组播。同一条消息可同时命中本地 SHM 与远端网络订阅者（同机零拷贝 + 远端单发，`fanout_demo` 已验证）。
+- **发现**：本机全局注册表段（零配置同机 topic 自动建连）+ UDP beacon v2 / 静态单播 peer（跨机按 topic 匹配建连、进程崩溃后自动重连）。
+- **工程化**：内置迷你 JSON 解析器（零依赖全局配置）、ACL 三维度五生效点、逐主题 `TopicStats`、自研 `FrameCodec`（显式小端序列化）+ 大帧自动拆组包。
 
-## Linux 构建与测试
+> 主线即本实现。第三方 zenoh / nng 后端的最后状态保留在 `backend-thirdparty` 分支作历史存档，不再随主线演进。
+
+### 平台支持状态
+
+| 平台 | SHM / 本机面 | 网络面 | 备注 |
+| --- | --- | --- | --- |
+| Linux x86_64 | 已验证（POSIX shm + fd 通道、池化、崩溃强收） | 已验证（TCP / UDP / UDS / 组播 beacon） | 24/24 ctest + 12 个自校验 demo 全绿 |
+| Android arm64 | 已验证（ashmem/memfd + fd 传递、UDS 抽象命名空间） | 已验证（PC ↔ 板 RNDIS 跨机收发与重连） | 20/20 测试 + 11/11 demo 全 PASS；ctest 须上板跑 |
+| QNX 7.1 aarch64le | 代码就绪（GCC 8.3 降为 C++17 + 专用 toolchain） | 代码就绪 | 未完成目标机双进程联调 |
+| Windows x64 | PAL 为显式 stub | 未承诺 | 代码用 PAL 隔离，当前不作为交付平台 |
+
+> 本目录只放方案与实现，不改动 `../middleware` 与 `../yytools`。`yytools/libyytools/share_memory.cpp` 中的 POSIX/SysV 实现作为平台层参考，其“创建/打开 + mmap + 崩溃信号清理”的语义被吸收进 `yyshm` 的 POSIX provider。
+
+---
+
+## 1. 为什么主线改成完全自研后端
+
+| 事实 | 影响 |
+| --- | --- |
+| zenoh-pico 没有 `Z_FEATURE_SHARED_MEMORY` | 无法使用 `zenoh::ShmProvider` / `ZShmMut`，大数据必须走自研段 + 描述符 |
+| zenoh-pico `Z_BATCH_UNICAST_SIZE = 2048`，≥4 KB 拷贝消息静默丢失 | 传输必须“超 MTU 自动分块 + 明确错误/计数”，禁止静默丢帧路径 |
+| zenoh-pico `z_open` 失败后进程内状态污染 | 连接失败必须可干净重试，连接对象不留全局残留状态 |
+| nng 无自动分片、PUSH drain 丢尾帧、无自动发现 | 拆组包、`flush(timeout_ms)` 与发现层必须是一等公民 |
+| 同一 SoC 上 Android + Linux / QNX 的定制共享内存常无 fd，只有物理地址/事件 | 需要无 fd 的 `Provider` / `Attacher` 插件，不能绑死某一种传输的 SHM 机制 |
+| 组播在 USB RNDIS / 车载网络不稳定、双网卡容易走错卡 | 发现必须支持静态单播 peer 兜底与显式绑卡 |
+
+因此主线收敛为一套自研 `core`：用 OS socket / shm / 线程原语实现 pub-sub、RPC、传输、共享内存与发现；第三方传输只能通过 `IBackendManager` 从外部注入，仓库内不再维护第二套后端。
+
+---
+
+## 2. 目录结构
+
+```
+yymw/
+├── README.md                     # 本文件：总览与决策
+├── CMakeLists.txt                # 顶层构建入口；YYMW_TRANSPORT=core 编译期单选
+├── LICENSE
+├── docs/
+│   ├── DESIGN.md                 # 自研中间件详细设计：目标/架构/API/传输/SHM/RPC/发现/ACL/坑/类清单
+│   └── DESIGN_OPTIMIZATION_DETAIL.md # 零配置建连、relay/选举/中心 router 优化设计与实施状态
+├── include/
+│   ├── yymw/                     # 统一通信层（对外 API，与既有 yymw 头文件兼容）
+│   │   ├── middleware.h          #   Middleware / MiddlewareFactory
+│   │   ├── publisher.h / subscriber.h
+│   │   ├── message.h / shm_buffer.h
+│   │   ├── rpc_client.h / rpc_server.h / rpc_result.h
+│   │   ├── config.h / qos.h / acl.h / endpoint.h / stats.h
+│   │   ├── backend.h             #   传输插件接口（扩展点，默认后端即 core）
+│   │   ├── global_registry.h     #   本机全局节点表只读遍历
+│   │   ├── chunked.h / chunk_reassembler.h
+│   │   ├── types.h / platform.h / export.h / config_loader.h
+│   └── yyshm/                    # 共享内存抽象层：protocol / descriptor / envelope /
+│                                 # segment / provider / attacher / registry / pool /
+│                                 # refcount / allocator / fd_channel / event_notifier / cache_ops
+├── src/
+│   ├── mw/                       # 应用层实现：middleware / config_loader / endpoint /
+│   │                             # publisher / subscriber / message / shm_buffer / rpc_*
+│   ├── backend/core/             # 自研后端（主线）
+│   │   ├── core_backend.cpp/.h   #   后端总装：选路、组网、ACL、RPC、统计
+│   │   ├── node_context.*        #   uuid / host_id / 生命周期
+│   │   ├── topic_matcher.* / topic_registry.* #  zenoh 风格通配符匹配与订阅表
+│   │   ├── router.* / qos_scheduler.* / peer_send_queue.* / dedup_window.h
+│   │   ├── chunker.* / frame_codec.* / callback_executor.*
+│   │   ├── discovery_manager.*   #   beacon v2、租约、静态 peer
+│   │   ├── shm_plane.* / shm_global_registry.* # 本机数据面与全局注册表
+│   │   ├── acl_engine.* / rpc_dispatcher.* / common.*
+│   │   └── transport/
+│   │       ├── itransport.h
+│   │       ├── tcp_transport.*   #     长度前缀帧 + 持久重连
+│   │       ├── datagram_transport.* #   UDP 单播 / 组播 / 广播
+│   │       └── ipc_transport.*   #     UDS 同机数据通道
+│   ├── shm/                      # 共享内存实现（按平台分层）
+│   │   ├── common/               #   descriptor / registry / allocator / pool_shm
+│   │   ├── posix/fd_channel.cpp  #   AF_UNIX + SCM_RIGHTS
+│   │   ├── linux/                #   posix_shm / dmabuf_shm
+│   │   ├── android/ashmem_shm.cpp
+│   │   ├── qnx/qnx_shm.cpp
+│   │   ├── windows/win_shm.cpp
+│   │   └── custom/               #   厂商定制 Provider/Attacher 插槽
+│   └── pal/                      # 平台适配：pal_socket / pal_time（其余原语按平台条件编译）
+├── examples/                     # 15 个自校验 demo，均打印 PASS/FAIL 并返回退出码
+│   ├── hello_pubsub.cpp          #   基础 API、通配符、Message 元数据、stats
+│   ├── net_pubsub_demo.cpp / comm_demo.cpp / big_frame_demo.cpp
+│   ├── qos_demo.cpp / chunked_demo.cpp / shm_demo.cpp / yyshm_pool_demo.cpp
+│   ├── rpc_demo.cpp / config_demo.cpp / acl_demo.cpp
+│   ├── discovery_demo.cpp / registry_demo.cpp
+│   ├── fanout_demo.cpp           #   同机 SHM + 远端 TCP 多发
+│   └── reconnect_demo.cpp        #   跨机零配置按 key 建连 + 崩溃重启重连
+├── tests/                        # 24 个测试目标（单测 + 本机/跨机 e2e）
+├── scripts/
+│   ├── package.sh                #   三平台预编译包打包入口
+│   └── pkg/                      #   集成包 CMakeLists / README / USAGE / yymwConfig
+├── cmake/                        # QNX toolchain、QNX 编译补丁、find_package 模板
+├── build-pkg/ / dist/            # 打包中间产物与 dist/yymw 集成包
+└── .clang-format / .gitignore
+```
+
+---
+
+## 3. 对外 API 速览
+
+```cpp
+#include "yymw/middleware.h"
+
+yymw::Config cfg = yymw::Config::create_default();
+cfg.node_name = "camera-front";
+cfg.net.interfaces = {"192.168.42.1"};              // 双网卡必须显式指定
+cfg.discovery.unicast_peers = {"192.168.42.129:7400"}; // 组播不可用时兜底
+
+auto mw = std::make_unique<yymw::Middleware>();
+if (!mw->initialize(cfg)) { return 1; }             // backend_name() == "core"
+
+// 订阅支持 zenoh 风格通配符：* 一层，**/# 任意层（含零层）
+auto sub = mw->create_subscriber("vehicle/camera/#", [](const yymw::Message& m) {
+    // m.topic() / m.seq() / m.transport() / m.data() / m.size()
+});
+auto pub = mw->create_publisher("vehicle/camera/front/yuv");
+pub->publish("hello");
+
+// 零拷贝发送：达到阈值且 SHM 可用时借出共享内存块，否则堆缓冲兜底
+auto buf = pub->borrow(1920 * 1080 * 3);
+// ... 填充 buf.data() ...
+pub->publish(std::move(buf));
+
+mw->flush(1000);
+auto st = mw->stats();                              // NodeStats，含 st.topics 逐主题指标
+for (const auto& t : st.topics) {
+    // t.topic / t.published / t.received / t.dropped / t.dedup_dropped
+}
+
+// 收尾顺序：先组件 shutdown，再 Middleware shutdown
+sub->shutdown();
+pub->shutdown();
+mw->shutdown();
+```
+
+从 JSON 文件初始化：`mw->initialize("/etc/yymw/config.json")` 或设置 `cfg.config_file`。`IBackendManager` 仍可从外部注入（`Middleware(std::unique_ptr<IBackendManager>)`），但主线不内置 zenoh / nng 实现。
+
+---
+
+## 4. 关键设计决策
+
+1. **编译期后端单选**  
+   `YYMW_TRANSPORT=core` 是唯一合法值；传其他值在 CMake 配置期直接报错。运行时不再有“多后端切换”，避免两套语义分叉。
+
+2. **分层与线程约束**  
+   核心层不直接依赖平台 socket API，统一走 `pal::*` 与 `ITransport`；传输线程只做收发，业务回调进回调线程池，每订阅者保序。
+
+3. **Router 只面对逻辑订阅者**  
+   `Publisher::publish` → `Router::route` 按订阅者逐个生成 `DeliveryPlan`：同机 SHM / UDS、远端 TCP / UDP / 组播；同机已走 SHM 的订阅者不再收网络副本，避免双投递。
+
+4. **发现是一等公民**  
+   本机靠全局注册表段启动即得节点与主题表；跨机靠 beacon v2（主题内联 + 周期重发）+ 无状态 MatchPlanner 按 key 匹配建连，uuid 字典序小者发起。不维护中心目录副本 / gossip / LWW，租约表只判死。
+
+5. **零配置为默认，静态配置可覆盖**  
+   `registry.auto_connect=true`（默认）时，同机主题匹配即直连 `127.0.0.1:ctrl_port`；跨机无端点时靠 beacon 自动建连。固定拓扑可用 `listen_endpoint` / `connect_endpoint` / `unicast_peers` / ACL 锁定。
+
+6. **显式线格式 + 分块 + 去重**  
+   所有帧显式小端序列化，禁止裸结构体上线；超阈值自动分块（UDP 单块 ≤ 1400 B），接收端按 `(source_node, msg_id)` 去重，可靠语义为“连接内可靠 + 去重”，不承诺 exactly-once。
+
+7. **ACL 与指标内建**  
+   节点名 / IP-CIDR / topic 三维度，deny 优先；在发现、连接、订阅、发布、RPC 五个点强制生效，同机 SHM 路径同样过 ACL。`TopicStats` 逐主题统计 published / received / dropped / dedup_dropped。
+
+8. **有序关停**  
+   先停组件与数据面，再停回调池与发现；`flush(timeout_ms)` 排空可靠队列，`shutdown()` 幂等且 `Middleware` 析构前保留 backend，避免回调访问已销毁对象。
+
+---
+
+## 5. 共享内存与同机多发
+
+| 路径 | 触发条件 | 行为 |
+| --- | --- | --- |
+| SHM | 同机、`host_id` 相同、对端声明 SHM 能力、消息 ≥ `shm.threshold` | 写共享环一次，所有同机读者共享同一 slot（引用计数 = 读者数） |
+| UDS | 同机小帧，或对端无 SHM 能力 | `net.ipc_mode="uds"`（默认）走 Unix domain socket；`"tcp"` / `"off"` 退回 TCP 回环 |
+| UDP / 组播 | 远端且 QoS = BestEffort | 单播；同组多个订阅者只发一次组播 |
+| TCP | 远端且 QoS = Reliable | 每 Peer 独立发送队列与写线程，按 priority 调度 |
+
+- 两类段职责分离：**全局注册表段**小而稳定（节点表、主题摘要、心跳），**数据段池**大而高频；两者合一会让注册表被数据流拖累且异常清理粒度太粗。
+- 数据环按发布者组织，slot 头含 `state / seq / payload_len / refcount / timestamp`；写者先设 refcount 再以 release 语义置 Ready，读者从 `latest_seq + 1` 起步并在本地做主题过滤。
+- 池化：`ShmPool` 常驻大段 + 固定 slot 空闲栈，fd 只传一次；`generation` 防止迟到读者读到已复用 slot，`retire_grace_ms` 给 attach 留窗口。
+- 崩溃兜底：注册表心跳 + `pid` 存活探测（含启动时间防 pid 复用）+ 超时强收；纯 RAII 无法覆盖进程崩溃，这三件套是必备而非可选。
+- 跨 uid 场景（root 服务 ↔ APK）：`FdChannel` 用 `SO_PEERCRED` 校验 uid，需显式放开 `allow_any_peer_uid`；Android 用抽象命名空间 UDS（`"@"` 前缀）避开目录权限问题。
+
+---
+
+## 6. 自动发现与零配置建连
+
+| 通道 | 范围 | 用途 |
+| --- | --- | --- |
+| 全局注册表段 | 同机 | 启动即得全量本机节点与主题，直接握手建数据面 |
+| UDP beacon v2 | 同子网 | 周期通告 node_id / host_id / 端点 / 能力 / 主题摘要与版本，租约淘汰 |
+| 静态单播 peer | 任意可达 | 组播不可用链路（RNDIS / 跨子网）或固定拓扑兜底 |
+
+- 主题变更走增量 `SUB/UNSUB/PUB_ADVERTISE`；`SVC_ADVERTISE` 把 RPC 服务名纳入通告（server → pub，client → sub）。
+- 静态 `connect_endpoint` 为持久重连目标：断线后退避重拨，重连后自动重放订阅与 RPC 服务；ACL 拒绝关闭的连接不重拨。
+- 双向确认：先发现对方的一方不得停止发 beacon；租约超时与 FIN/RST 分别判 `lease_timeout` / `disconnect`。
+- 多网卡：beacon 在配置网卡上各发一份，组播收发显式绑 `IP_MULTICAST_IF`，避免“本机通、跨机不通”。
+- 测试约定：`registry.auto_connect` 默认开启，共享注册表段会让并行 ctest 因 topic 撞车误连；e2e 测试必须显式设 `false`，并使用独立 `segment_name` 与专属 topic 前缀。
+
+---
+
+## 7. 配置速览
+
+内置迷你 JSON 解析器（对象/数组/字符串/数字/布尔/null，支持注释），加载顺序：内置默认 ← 全局文件（`YYMW_CONFIG` / `/etc/yymw/config.json`）← 应用传入 `Config` 的非默认字段。未知字段告警，非法值报错并指出路径。
+
+```jsonc
+{
+  "node": { "name": "camera-front", "host_id": "" },
+  "net": {
+    "interfaces": ["192.168.42.1"],
+    "tcp_listen": "0.0.0.0:7447",
+    "ipc_mode": "uds",
+    "ipc_rcvbuf_bytes": 4194304
+  },
+  "discovery": {
+    "enabled": true,
+    "mcast_group": "239.255.42.1", "mcast_port": 7400,
+    "unicast_peers": ["192.168.42.129:7400"]
+  },
+  "registry": {
+    "enabled": true, "segment_name": "yymw_registry",
+    "heartbeat_ms": 1000, "dead_ms": 3000, "auto_connect": true
+  },
+  "shm": {
+    "mode": "auto", "threshold": 4096,
+    "alloc_mode": "pooled", "pool_slot_size": 8388608, "pool_slot_count": 8,
+    "fallback_copy": true, "allow_any_peer_uid": false
+  },
+  "chunked": { "enabled": true, "threshold": 2048, "chunk_size": 1400 },
+  "qos": {
+    "default": { "reliability": "reliable", "history": "keep_last", "depth": 64 },
+    "topics": [
+      { "pattern": "vehicle/camera/**", "reliability": "best_effort", "transport": "mcast" },
+      { "pattern": "vehicle/control/#", "reliability": "reliable", "priority": 9 }
+    ]
+  },
+  "acl": {
+    "allow_nodes": ["camera-*", "display-*"],
+    "deny_nodes": [], "allow_cidrs": ["192.168.42.0/24"],
+    "deny_topics": ["secret/**"], "allow_topics": []
+  },
+  "rpc": { "default_timeout_ms": 10000 }
+}
+```
+
+端点格式：`tcp/192.168.42.1:7447`、`udp/...`、`mcast/239.255.0.1:7400@if=eth0`、`shm/domain0`、`ipc//tmp/xx.sock`。
+
+---
+
+## 8. 文档索引
+
+| 文档 | 内容 |
+| --- | --- |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | 设计基线与强约束：目标/非目标、总体架构、公开头文件、pub-sub、传输、SHM、RPC、发现、PAL、全局配置、ACL、坑位清单、类清单、测试计划、里程碑 |
+| [`docs/DESIGN_OPTIMIZATION_DETAIL.md`](docs/DESIGN_OPTIMIZATION_DETAIL.md) | OPT-01~05 优化设计：零配置建连（M1 已落地）、relay 聚合与 SHM 扇出 / 自动选举 / 中心 router daemon（M3~M5 未编码）、风险与分期 |
+| [`scripts/pkg/USAGE.md`](scripts/pkg/USAGE.md) | `scripts/package.sh` 产出的 `dist/yymw` 集成包使用指南（头文件、静态/动态库、`find_package(yymw)`） |
+
+---
+
+## 9. 与现有工程的关系
+
+- `middleware/libmw`：沿用 `Middleware / Publisher / Subscriber / RpcServer / RpcClient` 的分层与 PIMPL 写法；`yymw` 不依赖、不修改该目录。
+- `yytools/libyytools/share_memory.cpp`：POSIX/SysV 的创建、`mmap`、信号清理逻辑作为 `yyshm::PosixProvider` 参考；不直接链接 yytools。
+- `backend-thirdparty` 分支：第三方 zenoh / nng 后端的最后状态，仅作存档与对照，不再合入主线。
+- 预编译包：`scripts/package.sh` 产出 `dist/yymw/{include,lib/<platform>,cmake/yymw}`，含来源 commit 与 sha256 的 `MANIFEST.txt`；下游通过 `find_package(yymw)` 接入。
+
+---
+
+## 10. 构建、测试与验证记录
+
+### Linux
 
 ```bash
-cmake -S . -B build-linux -DYYMW_BUILD_TESTS=ON -DYYMW_BUILD_EXAMPLES=ON
-cmake --build build-linux -j
-ctest --test-dir build-linux --output-on-failure
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+      -DYYMW_BUILD_EXAMPLES=ON -DYYMW_BUILD_TESTS=ON
+cmake --build build -j
+ctest --test-dir build --output-on-failure
 ```
+
+自校验 demo（构建后位于 `build/output/bin`）：
+
+```bash
+./hello_pubsub            # 基础 API / 通配符 / stats
+./fanout_demo pub         # 另开终端：./fanout_demo local、./fanout_demo remote
+./reconnect_demo pc dev 47001 192.168.42.129:47002 45   # 跨机零配置建连 + 崩溃重连
+```
+
+### 预编译包
+
+```bash
+./scripts/package.sh                                   # 默认 linux-x64
+./scripts/package.sh --platform linux-x64 --platform android-arm64 --platform qnx-aarch64
+```
+
+Android 需 `ANDROID_NDK`，QNX 需 `HQX_TOOLCHAIN_PATH`；Android 上 `ctest` 宿主机不可执行，必须 `adb push` 二进制后上板运行。
+
+### 本机验证结论
+
+环境：Linux x86_64 / GCC 13 / CMake 3.20+；Android arm64-v8a（NDK r27d，设备 `27a0dc4f01234567`）；跨机 PC `192.168.42.1` ↔ 板 `rndis0 192.168.42.129`。
+
+| 验证项 | 结果 |
+| --- | --- |
+| Linux ctest | 24/24 全绿（连续多轮），含 fanout / RPC / ACL / 注册表崩溃清理 / 主题目录 e2e |
+| Linux demo | 12 个自校验 demo 全 PASS |
+| Android | 20/20 测试 + 11/11 demo 全 PASS |
+| 跨机综合 | `comm_demo`、4 MB `big_frame_demo`、`fanout_demo` 三节点真机全 PASS（板 pub 零拷贝 → 板 local `via=shm` + PC remote `via=tcp`，逐字节校验） |
+| 零配置 + 崩溃重连 | 无 `connect_endpoint`，仅 beacon 按 key 建连；`kill -9` 板端后约 5 s 判掉线，重启（新 uuid）后首拍 beacon 自动重建，PC `recv_peer=34`、板 `recv_peer=25`，均 PASS |
+| 同机零配置 topic 自动建连 | 注册表槽 v2（pub/sub 主题内联）+ 周期扫描匹配建连，节点重启后自动重建 |
+| ACL 运行时 | 发现 / 连接 / 订阅 / 发布 / RPC 五点全部挂接；`test_acl_runtime` 与 `acl_demo` 覆盖 |
+| 逐主题统计 | `mw.stats().topics` 填充 published / received / dropped / dedup_dropped |
+
+> QNX 代码已按 GCC 8.3 / C++17 适配并编译就绪，目标机双进程联调待做；Windows PAL 为显式 stub，不作为当前交付平台。
+
+---
+
+## 11. 已知边界与后续
+
+- **未实现**：WebSocket 传输（配置字段保留）、relay 聚合订阅 / 单 TCP 入口转发、转发者自动选举与故障切换、中心 `yymw-router` daemon（`docs/DESIGN_OPTIMIZATION_DETAIL.md` M3~M5）。
+- **不承诺**：跨互联网 NAT 穿透、TLS/加密、磁盘持久化、exactly-once；可靠语义为“连接内可靠 + 接收端去重”。
+- **平台**：QNX 实机待验证；Windows 数据面/发现未承诺；Android 上 SHM 与注册表按 `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` 开关编译。
+- **历史文本**：部分头文件注释仍留有 zenoh / nng 字眼（如 `ChunkedConfig` 的来历说明），仅为迁移背景；主线运行路径不使用这些第三方库。
+- **并发测试**：涉及同机注册表的用例必须隔离 `segment_name` 与 topic 前缀，并显式关闭 `registry.auto_connect`。
