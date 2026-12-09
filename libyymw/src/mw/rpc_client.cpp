@@ -13,6 +13,8 @@
 
 #include "yymw/rpc_client.h"
 
+#include <chrono>
+#include <thread>
 #include <utility>
 
 #include "yymw/backend.h"
@@ -52,6 +54,28 @@ bool RpcClient::call( const std::string& request,
     }
     out = impl_->callResult( request, timeout_ms );
     return out.ok();
+}
+
+bool RpcClient::waitForService( std::uint64_t timeout_ms )
+{
+    if ( !impl_ )
+    {
+        return false;
+    }
+    const auto deadline = std::chrono::steady_clock::now()
+                          + std::chrono::milliseconds( timeout_ms );
+    for ( ;; )
+    {
+        if ( impl_->hasService() )
+        {
+            return true;
+        }
+        if ( std::chrono::steady_clock::now() >= deadline )
+        {
+            return false;
+        }
+        std::this_thread::sleep_for( std::chrono::milliseconds( 20 ) );
+    }
 }
 
 void RpcClient::callAsync( const std::string& request,

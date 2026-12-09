@@ -391,6 +391,16 @@ public:
     [[nodiscard]] bool hasRemoteService( const std::string& service );
 
     /************************************************************************
+     * @brief   查询某服务当前是否可调用（本机已注册或对端已通告）
+     * @param   service 服务名
+     * @return  true 表示可调用；false 表示服务目录中尚无该服务
+     * **********************************************************************
+     * @remarks
+     * 供 RpcClient::waitForService 消除“连接已建立但服务通告未到达”的竞态
+     ************************************************************************/
+    [[nodiscard]] bool hasService( const std::string& service );
+
+    /************************************************************************
      * @brief   注册对端上/下线事件回调（LINK_MONITOR §4.4；不依赖发现）
      * @param   cb 事件回调；Down 携带 reason + ErrorCode
      * @return  true 表示注册成功

@@ -43,8 +43,13 @@ NetworkStatus probeOnce( ProbeMode mode,
     }
     std::string active_iface;
     std::string active_addr;
-    bool link_up = false;
+    bool link_up  = false;
     bool has_addr = false;
+    // 默认路由网卡优先：多网卡设备（容器网桥 / USB 网卡 / WiFi 并存）下，
+    // 枚举顺序不代表实际出流量网卡，取默认路由网卡才能反映真实链路。
+    std::string gw_iface;
+    std::string gw;
+    const bool has_route = pal::defaultRoute( gw_iface, gw );
     for ( auto& i : ifaces )
     {
         if ( i.loopback )
@@ -56,16 +61,23 @@ NetworkStatus probeOnce( ProbeMode mode,
             link_up = true;
             if ( !i.ipv4.empty() )
             {
-                has_addr     = true;
-                active_iface = i.name;
-                active_addr  = i.ipv4;
+                has_addr = true;
+                // 默认路由网卡覆盖一切；否则保留枚举到的首个可用网卡
+                // （不再依赖枚举顺序的“最后一个覆盖”）。
+                if ( active_iface.empty() || i.name == gw_iface )
+                {
+                    active_iface = i.name;
+                    active_addr  = i.ipv4;
+                }
             }
         }
     }
-    s.link_up     = link_up;
-    s.has_address = has_addr;
-    s.iface       = active_iface;
-    s.address     = active_addr;
+    s.link_up           = link_up;
+    s.has_address       = has_addr;
+    s.iface             = active_iface;
+    s.address           = active_addr;
+    s.has_default_route = has_route;
+    s.gateway           = gw;
 
     // 2) 判定：链路未插/无地址 → Disconnected；有地址 → Local（链路级）
     if ( !link_up )
@@ -88,9 +100,6 @@ NetworkStatus probeOnce( ProbeMode mode,
     {
         return s;
     }
-    std::string gw_iface, gw;
-    s.has_default_route = pal::defaultRoute( gw_iface, gw );
-    s.gateway           = gw;
     if ( !s.has_default_route )
     {
         s.detail = "有地址但无默认路由";

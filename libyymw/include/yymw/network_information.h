@@ -99,12 +99,12 @@ struct YYMW_API NetworkStatus
     Reachability reachability { Reachability::Unknown };
     bool link_up { false };             ///< 任一非回环网卡 up && running
     bool has_address { false };         ///< 活动网卡有 IPv4 地址
-    bool has_default_route { false };
+    bool has_default_route { false };   ///< 存在默认路由（两种模式均填充）
     bool internet_reachable { false };  ///< 仅 ProbeMode::Internet 时有效
-    std::string iface;                  ///< 首个活动网卡名
-    std::string address;                ///< 首个活动网卡 IPv4 地址
-    std::string gateway;                ///< 默认网关（有默认路由时）
-    std::string detail;                 ///< 人读判定原因（"链路未插"等）
+    std::string iface;    ///< 活动网卡名（优先默认路由网卡，否则枚举首个可用）
+    std::string address;  ///< 活动网卡 IPv4 地址
+    std::string gateway;  ///< 默认网关（有默认路由时）
+    std::string detail;   ///< 人读判定原因（"链路未插"等）
 };
 
 /************************************************************************

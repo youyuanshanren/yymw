@@ -103,10 +103,18 @@ int main(int argc, char** argv)
     // ---- 发布者 + RPC 客户端 ----
     auto pub = mw->createPublisher(pub_topic);
     auto client = mw->createRpcClient(call_svc);
+    // 等对端服务通告到达（replaySvcsTo），否则首个跨机调用会返回 NoService
+    // （DESIGN §8/§13.3）。
+    if (!client->waitForService(5000)) {
+        std::fprintf(stderr, "[%s] service %s not ready within 5s\n", self_tag.c_str(),
+                     call_svc.c_str());
+    }
 
     const auto t_end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
     std::atomic<long> rpc_ok{0};
     std::atomic<long> rpc_attempt{0};
+    std::atomic<long> rpc_offline{0};  // 对端未上线/已下线（NoService）
+    std::atomic<long> rpc_fail{0};     // 真实失败：超时/对端错误/传输错误/应答不符
     int seq = 0;
     while (std::chrono::steady_clock::now() < t_end) {
         ++seq;
@@ -115,13 +123,23 @@ int main(int argc, char** argv)
 
         // 只调用对端服务（本节点不提供 call_svc）→ 成功即跨机 RPC。
         yymw::RpcResult r;
+        const std::string req = "hi-" + self_tag + "-" + std::to_string(seq);
         rpc_attempt.fetch_add(1);
-        if (client->call("hi-" + self_tag + "-" + std::to_string(seq), r, 2000) && r.ok() &&
-            r.value == call_svc + ":hi-" + self_tag + "-" + std::to_string(seq)) {
+        const bool called = client->call(req, r, 2000);
+        if (called && r.ok() && r.value == call_svc + ":" + req) {
             long n = rpc_ok.fetch_add(1) + 1;
             if (n <= 3) {
                 std::printf("[%s] RPC ok via peer: req=%s rep=%s\n", self_tag.c_str(),
                             payload.c_str(), r.value.c_str());
+            }
+        } else if (r.status == yymw::RpcStatus::NoService) {
+            // 对端尚未上线或已退出（窗口边界），不计为传输失败。
+            rpc_offline.fetch_add(1);
+        } else {
+            long n = rpc_fail.fetch_add(1) + 1;
+            if (n <= 3) {
+                std::printf("[%s] RPC FAIL: req=%s status=%d err=%s\n", self_tag.c_str(),
+                            req.c_str(), static_cast<int>(r.status), r.error.c_str());
             }
         }
         std::this_thread::sleep_for(400ms);
@@ -130,15 +148,24 @@ int main(int argc, char** argv)
     // 收尾：排空并打印统计。
     mw->flush(1000);
     auto stats = mw->stats();
+    const long attempts = rpc_attempt.load();
+    const long ok       = rpc_ok.load();
+    const long offline  = rpc_offline.load();
+    const long failed   = rpc_fail.load();
+    const double fail_rate =
+        attempts > 0 ? 100.0 * static_cast<double>(failed) / static_cast<double>(attempts) : 0.0;
     std::printf(
-        "SUMMARY self=%s peer_pub_recv=%ld rpc_ok=%ld/%ld svc_calls=%ld "
-        "tcp_sent=%llu tcp_recv=%llu peers=%llu\n",
-        self_tag.c_str(), peer_pub_recv.load(), rpc_ok.load(), rpc_attempt.load(),
+        "SUMMARY self=%s peer_pub_recv=%ld rpc_ok=%ld/%ld rpc_offline=%ld rpc_fail=%ld "
+        "(%.1f%%) svc_calls=%ld tcp_sent=%llu tcp_recv=%llu peers=%llu\n",
+        self_tag.c_str(), peer_pub_recv.load(), ok, attempts, offline, failed, fail_rate,
         svc_calls.load(), static_cast<unsigned long long>(stats.tcp_sent),
         static_cast<unsigned long long>(stats.tcp_recv),
         static_cast<unsigned long long>(stats.peers_connected));
 
-    const bool pass = peer_pub_recv.load() >= 3 && rpc_ok.load() >= 3;
+    // 收紧阈值：出现任何一次真实失败（超时/对端错误/传输错误/应答不符）即 FAIL，
+    // 避免旧的 ">=3" 宽松阈值掩盖失败率；对端未上线/已下线导致的 NoService 单独
+    // 计数（rpc_offline）并打印，便于人工核对窗口边界。
+    const bool pass = peer_pub_recv.load() >= 3 && ok > 0 && failed == 0;
     std::printf("[%s] %s\n", self_tag.c_str(), pass ? "PASS" : "FAIL");
 
     client->shutdown();

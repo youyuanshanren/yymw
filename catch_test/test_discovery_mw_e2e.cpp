@@ -139,3 +139,86 @@ TEST_CASE( "discovery mw e2e: beacon-driven auto-connect and delivery" )
     B.shutdown();
     A.shutdown();
 }
+
+// ============================================================================
+// 对端 disableDiscovery()（发 leave beacon）但 TCP 仍连接：leave 被抑制，
+// 且节点已移出租约表 → 必须由本端补齐 lease_timeout 判死（DESIGN §9.1）。
+// ============================================================================
+TEST_CASE( "discovery mw e2e: leave while tcp connected defers to lease timeout" )
+{
+    yymw::Config ca = yymw::Config::createDefault();
+    ca.registry.auto_connect = false;
+    ca.node_name = "leave-A";
+    ca.listen_endpoint = "tcp/127.0.0.1:0";
+    ca.shm.mode = yymw::ShmMode::Disabled;
+    ca.discovery.enabled = true;
+    ca.discovery.mcast_group = "0.0.0.0";
+    ca.discovery.mcast_port = 47821;
+    ca.discovery.beacon_ms = 80;
+    ca.discovery.lease_ms = 600;
+    ca.discovery.unicast_peers = {"127.0.0.1:47822"};
+
+    auto beA = std::make_unique<yymw::CoreBackend>(ca);
+    yymw::CoreBackend* ra = beA.get();
+    yymw::Middleware A(std::move(beA));
+    CHECK(A.initialize(ca));
+
+    std::atomic<int> aDead{0};
+    std::atomic<int> aDeadLeave{0};
+    std::string dead_reason;
+    std::mutex reason_m;
+    CHECK(A.enableDiscovery(
+        "metaA", [&](const yymw::PeerInfo&) {},
+        [&](const yymw::PeerInfo& p) {
+            {
+                std::lock_guard<std::mutex> lk(reason_m);
+                dead_reason = p.reason;
+            }
+            if (p.reason == "leave") {
+                aDeadLeave.fetch_add(1);
+            }
+            aDead.fetch_add(1);
+        }));
+
+    yymw::Config cb = yymw::Config::createDefault();
+    cb.registry.auto_connect = false;
+    cb.node_name = "leave-B";
+    cb.listen_endpoint = "tcp/127.0.0.1:0";
+    cb.shm.mode = yymw::ShmMode::Disabled;
+    cb.discovery.enabled = true;
+    cb.discovery.mcast_group = "0.0.0.0";
+    cb.discovery.mcast_port = 47822;
+    cb.discovery.beacon_ms = 80;
+    cb.discovery.lease_ms = 600;
+    cb.discovery.unicast_peers = {"127.0.0.1:47821"};
+
+    auto beB = std::make_unique<yymw::CoreBackend>(cb);
+    yymw::Middleware B(std::move(beB));
+    CHECK(B.initialize(cb));
+    CHECK(B.enableDiscovery(
+        "metaB", [&](const yymw::PeerInfo&) {}, [&](const yymw::PeerInfo&) {}));
+
+    auto sub = B.createSubscriber("leave/topic", [](const yymw::Message&) {});
+    CHECK(sub != nullptr);
+    auto pub = A.createPublisher("leave/topic");
+    CHECK(pub != nullptr);
+
+    // beacon 驱动自动建连（TCP 建立后才可能触发 leave 抑制分支）
+    CHECK(wait_until([&] { return ra->hasRemoteSubscriber("leave/topic"); }, 8000));
+
+    // B 停发现但保持 TCP：不应立即上报 leave
+    B.disableDiscovery();
+    CHECK(wait_until([&] { return aDead.load() > 0; }, 5000));
+    {
+        std::lock_guard<std::mutex> lk(reason_m);
+        CHECK(dead_reason == "lease_timeout");  // 租约到期补报，而非 leave
+    }
+    CHECK(aDeadLeave.load() == 0);  // leave 仍被抑制（以 BYE/FIN 为准）
+    CHECK(aDead.load() == 1);       // 只上报一次
+
+    sub->shutdown();
+    pub->shutdown();
+    A.disableDiscovery();
+    B.shutdown();
+    A.shutdown();
+}

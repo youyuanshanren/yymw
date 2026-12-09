@@ -303,3 +303,73 @@ TEST_CASE( "rpc e2e: large payload round-trip over TCP" )
     B.shutdown();
     A.shutdown();
 }
+
+// ============================================================================
+// waitForService：消除“连接已建立但服务通告未到达”的首调竞态（DESIGN §8/§13.3）
+// ============================================================================
+TEST_CASE( "rpc e2e: waitForService readiness" )
+{
+    // ---- 本机：服务未注册 → 立即查询与短等待均为 false；注册后立即可见 ----
+    yymw::Config cfg = yymw::Config::createDefault();
+    cfg.registry.auto_connect = false;
+    auto mw = std::make_unique<yymw::Middleware>();
+    CHECK(mw->initialize(cfg));
+
+    auto client = mw->createRpcClient("svc-wait");
+    CHECK(client != nullptr);
+    CHECK(client->waitForService(0) == false);
+    CHECK(client->waitForService(100) == false);
+
+    auto server = mw->createRpcServer(
+        "svc-wait", [](const std::string& r) { return "echo:" + r; });
+    CHECK(server != nullptr);
+    CHECK(client->waitForService(1000));  // 本机注册后立即可调用
+
+    yymw::RpcResult r;
+    CHECK(client->call("hi", r, 2000));
+    CHECK(r.ok());
+    CHECK(r.value == "echo:hi");
+
+    client->shutdown();
+    server->shutdown();
+    mw->shutdown();
+
+    // ---- 跨节点：等服务通告到达后再调用，首个跨机调用不再返回 NoService ----
+    yymw::Config ca = yymw::Config::createDefault();
+    ca.registry.auto_connect = false;
+    ca.node_name = "wait-A";
+    ca.listen_endpoint = "tcp/127.0.0.1:0";
+    ca.shm.mode = yymw::ShmMode::Disabled;
+    auto beA = std::make_unique<yymw::CoreBackend>(ca);
+    yymw::CoreBackend* ra = beA.get();
+    yymw::Middleware A(std::move(beA));
+    CHECK(A.initialize(ca));
+    auto srv = A.createRpcServer(
+        "svc-remote", [](const std::string& q) { return "pong:" + q; });
+    CHECK(srv != nullptr);
+    const std::uint16_t port = ra->listenPort();  // 临时端口由内核分配
+    CHECK(port != 0);
+
+    yymw::Config cb = yymw::Config::createDefault();
+    cb.registry.auto_connect = false;
+    cb.node_name = "wait-B";
+    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(port);
+    cb.shm.mode = yymw::ShmMode::Disabled;
+    auto beB = std::make_unique<yymw::CoreBackend>(cb);
+    yymw::Middleware B(std::move(beB));
+    CHECK(B.initialize(cb));
+    auto cli = B.createRpcClient("svc-remote");
+    CHECK(cli != nullptr);
+
+    // 关键断言：等服务就绪后，首个跨机调用必须成功（不再 NoService）
+    CHECK(cli->waitForService(5000));
+    yymw::RpcResult rr;
+    CHECK(cli->call("first", rr, 2000));
+    CHECK(rr.ok());
+    CHECK(rr.value == "pong:first");
+
+    cli->shutdown();
+    srv->shutdown();
+    B.shutdown();
+    A.shutdown();
+}

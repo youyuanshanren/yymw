@@ -1,6 +1,7 @@
 // =============================================================================
 // net_pubsub_demo — 跨节点 TCP 发布订阅（listen/connect 显式组网）
-// 验证：两 Middleware 经 TCP 建连后数据有序送达、Message::transport()=="tcp"、
+// 验证：两 Middleware 经 TCP 建连后数据有序送达、同机数据面走 UDS
+// （Message::transport()=="ipc"）、
 // NodeStats 计数（peers_connected / tcp_sent / tcp_recv）。
 // 对应旧工程 video_pub / video_sub 的单机版；跨机部署见 comm_demo / big_frame_demo。
 // =============================================================================
@@ -87,7 +88,7 @@ int main()
         CHECK(got.size() == static_cast<std::size_t>(N));       // 无重复
         for (int i = 0; i < N; ++i) {
             CHECK(got[static_cast<std::size_t>(i)] == "net-" + std::to_string(i));  // 有序
-            CHECK(transports[static_cast<std::size_t>(i)] == "tcp");
+            CHECK(transports[static_cast<std::size_t>(i)] == "ipc");
         }
     }
 
@@ -96,10 +97,13 @@ int main()
     auto sa = A->stats();
     auto sb = B->stats();
     CHECK(sa.peers_connected >= 1);
-    CHECK(sa.tcp_sent >= static_cast<std::uint64_t>(N));
-    CHECK(sb.tcp_recv >= static_cast<std::uint64_t>(N));
-    std::printf("stats: A sent=%llu peers=%llu | B recv=%llu\n",
-                (unsigned long long)sa.tcp_sent, (unsigned long long)sa.peers_connected,
+    // 同机数据面优先走 UDS：数据帧计入 ipc_sent/ipc_recv，TCP 仅承载控面
+    // （HELLO / SUB / ACK），故不再用 tcp_sent / tcp_recv 断言数据送达。
+    CHECK(sa.ipc_sent >= static_cast<std::uint64_t>(N));
+    CHECK(sb.ipc_recv >= static_cast<std::uint64_t>(N));
+    std::printf("stats: A ipc_sent=%llu tcp_sent=%llu peers=%llu | B ipc_recv=%llu tcp_recv=%llu\n",
+                (unsigned long long)sa.ipc_sent, (unsigned long long)sa.tcp_sent,
+                (unsigned long long)sa.peers_connected, (unsigned long long)sb.ipc_recv,
                 (unsigned long long)sb.tcp_recv);
 
     sub->shutdown();

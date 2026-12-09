@@ -75,8 +75,19 @@ bool parseHostPort( const std::string& s,
     *host   = s.substr( 0, c );
     long pv = std::strtol( s.c_str() + c + 1, nullptr, 10 );
     *port   = static_cast<std::uint16_t>( pv );
+    // host 合法性：不允许含 '/'。典型误写 "tcp://host:port" 经 stripScheme
+    // （截取首个 '/' 之后的内容）会残留 "/host"，此前只判空不判字符，导致监听/
+    // 拨号静默失败；此处按非法端点处理并打印 warning（level 0，默认可见）。
+    if ( host->empty() || host->find( '/' ) != std::string::npos )
+    {
+        YYMW_CORE_LOG( 0,
+                       "core backend: invalid endpoint \"%s\" (expect \"host:port\" or "
+                       "\"tcp/host:port\"; \"tcp://host:port\" is not supported)",
+                       s.c_str() );
+        return false;
+    }
     // 允许 port==0（监听时由内核分配临时端口）；连接侧另行校验 port>0
-    return !host->empty() && pv >= 0 && pv <= 65535;
+    return pv >= 0 && pv <= 65535;
 }
 
 }  // namespace
@@ -97,6 +108,17 @@ struct CoreBackend::Impl
     explicit Impl( const Config& cfg )
         : config( cfg )
     {
+    }
+
+    // 防御性收尾：未经 shutdown() 直接析构时，停掉 leave 扫描线程，避免
+    // std::thread 仍 joinable 触发 terminate。
+    ~Impl()
+    {
+        leave_stop_.store( true );
+        if ( leave_th_.joinable() )
+        {
+            leave_th_.join();
+        }
     }
 
     Config config;
@@ -162,6 +184,72 @@ struct CoreBackend::Impl
         disc_meta;  // uuid_hex → beacon metadata（M4）
     PeerAliveHandler on_alive;
     PeerDeadHandler on_dead;
+
+    // leave 被抑制（TCP 仍连接）时的待判死项：node → 判死截止时间（ms）。
+    // DiscoveryManager 收到 leave beacon 即把节点移出租约表，不会再产生
+    // lease_timeout；若此处不补齐，“对端停发现但 TCP 仍连”将永久无事件。
+    std::mutex leave_m;
+    std::unordered_map<std::string, std::uint64_t> pending_leave_;
+    std::thread leave_th_;
+    std::atomic<bool> leave_stop_ { false };
+    bool leave_started_ { false };
+
+    // 收到对端 beacon：节点仍在发现域内 → 取消待判死（重新参与发现）。
+    void noteBeacon( const std::string& node )
+    {
+        std::lock_guard<std::mutex> lk( leave_m );
+        pending_leave_.erase( node );
+    }
+
+    // 记录 leave 待判死：租约到期仍无新 beacon → 按 lease_timeout 判死
+    // （与“对端静默停 beacon”语义一致，DESIGN §9.1）。
+    void deferLeave( const std::string& node )
+    {
+        const std::uint64_t lease =
+            config.discovery.lease_ms == 0 ? 1000 : config.discovery.lease_ms;
+        std::lock_guard<std::mutex> lk( leave_m );
+        pending_leave_[ node ] = pal::nowMs() + lease;
+        if ( !leave_started_ )
+        {
+            leave_started_ = true;
+            leave_stop_.store( false );
+            leave_th_      = std::thread( &Impl::leaveSweepLoop, this );
+        }
+    }
+
+    void leaveSweepLoop()
+    {
+        while ( !leave_stop_.load() )
+        {
+            std::vector<std::string> due;
+            {
+                std::lock_guard<std::mutex> lk( leave_m );
+                const std::uint64_t now = pal::nowMs();
+                for ( auto it = pending_leave_.begin();
+                      it != pending_leave_.end(); )
+                {
+                    if ( now >= it->second )
+                    {
+                        due.push_back( it->first );
+                        it = pending_leave_.erase( it );
+                    }
+                    else
+                    {
+                        ++it;
+                    }
+                }
+            }
+            for ( auto& node : due )
+            {
+                // 期间对端重新参与发现 → noteBeacon 已取消；TCP 已断开 →
+                // onPeerDown 已结算（peers 中无该节点时内部早退，不重复上报）。
+                onPeerDown( node,
+                            "lease_timeout",
+                            ErrorCode::DiscoveryLeaseExpired );
+            }
+            pal::sleepMs( 50 );
+        }
+    }
 
     // ---- 帧分发 ----
     void onFrame( const std::string& node_id,
@@ -1188,6 +1276,18 @@ struct CoreBackend::Impl
         return true;
     }
 
+    // 服务当前是否可调用：本机已注册 handler，或已收到对端通告（DESIGN §8）。
+    bool serviceAvailable( const std::string& service )
+    {
+        std::lock_guard<std::mutex> lk( rpc_m );
+        if ( rpc_services.find( service ) != rpc_services.end() )
+        {
+            return true;
+        }
+        auto it = rpc_remote_svcs.find( service );
+        return it != rpc_remote_svcs.end() && !it->second.empty();
+    }
+
     RpcResult rpcCall( const std::string& service,
                         const std::string& request,
                         std::uint64_t timeout_ms )
@@ -1611,6 +1711,11 @@ public:
             service_, request, std::move( reply ), timeout_ms );
     }
 
+    bool hasService() const override
+    {
+        return be_ != nullptr && be_->hasService( service_ );
+    }
+
 private:
     CoreBackend* be_;
     std::string service_;
@@ -1878,6 +1983,18 @@ void CoreBackend::shutdown()
         I.netmon.reset();
     }
     I.discovery.reset();  // ~DiscoveryManager 发 leave beacon 并 join 线程
+    // 停 leave 待判死扫描（发现已停，不会再产生新的待判死项）。
+    I.leave_stop_.store( true );
+    if ( I.leave_th_.joinable() )
+    {
+        I.leave_th_.join();
+        I.leave_th_ = {};
+    }
+    {
+        std::lock_guard<std::mutex> lk( I.leave_m );
+        I.pending_leave_.clear();
+        I.leave_started_ = false;
+    }
     I.autoconn_stop_.store(
         true );  // 先停同机自动建连扫描（避免访问已注销的注册表）
     if ( I.autoconn_th_.joinable() )
@@ -2189,10 +2306,12 @@ bool CoreBackend::enableDiscovery( const std::string& metadata,
             {
                 // leave beacon 与 TCP BYE/FIN 语义重复：TCP 仍连接时以 BYE/FIN
                 // 为准 （保证 reason="bye" 可确定性上报）；beacon-only 对端仍由
-                // leave 清理。
+                // leave 清理。但 leave 已把节点移出租约表，不会再有
+                // lease_timeout → 记为待判死，租约到期仍无新 beacon 时补报。
                 if ( reason == "leave" && pimpl_->tcp
                      && pimpl_->tcp->isNodeConnected( uuid ) )
                 {
+                    pimpl_->deferLeave( uuid );
                     return;
                 }
                 pimpl_->onPeerDown(
@@ -2204,6 +2323,7 @@ bool CoreBackend::enableDiscovery( const std::string& metadata,
             [ this ]( const core::DiscoveredNode& n )
             {
                 // 无状态匹配建连（DESIGN_OPT §3.0.1）：每拍通告即评估
+                pimpl_->noteBeacon( n.uuid_hex );
                 pimpl_->onDiscoveryAnnounce( n );
             } );
         pimpl_->discovery->start( opt );
@@ -2236,6 +2356,11 @@ void CoreBackend::disableDiscovery()
     pimpl_->on_alive = nullptr;
     pimpl_->on_dead  = nullptr;
     pimpl_->disc_meta.clear();
+    // 本节点已退出发现域：不再补报对端 leave（避免停发现后仍拆对端）。
+    {
+        std::lock_guard<std::mutex> lk( pimpl_->leave_m );
+        pimpl_->pending_leave_.clear();
+    }
 }
 
 bool CoreBackend::setPeerEventCallback( PeerEventCallback cb )
@@ -2461,6 +2586,11 @@ bool CoreBackend::hasRemoteService( const std::string& service )
     std::lock_guard<std::mutex> lk( I.rpc_m );
     auto it = I.rpc_remote_svcs.find( service );
     return it != I.rpc_remote_svcs.end() && !it->second.empty();
+}
+
+bool CoreBackend::hasService( const std::string& service )
+{
+    return pimpl_->serviceAvailable( service );
 }
 
 std::unique_ptr<IBackendManager> createCoreBackend( const Config& config )
