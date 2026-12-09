@@ -4,7 +4,6 @@
 #include <chrono>
 #include <thread>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "pal/pal_socket.h"

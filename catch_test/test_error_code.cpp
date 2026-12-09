@@ -4,7 +4,6 @@
 #include <string>
 #include <unordered_set>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "yymw/error_code.h"

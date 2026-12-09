@@ -9,7 +9,6 @@
 #include <string>
 #include <thread>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "yymw/message.h"

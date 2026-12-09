@@ -5,7 +5,6 @@
 #include <thread>
 #include <vector>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "chunker.h"

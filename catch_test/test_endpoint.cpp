@@ -1,7 +1,6 @@
 // 端点解析单测（DESIGN §3.3）：tcp/udp/mcast/bcast/ipc/shm/ws + 网卡 + 非法。
 #include <string>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "yymw/endpoint.h"

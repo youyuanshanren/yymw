@@ -3,7 +3,6 @@
 #include <string>
 #include <vector>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "peer_send_queue.h"

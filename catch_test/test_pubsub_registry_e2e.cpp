@@ -20,7 +20,6 @@
 #include <thread>
 #include <vector>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "backend/core/core_backend.h"

@@ -1,7 +1,6 @@
 // 主题通配符匹配单测（DESIGN §5.2）。含 `a/**/b` 命中 `a/b`（零层）。
 #include <string>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "topic_matcher.h"

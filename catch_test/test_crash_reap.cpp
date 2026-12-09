@@ -20,7 +20,6 @@
 #include <unistd.h>
 #include <sys/wait.h>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "yyshm/attacher.h"

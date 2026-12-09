@@ -17,7 +17,6 @@
 #include <unistd.h>
 #include <sys/wait.h>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "backend/core/core_backend.h"

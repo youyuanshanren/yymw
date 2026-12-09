@@ -2,7 +2,6 @@
 #include <cstdint>
 #include <string>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "frame_codec.h"

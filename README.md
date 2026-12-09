@@ -103,6 +103,7 @@ yymw/
 ├── catch_test/                   # 25 个 Catch2 测试目标（单测 + 本机/跨机 e2e）
 ├── scripts/
 │   ├── package.sh                #   三平台预编译包打包入口
+│   ├── test.sh                   #   测试构建/运行入口（支持只编单个测试目标）
 │   └── pkg/                      #   集成包 CMakeLists / README / USAGE / yymwConfig
 ├── cmake/                        # QNX toolchain、QNX 编译补丁、find_package 模板
 ├── build-pkg/ / dist/            # 打包中间产物与 dist/yymw 集成包
@@ -308,6 +309,17 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
+
+27 个测试目标彼此独立，日常只关心某个模块时不必全量重编：
+
+```bash
+./scripts/test.sh --list          # 列出全部测试目标
+./scripts/test.sh acl             # 前缀匹配，只构建并运行 test_acl / test_acl_runtime
+./scripts/test.sh -j8 qos rpc     # 多个模块
+./scripts/test.sh                 # 全量构建 + 全量 ctest
+```
+
+> Catch2 采用「实现体单点展开 + 预编译头复用」：`CATCH_CONFIG_MAIN` 只在 `catch_test/catch_main.cpp` 中定义，`catch.hpp` 由 `CatchPch` 预编译一次供各目标 `REUSE_FROM`。切勿在测试源文件里重新 `#define CATCH_CONFIG_MAIN`——那会使该 TU 的宏集合与 PCH 不一致，GCC 静默丢弃 PCH 并回退全量解析（单 TU 由约 2 s 退化到约 21 s）。
 
 自校验 demo（构建后位于 `build/output/bin`）：
 

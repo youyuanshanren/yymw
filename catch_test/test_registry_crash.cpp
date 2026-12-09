@@ -12,7 +12,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "frame_codec.h"

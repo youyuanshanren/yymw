@@ -1,7 +1,6 @@
 // ACL 引擎单测（DESIGN §12）：三维度判定、deny 优先、allow 非空默认拒绝、CIDR/通配。
 #include <string>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "acl_engine.h"

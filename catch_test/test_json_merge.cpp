@@ -4,7 +4,6 @@
 #include <string>
 #include <unistd.h>
 
-#define CATCH_CONFIG_MAIN
 #include "catch.hpp"
 
 #include "yymw/config.h"
