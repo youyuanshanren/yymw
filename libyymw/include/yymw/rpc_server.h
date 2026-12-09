@@ -2,7 +2,7 @@
  * @copyright Copyright (c) 2026
  *            All rights reserved.
  * **********************************************************************
- * @brief   / RPC 服务端（保留 libmw 语义，SHM 不作用于 RPC 控制面）
+ * @brief   / RPC 服务端（SHM 不作用于 RPC 控制面）
  * @file    rpc_server.h
  * @author  yongliang.wang (youyuanshanren@163.com)
  * @version 0.0.1
@@ -24,7 +24,7 @@ class IRpcServerBackend;
 class Middleware;
 
 /************************************************************************
- * @brief   RPC 服务端（保留 libmw 语义，SHM 不作用于 RPC 控制面）
+ * @brief   RPC 服务端（SHM 不作用于 RPC 控制面）
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
@@ -36,7 +36,7 @@ public:
      * @brief   销毁 RPC 服务端并释放相关资源
      * **********************************************************************
      * @remarks
-     * 保留 libmw 语义，SHM 不作用于 RPC 控制面
+     * SHM 不作用于 RPC 控制面
      ************************************************************************/
     ~RpcServer();
 

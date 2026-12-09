@@ -29,7 +29,7 @@ namespace yymw {
  * **********************************************************************
  * @remarks
  * 采用 yymw 标准配置格式 schema v1，传输后端由编译期决定（CMake
- * YYMW_TRANSPORT=zenoh|nng），配置文件不含 backend 字段
+ * YYMW_TRANSPORT=core），配置文件不含 backend 字段
  * 支持 node/transport/shm/chunked/discovery 分组字段；schema_version 缺省为
  * 1，超过库支持上限则报错
  * 兼容早期把字段直接放在顶层的扁平写法，但分组写法优先级更高

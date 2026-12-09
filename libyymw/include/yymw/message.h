@@ -30,10 +30,9 @@ namespace yymw {
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
- * 三种来源：
+ * 两种来源：
  *   1. 普通字节拷贝（isShm() == false, descriptor() == nullptr）
- *   2. Native SHM（zenoh-c）：segment() 持有 zenoh 释放后的段引用
- *   3. External SHM：segment() 持有自研段，descriptor() 有效
+ *   2. External SHM：segment() 持有自研段，descriptor() 有效
  * Message 可拷贝（内部 shared_ptr），拷贝后共享同一底层缓冲；
  * 底层段在最后一个 Message/Segment 引用释放时归还。
  ************************************************************************/
@@ -211,7 +210,6 @@ public:
      * @param   length 载荷字节数
      * @param   sender 发布者 key（topic）
      * @param   msg_id 发布者消息序号，默认 0
-     * @param   native 是否为 Native SHM 段，默认 false
      * @param   topic 实际主题名，默认空
      * @param   source_node 源节点 uuid，默认空
      * @param   transport 实际到达通道名称，默认空
@@ -220,14 +218,12 @@ public:
      * **********************************************************************
      * @remarks
      * 构造入口（内部使用），isShm() 返回 true
-     * native 为 true 表示 Native SHM，descriptor() 返回 nullptr
      ************************************************************************/
     static Message makeShm( yyshm::SegmentPtr segment,
                              std::size_t offset,
                              std::size_t length,
                              std::string sender,
                              std::uint64_t msg_id    = 0,
-                             bool native             = false,
                              std::string topic       = {},
                              std::string source_node = {},
                              std::string transport   = {},

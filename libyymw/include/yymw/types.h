@@ -9,7 +9,7 @@
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
- * 默认后端为 zenoh；第三方传输层通过继承 IBackendManager
+ * 默认后端为自研 core；外部传输实现通过继承 IBackendManager
  * （yymw/backend.h）实现并注入 Middleware，适配层由外部维护。
  ************************************************************************/
 
@@ -78,14 +78,13 @@ using Priority = std::uint8_t;
  * **********************************************************************
  * @remarks
  * Disabled : 完全关闭，所有消息走拷贝
- * Native   : zenoh-c 原生 SHM（仅 Linux + zenohc）
- * External : 自研段 + 描述符（QNX / Android / 跨后端 / Linux 强制）
- * Auto     : 编译期平台决定（Linux→Native，其余→External）
+ * External : 自研段 + 描述符（当前唯一的数据面实现）
+ * Auto     : 由后端按平台能力决定（支持则按 External 生效，否则等同
+ *            Disabled）
  ************************************************************************/
 enum class ShmMode : std::uint8_t
 {
     Disabled = 0,
-    Native   = 1,
     External = 2,
     Auto     = 3,
 };
@@ -93,7 +92,7 @@ enum class ShmMode : std::uint8_t
 /************************************************************************
  * @brief   将 ShmMode 枚举转换为可读名称字符串
  * @param   m 共享内存工作模式枚举值
- * @return  返回 disabled、native、external 或 auto；未知枚举值返回 unknown
+ * @return  返回 disabled、external 或 auto；未知枚举值返回 unknown
  * **********************************************************************
  * @remarks
  ************************************************************************/
@@ -103,8 +102,6 @@ inline const char* shmModeName( ShmMode m ) noexcept
     {
         case ShmMode::Disabled :
             return "disabled";
-        case ShmMode::Native :
-            return "native";
         case ShmMode::External :
             return "external";
         case ShmMode::Auto :

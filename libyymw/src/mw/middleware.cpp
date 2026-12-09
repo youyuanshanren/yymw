@@ -24,11 +24,7 @@
 #include "yymw/publisher.h"
 #include "yymw/rpc_client.h"
 #include "yymw/rpc_server.h"
-#if defined( YYMW_TRANSPORT_NNG )
-#include "../backend/nng/nng_backend.h"
-#else
 #include "../backend/core/core_backend.h"
-#endif
 
 namespace yymw {
 
@@ -82,12 +78,8 @@ bool Middleware::initialize( const Config& config )
     }
     else
     {
-        // 默认后端：自研网络层（DESIGN 取代 zenoh/nng）。
-#if defined( YYMW_TRANSPORT_NNG )
-        pimpl_->backend = createNngBackend( config );
-#else
+        // 默认后端：自研网络层（DESIGN §4）。
         pimpl_->backend = createCoreBackend( config );
-#endif
     }
     if ( !pimpl_->backend || !pimpl_->backend->initialize() )
     {
@@ -250,7 +242,6 @@ bool Middleware::enableDiscovery( const std::string& metadata,
                                    PeerDeadHandler on_dead )
 {
     // 发现/握手/掉线判定属于传输层职责，整体委托给后端；后端不支持则返回 false
-    // （zenoh：TODO(P2) 接入 LivelinessToken + LivelinessSubscriber）。
     return isInitialized()
            && pimpl_->backend->enableDiscovery(
                metadata, std::move( on_alive ), std::move( on_dead ) );

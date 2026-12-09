@@ -37,8 +37,7 @@ class Middleware;
  * 拷贝发布：publish(data, size) / publish(string)
  * 零拷贝发布：borrow(size) 写入后 publish(ShmBuffer&&)
  * 拷贝发布路径上的大消息（超过 Config.chunked.threshold）会自动分块：
- * 发布端切成 chunk_size 的小块（每块一条普通 put，规避 zenoh-pico
- * Z_BATCH_UNICAST_SIZE=2048 的大载荷静默丢失），接收端 Subscriber
+ * 发布端切成 chunk_size 的小块（每块一条普通消息），接收端 Subscriber
  * 自动重组，对业务透明。SHM 路径不受影响。
  ************************************************************************/
 class YYMW_API Publisher

@@ -350,5 +350,4 @@ Android 需 `ANDROID_NDK`，QNX 需 `HQX_TOOLCHAIN_PATH`；Android 上 `ctest` �
 - **未实现**：WebSocket 传输（配置字段保留）、relay 聚合订阅 / 单 TCP 入口转发、转发者自动选举与故障切换、中心 `yymw-router` daemon（`docs/DESIGN_OPTIMIZATION_DETAIL.md` M3~M5）。
 - **不承诺**：跨互联网 NAT 穿透、TLS/加密、磁盘持久化、exactly-once；可靠语义为“连接内可靠 + 接收端去重”。
 - **平台**：QNX 实机待验证；Windows 数据面/发现未承诺；Android 上 SHM 与注册表按 `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` 开关编译。
-- **历史文本**：部分头文件注释仍留有 zenoh / nng 字眼（如 `ChunkedConfig` 的来历说明），仅为迁移背景；主线运行路径不使用这些第三方库。
 - **并发测试**：涉及同机注册表的用例必须隔离 `segment_name` 与 topic 前缀，并显式关闭 `registry.auto_connect`。

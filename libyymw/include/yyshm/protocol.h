@@ -37,7 +37,6 @@ enum class Protocol : std::uint32_t
     Memfd       = 3,  ///< Linux/Android memfd_create，必须传 fd
     QnxPosix    = 4,  ///< QNX POSIX shm (/dev/shmem)，可按名字 attach
     QnxTypedMem = 5,  ///< QNX posix_typed_mem，物理连续内存
-    ZenohNative = 6,  ///< zenoh-c 原生 SHM，仅 Linux，无描述符
     Dmabuf      = 7,  ///< dma-heap/dmabuf：Linux 内核机制，fd 可交硬件零拷贝
                       ///< Android 形态为 gralloc/AHardwareBuffer 句柄透传
     Win32 = 8,  ///< Windows 命名映射对象（CreateFileMapping/MapViewOfFile）
@@ -93,8 +92,6 @@ inline const char* protocolName( Protocol p ) noexcept
             return "qnx-posix";
         case Protocol::QnxTypedMem :
             return "qnx-typed-mem";
-        case Protocol::ZenohNative :
-            return "zenoh-native";
         case Protocol::Dmabuf :
             return "dmabuf";
         case Protocol::Win32 :
@@ -258,7 +255,7 @@ inline const char* fdMethodName( FdMethod m ) noexcept
  ************************************************************************/
 struct ShmCapability
 {
-    std::string backend;    ///< "zenohc" / "zenohpico"
+    std::string backend;    ///< 后端名称（如 "core"）
     ProtocolSet protocols;  ///< 支持的共享内存协议
     std::vector<FdMethod> fd_methods;
     std::uint64_t max_segment = 0;   ///< 单段最大字节数

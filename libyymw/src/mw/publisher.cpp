@@ -80,9 +80,8 @@ bool Publisher::publish( const void* data, std::size_t size )
         return false;
     }
 
-    // 自动分块：拷贝路径大消息可靠化。zenoh-pico 的 Z_BATCH_UNICAST_SIZE=2048
-    // 使单条大 put 静默丢失；切成远小于 batch 的块后每块一条普通 put，
-    // 接收端 Subscriber 自动重组。已带分块头的消息不再二次分块。
+    // 自动分块：拷贝路径大消息可靠化。切成 chunk_size 的块后每块一条普通
+    // 消息，接收端 Subscriber 自动重组。已带分块头的消息不再二次分块。
     if ( chunked_enabled_ && size > chunked_threshold_
          && !chunked::isChunkHeader( data, size ) )
     {

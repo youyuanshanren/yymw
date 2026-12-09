@@ -17,29 +17,25 @@
 // yymw/chunked.h — 大帧分块传输（应用层分片）
 //
 // 为什么需要这层：
-//   zenoh-pico 的接收端重组缓冲由编译期常量 Z_FRAG_MAX_SIZE 决定（默认 4096，
-//   本项目已调到 1 MiB）。这个缓冲是「一次性 malloc
-//   的连续块」，超限即整条丢弃。 雷达点云单帧可能几 MB ~ 几十
-//   MB，靠调大这个值会带来大块连续内存与 malloc
-//   失败风险，因此更稳的做法是：发布端把一帧切成多个小消息， 接收端按 frame_id
-//   重组。
+//   雷达点云单帧可能几 MB ~ 几十 MB，整帧一次性投递既需要大块连续内存，
+//   在不可靠通道上又会触发 IP 分片（丢一片即整帧报废）。更稳的做法是：
+//   发布端把一帧切成多个小消息，接收端按 frame_id 重组。
 //
 // 两条使用路径（块格式完全相同，接收端无需区分）：
 //   1. 显式路径：ChunkedPublisher / ChunkedSubscriber（可自定义 chunk_size、
 //      进度回调、在途帧上限等）
 //   2. 自动路径：Config.chunked.enabled（默认开）时，Publisher::publish()
 //      对超过 chunked.threshold 的拷贝消息自动分块，Subscriber 自动重组，
-//      对业务完全透明（解决 zenoh-pico Z_BATCH_UNICAST_SIZE=2048 下
-//      大消息拷贝静默丢失的问题）
+//      对业务完全透明
 //
 // 设计要点：
-//   - 分块大小：显式路径默认 256 KiB；自动路径默认 1400 B（适配 pico 的
-//     2048 batch 上限，48 头 + 1400 + zenoh 帧开销 < 2048）
+//   - 分块大小：显式路径默认 256 KiB；自动路径默认 1400 B（48 头 + 1400
+//     小于常见 MTU，避免 IP 分片）
 //   - 每个分块消息 = 48 字节定长头 + 分块数据；头部含 offset，支持变长分块
 //   - 接收端按 frame_id 维护重组状态，收齐后一次性回调完整连续缓冲
 //   - 内存保护：在途帧数上限 + 总缓冲字节上限 + 超时丢弃，避免慢消费者打爆内存
 //   - 不完整帧按「整帧丢弃」处理（点云缺块无意义），并计数
-//   - 线程安全：接收回调在 zenoh 会话线程，内部用 mutex 保护状态
+//   - 线程安全：接收回调在后端接收线程，内部用 mutex 保护状态
 //   - 纯头文件、C++17 可用（主工程按 C++17 编译）
 //
 // 典型用法：
@@ -81,9 +77,8 @@ namespace yymw {
 
 struct ChunkPublisherOptions
 {
-    // 单个分块的数据大小。显式路径默认 256 KiB（接收端 Z_FRAG_MAX_SIZE
-    // 当前 1 MiB，留足协议开销余量）；自动路径使用 Config.chunked.chunk_size
-    // （默认 1400，适配 pico 的 2048 batch 上限）。
+    // 单个分块的数据大小。显式路径默认 256 KiB（上限见 ChunkedPublisher
+    // 构造时的钳制）；自动路径使用 Config.chunked.chunk_size（默认 1400）。
     std::size_t chunk_size = 256u << 10;  // 256 KiB
     // 是否在分块之间让出 CPU（高频点云可设 false）
     bool yield_between_chunks = false;
@@ -132,15 +127,13 @@ public:
         : pub_( pub )
         , opt_( opt )
     {
-        // 下限放宽到 64 B：pico 的 Z_BATCH_UNICAST_SIZE=2048 下，分块必须
-        // 足够小（48 头 + chunk + zenoh 帧开销 < 2048）才能单条 put 可靠发出；
-        // 旧实现强制抬到 4096 反而导致 pico→pico 整帧丢失。
+        // 下限 64 B：仅做兜底，避免分块过小导致协议头开销占比过高。
         if ( opt_.chunk_size < 64 )
         {
             opt_.chunk_size = 64;
         }
-        // 上限兜底：chunk + 协议头 + keyexpr 必须小于接收端 zenoh-pico 的
-        // Z_FRAG_MAX_SIZE（当前 1 MiB）。留 64 KiB 余量，避免贴边失败。
+        // 上限兜底：单块不超过 1 MiB，为协议头与 topic 长度留 64 KiB 余量，
+        // 避免贴边失败。
         if ( opt_.chunk_size > ( 1u << 20 ) - ( 64u << 10 ) )
         {
             opt_.chunk_size = ( 1u << 20 ) - ( 64u << 10 );

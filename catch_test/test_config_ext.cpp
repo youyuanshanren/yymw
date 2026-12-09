@@ -33,8 +33,7 @@ TEST_CASE( "config ext: net / registry / discovery fields parsed" )
     "enabled": true,
     "mcast_group": "239.1.2.3",
     "mcast_port": 7500,
-    "unicast_peers": ["192.168.42.129:7400"],
-    "broadcast": true
+    "unicast_peers": ["192.168.42.129:7400"]
   },
   "qos": {
     "default": { "reliability": "best_effort", "history": "keep_all", "depth": 32, "priority": 3, "block_on_full": true },
@@ -83,7 +82,6 @@ TEST_CASE( "config ext: net / registry / discovery fields parsed" )
     // discovery 扩展
     CHECK(cfg.discovery.mcast_group == "239.1.2.3");
     CHECK(cfg.discovery.mcast_port == 7500);
-    CHECK(cfg.discovery.broadcast == true);
     CHECK(cfg.discovery.unicast_peers.size() == 1);
     CHECK(cfg.discovery.unicast_peers[0] == "192.168.42.129:7400");
 

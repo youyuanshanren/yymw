@@ -1,6 +1,6 @@
 # ======================================================================
 # libyymw 构建：公开层(mw) + 共享内存层(shm) + 平台适配层(pal) + 自研后端(core)
-# 零第三方依赖：不链接 zenoh / nng；仅 Threads +（Linux）rt。
+# 零第三方依赖：仅 Threads +（Linux）rt。
 # 源码位于 libyymw/src/，公开头位于 libyymw/include/{yymw,yyshm}。
 # ======================================================================
 
@@ -31,7 +31,7 @@ list(APPEND YYMW_SOURCES
     src/pal/pal_time.cpp
     src/pal/pal_socket.cpp)
 
-# ---- 自研后端 core（DESIGN 取代 zenoh/nng）----
+# ---- 自研后端 core（DESIGN §4）----
 list(APPEND YYMW_SOURCES
     src/backend/core/common.cpp
     src/backend/core/frame_codec.cpp

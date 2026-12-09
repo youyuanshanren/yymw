@@ -29,7 +29,6 @@ struct Message::Impl
     std::string sender;
     std::uint64_t msg_id = 0;
     bool shm             = false;
-    bool native          = false;
     // 扩展元数据（DESIGN §4.5）
     std::string topic;
     std::string source_node;
@@ -67,7 +66,7 @@ const std::string& Message::sender() const
 
 const yyshm::Descriptor* Message::descriptor() const
 {
-    if ( !impl_ || !impl_->segment || impl_->native )
+    if ( !impl_ || !impl_->segment )
     {
         return nullptr;
     }
@@ -145,7 +144,6 @@ Message Message::makeShm( yyshm::SegmentPtr segment,
                            std::size_t length,
                            std::string sender,
                            std::uint64_t msg_id,
-                           bool native,
                            std::string topic,
                            std::string source_node,
                            std::string transport,
@@ -165,7 +163,6 @@ Message Message::makeShm( yyshm::SegmentPtr segment,
     msg.impl_->sender      = std::move( sender );
     msg.impl_->msg_id      = msg_id;
     msg.impl_->shm         = true;
-    msg.impl_->native      = native;
     msg.impl_->topic       = std::move( topic );
     msg.impl_->source_node = std::move( source_node );
     msg.impl_->transport   = std::move( transport );

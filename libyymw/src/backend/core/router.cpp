@@ -240,7 +240,7 @@ void Router::deliverShm( const std::string& src,
         // 同一 attach 引用在各 Message 拷贝间共享，最后一个销毁时释放（引用随
         // Message 生命周期）。
         Message msg = Message::makeShm(
-            seg, 0, len, topic, seq, false, topic, src, "shm", seq );
+            seg, 0, len, topic, seq, topic, src, "shm", seq );
         auto handler = sub->handler;
         exec_.post( sub->lane, [ handler, msg ] { handler( msg ); } );
         delivered_.fetch_add( 1, std::memory_order_relaxed );
@@ -270,7 +270,7 @@ void Router::deliverShmLocal( const std::string& topic,
             continue;
         }
         Message msg = Message::makeShm(
-            seg, 0, len, topic, seq, false, topic, src_uuid, "shm", seq );
+            seg, 0, len, topic, seq, topic, src_uuid, "shm", seq );
         auto handler = sub->handler;
         exec_.post( sub->lane, [ handler, msg ] { handler( msg ); } );
         delivered_.fetch_add( 1, std::memory_order_relaxed );

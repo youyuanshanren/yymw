@@ -37,7 +37,7 @@ class Middleware;
  * @remarks
  * 支持两种回调：
  *   - MessageHandler：推荐，可判断 isShm() 并零拷贝持有段；
- *   - LegacyHandler：兼容 libmw 旧签名，内部会拷贝一份。
+ *   - LegacyHandler：兼容旧式（数据指针, 长度, sender）签名，内部会拷贝一份。
  * 自动重组：Config.chunked.enabled（默认开）时，收到分块消息
  * （chunked::Header）会按 frame_id 重组，收齐后以完整帧回调；
  * 普通消息与重组后的完整帧直接透传。业务无需感知分块。

@@ -15,14 +15,14 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/lib")
 
 # ======================================================================
 # yymw-new：自研通信中间件。后端为自研 core 网络层，零第三方依赖
-# （不链接 zenoh / nng / 3rdpart）。仅 Threads + Linux rt。
+# （仓库内不含 3rdpart/）。仅 Threads + Linux rt。
 # ======================================================================
 option(YYMW_BUILD_SHARED "Build shared library" OFF)
 option(YYMW_BUILD_TESTS "Build Catch2 unit tests" OFF)
 option(YYMW_BUILD_DEMO "Build demo programs" OFF)
 
 # ---- 传输后端（编译期单选；自研后端为默认且唯一实现）----
-# core : 自研网络层（DESIGN 取代 zenoh/nng）
+# core : 自研网络层（DESIGN §4）
 set(YYMW_TRANSPORT "core" CACHE STRING "compiled-in transport backend: core")
 set_property(CACHE YYMW_TRANSPORT PROPERTY STRINGS core)
 if(NOT YYMW_TRANSPORT STREQUAL "core")

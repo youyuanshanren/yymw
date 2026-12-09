@@ -71,7 +71,7 @@ int main(int argc, char** argv)
         return 3;
     }
 
-    const std::string sub_topic = "ping/*";  // zenoh 风格通配符（DESIGN §5.3），恰好匹配一层
+    const std::string sub_topic = "ping/*";  // 层级通配符（DESIGN §5.3），恰好匹配一层
     const std::string pub_topic = "ping/" + self_tag;
     const std::string peer_pub_topic = "ping/" + peer_tag;
     const std::string svc_name = "echo-" + self_tag;

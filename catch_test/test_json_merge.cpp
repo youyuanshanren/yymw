@@ -37,8 +37,7 @@ TEST_CASE( "json merge: JSON5 comments + partial field override" )
     "chunk_size": 1024
   },
   "discovery": {
-    "lease_ms": 4000,
-    "peers": ["tcp/127.0.0.1:7460", "tcp/127.0.0.1:7461"]
+    "lease_ms": 4000
   }
 }
 )JSON5";
@@ -58,7 +57,6 @@ TEST_CASE( "json merge: JSON5 comments + partial field override" )
     CHECK( cfg.chunked.enabled == false );
     CHECK( cfg.chunked.chunk_size == 1024 );
     CHECK( cfg.discovery.lease_ms == 4000 );
-    CHECK( cfg.discovery.peers.size() == 2 );
 
     // 未出现在文件中的字段应保留默认值（合并语义，非全量替换）
     yymw::Config def = yymw::Config::createDefault();

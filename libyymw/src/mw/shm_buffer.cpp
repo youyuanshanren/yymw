@@ -2,7 +2,7 @@
  * @copyright Copyright (c) 2026
  *            All rights reserved.
  * **********************************************************************
- * @brief   / Native（zenoh ZShmMut）模式
+ * @brief   ShmBuffer 实现（堆缓冲与共享内存缓冲）
  * @file    shm_buffer.cpp
  * @author  yongliang.wang (youyuanshanren@163.com)
  * @version 0.0.1
@@ -31,10 +31,6 @@ struct ShmBuffer::Impl
     void* data       = nullptr;
     std::size_t size = 0;
     bool released    = false;
-
-    /// Native（zenoh ZShmMut）模式
-    std::shared_ptr<void> owner;
-    std::function<void()> release_fn;
 };
 
 ShmBuffer::ShmBuffer() = default;
@@ -89,11 +85,7 @@ void ShmBuffer::release()
         return;
     }
     impl_->released = true;
-    if ( impl_->release_fn )
-    {
-        impl_->release_fn();
-    }
-    else if ( impl_->shm && impl_->provider != nullptr )
+    if ( impl_->shm && impl_->provider != nullptr )
     {
         impl_->provider->deallocate( impl_->desc );
     }
@@ -135,24 +127,6 @@ ShmBuffer ShmBufferAccess::makeShm( yyshm::Provider& provider,
     return ShmBuffer( std::move( impl ) );
 }
 
-ShmBuffer ShmBufferAccess::makeNative( std::size_t size,
-                                        void* data,
-                                        std::shared_ptr<void> owner,
-                                        std::function<void()> release_fn )
-{
-    auto impl        = std::make_unique<ShmBuffer::Impl>();
-    impl->shm        = true;
-    impl->data       = data;
-    impl->size       = size;
-    impl->owner      = std::move( owner );
-    impl->release_fn = std::move( release_fn );
-    impl->desc.finalize();
-    impl->desc.protocol =
-        static_cast<std::uint32_t>( yyshm::Protocol::ZenohNative );
-    impl->desc.length = size;
-    return ShmBuffer( std::move( impl ) );
-}
-
 bool ShmBufferAccess::inspect( const ShmBuffer& buf,
                                yyshm::Descriptor* out_desc,
                                void** out_data,
@@ -175,11 +149,6 @@ bool ShmBufferAccess::inspect( const ShmBuffer& buf,
         *out_len = buf.impl_->size;
     }
     return true;
-}
-
-void* ShmBufferAccess::nativeHandle( const ShmBuffer& buf )
-{
-    return buf.impl_ ? buf.impl_->owner.get() : nullptr;
 }
 
 }  // namespace detail

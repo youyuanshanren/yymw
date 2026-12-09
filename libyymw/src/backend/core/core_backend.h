@@ -9,11 +9,10 @@
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
- * 以 yymw 公开层不变为前提，替换 zenoh/nng：CoreBackend 编排
- * NodeContext / TcpTransport / Router / TopicRegistry / DedupWindow /
- * CallbackExecutor，实现 pub/sub 的 TCP 闭环（M1）。UDP/组播/IPC/QoS/分块/
- * ACL 于 M2 接入；SHM 数据面 M3；发现/全局注册表 M4；RPC M5。
- * 命名一律 yymw（不使用原型工程的标识符）。
+ * CoreBackend 编排 NodeContext / TcpTransport / Router / TopicRegistry /
+ * DedupWindow / CallbackExecutor，实现 pub/sub 的 TCP 闭环（M1）。UDP/组播/
+ * IPC/QoS/分块/ACL 于 M2 接入；SHM 数据面 M3；发现/全局注册表 M4；RPC M5。
+ * 命名一律 yymw。
  ************************************************************************/
 
 #pragma once

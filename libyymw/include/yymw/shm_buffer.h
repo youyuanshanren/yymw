@@ -159,7 +159,7 @@ private:
 namespace detail {
 
 /************************************************************************
- * @brief   内部构造/拆解入口，供 Publisher 与 zenoh 后端使用
+ * @brief   内部构造/拆解入口，供 Publisher 与后端实现使用
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
@@ -172,7 +172,7 @@ struct YYMW_API ShmBufferAccess
      * @return  基于堆内存构造的 ShmBuffer
      * **********************************************************************
      * @remarks
-     * 内部构造入口，供 Publisher 与 zenoh 后端使用
+     * 内部构造入口，供 Publisher 与后端实现使用
      ************************************************************************/
     static ShmBuffer makeHeap( std::size_t size );
 
@@ -184,27 +184,11 @@ struct YYMW_API ShmBufferAccess
      * @return  共享内存 ShmBuffer，失败时返回无效对象并写入 err
      * **********************************************************************
      * @remarks
-     * 内部构造入口，供 Publisher 与 zenoh 后端使用
+     * 内部构造入口，供 Publisher 与后端实现使用
      ************************************************************************/
     static ShmBuffer makeShm( yyshm::Provider& provider,
                                std::size_t size,
                                std::string* err );
-
-    /************************************************************************
-     * @brief   以 Native 模式包装已有内存为 ShmBuffer
-     * @param   size 数据字节数
-     * @param   data 数据指针
-     * @param   owner 持有底层内存的 shared_ptr
-     * @param   release_fn 释放时调用的回调
-     * @return  包装后的 ShmBuffer
-     * **********************************************************************
-     * @remarks
-     * 包装 zenoh::ZShmMut，类型擦除为 shared_ptr<void>
-     ************************************************************************/
-    static ShmBuffer makeNative( std::size_t size,
-                                  void* data,
-                                  std::shared_ptr<void> owner,
-                                  std::function<void()> release_fn );
 
     /************************************************************************
      * @brief   取出缓冲区底层段、数据指针与长度
@@ -221,15 +205,6 @@ struct YYMW_API ShmBufferAccess
                          yyshm::Descriptor* out_desc,
                          void** out_data,
                          std::size_t* out_len );
-
-    /************************************************************************
-     * @brief   返回缓冲区底层的 Native 句柄
-     * @param   buf 待检查的缓冲区
-     * @return  Native 模式下返回底层 ZShmMut*；其他模式返回 nullptr
-     * **********************************************************************
-     * @remarks
-     ************************************************************************/
-    static void* nativeHandle( const ShmBuffer& buf );
 };
 
 }  // namespace detail

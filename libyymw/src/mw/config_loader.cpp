@@ -590,10 +590,6 @@ void applyShm( const Json& root, ShmConfig& shm )
         {
             shm.mode = ShmMode::Auto;
         }
-        else if ( text == "native" )
-        {
-            shm.mode = ShmMode::Native;
-        }
         else if ( text == "external" )
         {
             shm.mode = ShmMode::External;
@@ -610,7 +606,6 @@ void applyShm( const Json& root, ShmConfig& shm )
     readSize( *obj, "alignment", shm.alignment );
     readBool( *obj, "fallback_copy", shm.fallback_copy );
     readBool( *obj, "zero_copy_receive", shm.zero_copy_receive );
-    readBool( *obj, "allow_native", shm.allow_native );
     readString( *obj, "device", shm.device );
     readString( *obj, "fd_channel", shm.fd_channel );
     readU32( *obj, "fd_timeout_ms", shm.fd_timeout_ms );
@@ -649,8 +644,8 @@ void applyShm( const Json& root, ShmConfig& shm )
     }
 }
 
-// "discovery": { listen_endpoint, peers:[...], beacon_ms, lease_ms, host_id,
-// metadata }
+// "discovery": { beacon_ms, lease_ms, host_id, metadata, enabled, mcast_group,
+// mcast_port, unicast_peers:[...] }
 void applyDiscovery( const Json& root, DiscoveryConfig& d )
 {
     const Json* obj = root.get( "discovery" );
@@ -658,7 +653,6 @@ void applyDiscovery( const Json& root, DiscoveryConfig& d )
     {
         return;
     }
-    readString( *obj, "listen_endpoint", d.listen_endpoint );
     readString( *obj, "host_id", d.host_id );
     readString( *obj, "metadata", d.metadata );
     readU32( *obj, "beacon_ms", d.beacon_ms );
@@ -667,20 +661,7 @@ void applyDiscovery( const Json& root, DiscoveryConfig& d )
     readBool( *obj, "enabled", d.enabled );
     readString( *obj, "mcast_group", d.mcast_group );
     readU16( *obj, "mcast_port", d.mcast_port );
-    readBool( *obj, "broadcast", d.broadcast );
     readStringArray( *obj, "unicast_peers", d.unicast_peers );
-    if ( const Json* peers = obj->get( "peers" );
-         peers != nullptr && peers->kind == Json::Kind::Array )
-    {
-        d.peers.clear();
-        for ( const auto& item : peers->array )
-        {
-            if ( item.kind == Json::Kind::String )
-            {
-                d.peers.push_back( item.str );
-            }
-        }
-    }
 }
 
 void applyChunked( const Json& root, ChunkedConfig& c )
@@ -866,7 +847,7 @@ bool applyRoot( const Json& root, Config& cfg, std::string* err )
         return false;
     }
 
-    // 传输后端由编译期决定（CMake: YYMW_TRANSPORT=zenoh|nng），配置文件不含
+    // 传输后端由编译期决定（CMake: YYMW_TRANSPORT=core），配置文件不含
     // backend。旧配置若残留 "backend" 键，忽略即可——不报错、不影响行为。
 
     std::string text;
@@ -879,8 +860,6 @@ bool applyRoot( const Json& root, Config& cfg, std::string* err )
     readString( root, "multicast_interface", cfg.multicast_interface );
     readString( root, "rpc_listen_endpoint", cfg.rpc_listen_endpoint );
     readString( root, "rpc_connect_endpoint", cfg.rpc_connect_endpoint );
-    readBool( root, "peer_mode", cfg.peer_mode );
-    readU16( root, "peer_listen_port", cfg.peer_listen_port );
     readU32( root, "connect_retry_ms", cfg.connect_retry_ms );
     if ( readString( root, "reliability", text ) )
     {
@@ -921,8 +900,6 @@ bool applyRoot( const Json& root, Config& cfg, std::string* err )
         readString( *tr, "connect_endpoint", cfg.connect_endpoint );
         readString( *tr, "listen_endpoint", cfg.listen_endpoint );
         readString( *tr, "multicast_interface", cfg.multicast_interface );
-        readBool( *tr, "peer_mode", cfg.peer_mode );
-        readU16( *tr, "peer_listen_port", cfg.peer_listen_port );
         readU32( *tr, "connect_retry_ms", cfg.connect_retry_ms );
 
         // rpc：标准放 transport.rpc{}；同时兼容 transport 下的扁平

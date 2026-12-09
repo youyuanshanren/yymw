@@ -48,6 +48,6 @@ foreach(test_name ${YYMW_TEST_LIST})
     set_tests_properties(${test_name} PROPERTIES SKIP_RETURN_CODE 77)
     # Catch2 在 Android 上会调用 __android_log_write，需要链接 -llog
     if(ANDROID)
-        target_link_libraries(${test_name} log)
+        target_link_libraries(${test_name} PRIVATE log)
     endif()
 endforeach()

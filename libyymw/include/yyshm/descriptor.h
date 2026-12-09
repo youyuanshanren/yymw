@@ -219,6 +219,6 @@ inline constexpr std::size_t kDescriptorSize = sizeof( Descriptor );
 static_assert( std::is_trivially_copyable_v<Descriptor>,
                "Descriptor must be trivially copyable for wire transport" );
 static_assert( kDescriptorSize <= 256,
-               "Descriptor should stay small (single zenoh payload)" );
+               "Descriptor should stay small (fits in one control frame)" );
 
 }  // namespace yyshm

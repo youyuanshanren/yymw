@@ -33,22 +33,19 @@ namespace yymw {
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
- * zenoh-pico 的 Z_BATCH_UNICAST_SIZE=2048：单条拷贝 put 超过 batch 上限
- * 时静默丢失（pico→pico ≥4KB 全丢）；分片路径在 pico 接收端重组不可靠。
  * 超过 threshold 的拷贝消息由发布端自动切成 chunk_size 的块（每块一条
- * 普通 put，远小于 batch 上限），接收端按 frame_id 重组，对业务透明。
+ * 普通消息），接收端按 frame_id 重组，对业务透明（DESIGN §5.6）。
  ************************************************************************/
 struct YYMW_API ChunkedConfig
 {
     /// 自动分块总开关（发布端分块 + 接收端重组同时生效）
     bool enabled = true;
 
-    /// 拷贝消息超过该字节数自动分块；默认 2048（pico batch 上限）
+    /// 拷贝消息超过该字节数自动分块；默认 2048
     std::size_t threshold = 2048;
 
     /// 单个分块的数据字节数（不含 48 字节协议头）。
-    /// 必须满足 48 + chunk_size + zenoh 帧开销 < Z_BATCH_UNICAST_SIZE(2048)，
-    /// 默认 1400 对 pico 与 zenohc 两端都安全。
+    /// 默认 1400：48 + 1400 小于常见 MTU，UDP/组播路径可避免 IP 分片。
     std::size_t chunk_size = 1400;
 };
 
@@ -77,9 +74,6 @@ struct YYMW_API ShmConfig
 
     /// 是否允许接收端零拷贝持有段
     bool zero_copy_receive = true;
-
-    /// 是否允许 Native 模式（Linux + zenohc）；关闭后即使平台支持也走 External
-    bool allow_native = true;
 
     /// 允许的协议，按优先级排列；空 = 平台默认（posix/qnx-posix/ashmem）
     std::vector<std::string> protocols;
@@ -129,27 +123,20 @@ struct YYMW_API ShmConfig
 };
 
 /************************************************************************
- * @brief   节点发现 / 掉线检测配置（仅自带发现的传输后端使用，如 nng）
+ * @brief   节点发现 / 掉线检测配置（自研 core 后端使用）
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
- * nng 没有 zenoh 的 scouting / Liveliness，后端用「周期信标 + 租约」补齐：
- *   - 每个节点在 listen_endpoint 上 PUB 信标 {node_id, host_id, 数据面端点,
- *     metadata}，并 SUB 静态 peers 列表中各对端的信标端点；
+ * core 后端用「周期信标 + 租约」实现发现（DESIGN §9.1）：
+ *   - 每个节点周期性在组播组与静态单播 peer 列表上通告 {node_id, host_id,
+ *     数据面端点, metadata}；
  *   - 收到信标 → on_alive；超过 lease_ms 未收到 → onDead(lease_timeout)；
  *     连接层断开（FIN/RST）→ 立即 onDead(disconnect)。
  *   - scope 判定依据 host_id（共享内存域 ID），不是 IP / 传输类型：
  *     host_id 相同 → local（可走 shm 面），否则 → remote（网络面）。
- * zenoh 后端忽略本配置。
  ************************************************************************/
 struct YYMW_API DiscoveryConfig
 {
-    /// 本节点信标监听端点（zenoh 风格，如 "tcp/0.0.0.0:7460"）；空 = 不监听信标
-    std::string listen_endpoint;
-
-    /// 静态对等节点信标端点列表（车机拓扑通常固定）；空 = 不订阅任何对端
-    std::vector<std::string> peers;
-
     /// 信标周期（毫秒）
     std::uint32_t beacon_ms = 1000;
 
@@ -174,9 +161,6 @@ struct YYMW_API DiscoveryConfig
     /// 静态 peer 单播 beacon 直发列表（组播不可用链路兜底，如
     /// "192.168.42.129:7400"）
     std::vector<std::string> unicast_peers;
-
-    /// 是否使用 UDP 广播发现（默认 false，用组播）
-    bool broadcast = false;
 };
 
 /************************************************************************
@@ -220,7 +204,7 @@ struct YYMW_API NetConfig
     /// 单帧最大字节数（畸形长度头防护）
     std::uint32_t max_frame_bytes = 64u << 20;
 
-    /// 同机进程间数据通道模式（core backend；zenoh 后端忽略）：
+    /// 同机进程间数据通道模式（core backend）：
     ///   "uds"（默认）= 同机对端数据帧走 Unix domain socket（控制面/发现仍走
     ///   TCP）； 其他值（如 "tcp"/"off"）= 关闭 UDS 通道，同机对端数据走 TCP
     ///   回环（旧行为）。
@@ -269,7 +253,7 @@ struct YYMW_API RegistryConfig
  ************************************************************************/
 struct YYMW_API Config
 {
-    /// Zenoh JSON5 配置文件；存在时优先于默认配置
+    /// JSON 配置文件路径；存在时优先于默认配置
     std::string config_file;
 
     /// 显式连接端点，如 "tcp/192.168.42.1:7447"
@@ -283,28 +267,18 @@ struct YYMW_API Config
 
     Reliability reliability = Reliability::Reliable;
 
-    /// pico 下是否强制 peer 模式（默认 client，需要 connect/listen 才能互联）
-    bool peer_mode = false;
-
-    /// peer 模式（pico）自动补开的 TCP 监听端口。
-    /// 注意：zenoh-pico 不支持端口 0（随机绑定），必须显式端口；
-    /// 默认 7448 避开 xms_service 等占用的 7447。
-    std::uint16_t peer_listen_port = 7448;
-
-    /// connect 方 session open 失败后的重试窗口（毫秒）；0 = 不重试。
+    /// connect 方建连失败后的重试窗口（毫秒）；0 = 不重试。
     /// 默认 30000：覆盖"对端监听晚于本端启动"的任意顺序场景。
-    /// 注意：仅 zenohc 端生效；zenoh-pico 端 z_open 失败后存在进程内状态
-    /// 污染（库行为，不可修改），pico 端快失败，由集成方进程级重启兜底。
     std::uint32_t connect_retry_ms = 30000;
 
-    /// 组播 scouting 使用的网卡（可选）
+    /// 组播使用的网卡（可选）
     std::string multicast_interface;
 
     /// 大消息自动分块（拷贝模式可靠传输）
     ChunkedConfig chunked;
 
-    /// RPC 端点（仅自定义传输层后端使用，如 zmq REQ/REP；空 = 后端默认端口）
-    /// zenoh 后端用 key expression 表示 service，忽略这两个字段。
+    /// RPC 端点（仅注入的自定义传输后端使用；空 = 后端默认端口）
+    /// 自研 core 后端不使用这两个字段。
     std::string rpc_listen_endpoint;
     std::string rpc_connect_endpoint;
 
