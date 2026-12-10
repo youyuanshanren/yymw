@@ -410,3 +410,11 @@ Android 需 `ANDROID_NDK`，QNX 需 `HQX_TOOLCHAIN_PATH`；Android 上 `ctest` �
 - **不承诺**：跨互联网 NAT 穿透、TLS/加密、磁盘持久化、exactly-once；可靠语义为“连接内可靠 + 接收端去重”。
 - **平台**：QNX 实机待验证；Windows 数据面/发现未承诺；Android 上 SHM 与注册表按 `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` 开关编译。
 - **并发测试**：涉及同机注册表的用例必须隔离 `segment_name` 与 topic 前缀，并显式关闭 `registry.auto_connect`。
+
+---
+
+## 打赏 / 赞助
+
+如果这个项目对你有帮助，欢迎扫码支持：
+
+![赞赏码](赞赏码.jpg)
