@@ -20,6 +20,8 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/lib")
 option(YYMW_BUILD_SHARED "Build shared library" OFF)
 option(YYMW_BUILD_TESTS "Build Catch2 unit tests" OFF)
 option(YYMW_BUILD_DEMO "Build demo programs" OFF)
+option(YYMW_BUILD_DOC "Build Doxygen documentation (requires Doxygen installed)" OFF)
+option(YYMW_BUILD_DOC_PDF "Also generate PDF documentation (requires LaTeX)" OFF)
 
 # ---- 传输后端（编译期单选；自研后端为默认且唯一实现）----
 # core : 自研网络层（DESIGN §4）
@@ -95,6 +97,10 @@ elseif(MINGW)
 endif()
 
 add_subdirectory(libyymw)
+
+if(YYMW_BUILD_DOC)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/docs/doxygen/generate_docs.cmake")
+endif()
 
 if(YYMW_BUILD_TESTS)
     enable_testing()

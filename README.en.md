@@ -15,11 +15,11 @@ yymw was born from a thorough review of existing communication middleware — be
 
 Other candidate solutions have equally critical flaws:
 
-| Option | Flaws |
-|---|---|
-| **nng** | No shared memory, no auto-chunking, no auto-discovery |
-| **zeromq** | No shared memory, no auto-discovery, open-source license (LGPL) unfriendly to commercial closed-source |
-| **DDS** | Deployment complexity too high (DCPS config, discovery protocol, QoS matrix), overkill for lightweight scenarios |
+| Option           | Flaws                                                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------- |
+| **nng**    | No shared memory, no auto-chunking, no auto-discovery                                                            |
+| **zeromq** | No shared memory, no auto-discovery, open-source license (LGPL) unfriendly to commercial closed-source           |
+| **DDS**    | Deployment complexity too high (DCPS config, discovery protocol, QoS matrix), overkill for lightweight scenarios |
 
 Therefore yymw chose a fully self-developed `core` backend, absorbing the strengths of each while avoiding their weaknesses:
 
@@ -29,7 +29,6 @@ Therefore yymw chose a fully self-developed `core` backend, absorbing the streng
 - **Custom shared memory interface**: `Provider` / `Attacher` plugin architecture, supports POSIX shm, ashmem, dmabuf, QNX typed memory, vendor custom segments; fd-less scenarios (physical address / event only) can also plug in.
 - **Auto-chunking and reassembly**: auto-chunks beyond MTU (UDP single chunk ≤ 1400 B), receiver dedups by `(source_node, msg_id)`, reliable semantics = "connection-internal reliable + receiver dedup".
 - **Zero-config auto-discovery**: local global registry segment + UDP beacon v2 + static unicast peer fallback, cross-machine topic-match connect, auto-reconnect after process crash.
-
 - **Backend selection**: compile-time single choice `YYMW_TRANSPORT=core` (default and only legal value); no zenoh / nng linkage, no `3rdpart/` in the repo. `IBackendManager` retained as an external transport plugin extension point.
 - **Control plane**: unified `Middleware / Publisher / Subscriber / RpcClient / RpcServer` public API; internal `NodeContext → TopicRegistry → Router → ITransport` layering, transport threads never execute business callbacks directly, all dispatched to a callback thread pool.
 - **Transport plane**: TCP (reliable), UDP / multicast / broadcast (BestEffort), UDS same-machine data channel (`net.ipc_mode=uds`, default); WebSocket is a design-time optional extension, not currently implemented.
@@ -42,12 +41,12 @@ Therefore yymw chose a fully self-developed `core` backend, absorbing the streng
 
 ### Platform Support Status
 
-| Platform | SHM / Local Plane | Network Plane | Notes |
-| --- | --- | --- | --- |
-| Linux x86_64 | Verified (POSIX shm + fd channel, pooling, crash reclaim) | Verified (TCP / UDP / UDS / multicast beacon) | 24/24 ctest + 12 self-checking demos all green |
-| Android arm64 | Verified (ashmem/memfd + fd passing, UDS abstract namespace) | Verified (PC ↔ board RNDIS cross-machine send/receive and reconnect) | 20/20 tests + 11/11 demos all PASS; ctest must run on board |
-| QNX 7.1 aarch64le | Code ready (GCC 8.3 downgraded to C++17 + dedicated toolchain) | Code ready | Target-machine dual-process joint debugging not completed |
-| Windows x64 | PAL is explicit stub | Not committed | Code isolated via PAL, not a delivery platform currently |
+| Platform          | SHM / Local Plane                                              | Network Plane                                                         | Notes                                                       |
+| ----------------- | -------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Linux x86_64      | Verified (POSIX shm + fd channel, pooling, crash reclaim)      | Verified (TCP / UDP / UDS / multicast beacon)                         | 24/24 ctest + 12 self-checking demos all green              |
+| Android arm64     | Verified (ashmem/memfd + fd passing, UDS abstract namespace)   | Verified (PC ↔ board RNDIS cross-machine send/receive and reconnect) | 20/20 tests + 11/11 demos all PASS; ctest must run on board |
+| QNX 7.1 aarch64le | Code ready (GCC 8.3 downgraded to C++17 + dedicated toolchain) | Code ready                                                            | Target-machine dual-process joint debugging not completed   |
+| Windows x64       | PAL is explicit stub                                           | Not committed                                                         | Code isolated via PAL, not a delivery platform currently    |
 
 > This directory only contains design and implementation; does not modify `../middleware` or `../yytools`. The POSIX/SysV implementation in `yytools/libyytools/src/share_memory.cpp` serves as platform-layer reference; its "create/open + mmap + crash signal cleanup" semantics are absorbed into `yyshm`'s POSIX provider.
 
@@ -55,14 +54,14 @@ Therefore yymw chose a fully self-developed `core` backend, absorbing the streng
 
 ## 1. Why the mainline switched to a fully self-developed backend
 
-| Fact | Impact |
-| --- | --- |
-| zenoh-pico has no `Z_FEATURE_SHARED_MEMORY` | Cannot use `zenoh::ShmProvider` / `ZShmMut`; large data must go through self-developed segment + descriptor |
-| zenoh-pico `Z_BATCH_UNICAST_SIZE = 2048`, ≥4 KB copy messages silently dropped | Transport must "auto-chunk beyond MTU + explicit error/counting", no silent frame-drop path |
-| zenoh-pico `z_open` failure pollutes in-process state | Connection failure must be cleanly retryable, connection object leaves no global residual state |
-| nng has no auto-fragmentation, PUSH drain drops tail frames, no auto-discovery | Chunking, `flush(timeout_ms)` and discovery layer must be first-class citizens |
-| Same SoC Android + Linux / QNX custom shared memory often has no fd, only physical address/event | Need fd-less `Provider` / `Attacher` plugins, cannot bind to a single transport's SHM mechanism |
-| Multicast unstable on USB RNDIS / automotive network, dual NIC easily routes wrong card | Discovery must support static unicast peer fallback and explicit NIC binding |
+| Fact                                                                                             | Impact                                                                                                          |
+| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| zenoh-pico has no `Z_FEATURE_SHARED_MEMORY`                                                    | Cannot use `zenoh::ShmProvider` / `ZShmMut`; large data must go through self-developed segment + descriptor |
+| zenoh-pico `Z_BATCH_UNICAST_SIZE = 2048`, ≥4 KB copy messages silently dropped                | Transport must "auto-chunk beyond MTU + explicit error/counting", no silent frame-drop path                     |
+| zenoh-pico `z_open` failure pollutes in-process state                                          | Connection failure must be cleanly retryable, connection object leaves no global residual state                 |
+| nng has no auto-fragmentation, PUSH drain drops tail frames, no auto-discovery                   | Chunking, `flush(timeout_ms)` and discovery layer must be first-class citizens                                |
+| Same SoC Android + Linux / QNX custom shared memory often has no fd, only physical address/event | Need fd-less `Provider` / `Attacher` plugins, cannot bind to a single transport's SHM mechanism             |
+| Multicast unstable on USB RNDIS / automotive network, dual NIC easily routes wrong card          | Discovery must support static unicast peer fallback and explicit NIC binding                                    |
 
 Therefore the mainline converges to a single self-developed `core`: pub-sub, RPC, transport, shared memory and discovery implemented with OS socket / shm / thread primitives; third-party transports can only be injected externally via `IBackendManager`, no second backend maintained in-repo.
 
@@ -201,40 +200,26 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 
 ## 4. Key Design Decisions
 
-1. **Compile-time backend single choice**  
-   `YYMW_TRANSPORT=core` is the only legal value; passing any other value errors at CMake configure time. No runtime "multi-backend switching", avoiding semantic divergence between two sets.
-
-2. **Layering and thread constraints**  
-   Core layer does not directly depend on platform socket APIs, uniformly via `pal::*` and `ITransport`; transport threads only send/receive, business callbacks go to callback thread pool, per-subscriber ordering preserved.
-
-3. **Router only faces logical subscribers**  
-   `Publisher::publish` → `Router::route` generates a `DeliveryPlan` per subscriber: same-machine SHM / UDS, remote TCP / UDP / multicast; same-machine subscribers already on SHM do not receive network copies, avoiding double delivery.
-
-4. **Discovery is a first-class citizen**  
-   Local relies on global registry segment to get node and topic table at startup; cross-machine relies on beacon v2 (topic inline + periodic resend) + stateless MatchPlanner to connect by key, smaller uuid initiates. No central directory copy / gossip / LWW, lease table only judges death.
-
-5. **Zero-config is default, static config can override**  
-   When `registry.auto_connect=true` (default), same-machine topic match directly connects to `127.0.0.1:ctrl_port`; cross-machine with no endpoint relies on beacon auto-connect. Fixed topology can be locked with `listen_endpoint` / `connect_endpoint` / `unicast_peers` / ACL.
-
-6. **Explicit wire format + chunking + dedup**  
-   All frames explicitly little-endian serialized, no bare structs on the wire; auto-chunking beyond threshold (UDP single chunk ≤ 1400 B), receiver dedups by `(source_node, msg_id)`, reliable semantics is "connection-internal reliable + dedup", exactly-once not promised.
-
-7. **ACL and metrics built-in**  
-   Node name / IP-CIDR / topic three dimensions, deny first; enforced at discovery, connection, subscription, publication, RPC five points, same-machine SHM path also passes ACL. `TopicStats` per-topic stats published / received / dropped / dedup_dropped.
-
-8. **Ordered shutdown**  
+1. **Compile-time backend single choice**`YYMW_TRANSPORT=core` is the only legal value; passing any other value errors at CMake configure time. No runtime "multi-backend switching", avoiding semantic divergence between two sets.
+2. **Layering and thread constraints**Core layer does not directly depend on platform socket APIs, uniformly via `pal::*` and `ITransport`; transport threads only send/receive, business callbacks go to callback thread pool, per-subscriber ordering preserved.
+3. **Router only faces logical subscribers**`Publisher::publish` → `Router::route` generates a `DeliveryPlan` per subscriber: same-machine SHM / UDS, remote TCP / UDP / multicast; same-machine subscribers already on SHM do not receive network copies, avoiding double delivery.
+4. **Discovery is a first-class citizen**Local relies on global registry segment to get node and topic table at startup; cross-machine relies on beacon v2 (topic inline + periodic resend) + stateless MatchPlanner to connect by key, smaller uuid initiates. No central directory copy / gossip / LWW, lease table only judges death.
+5. **Zero-config is default, static config can override**When `registry.auto_connect=true` (default), same-machine topic match directly connects to `127.0.0.1:ctrl_port`; cross-machine with no endpoint relies on beacon auto-connect. Fixed topology can be locked with `listen_endpoint` / `connect_endpoint` / `unicast_peers` / ACL.
+6. **Explicit wire format + chunking + dedup**All frames explicitly little-endian serialized, no bare structs on the wire; auto-chunking beyond threshold (UDP single chunk ≤ 1400 B), receiver dedups by `(source_node, msg_id)`, reliable semantics is "connection-internal reliable + dedup", exactly-once not promised.
+7. **ACL and metrics built-in**Node name / IP-CIDR / topic three dimensions, deny first; enforced at discovery, connection, subscription, publication, RPC five points, same-machine SHM path also passes ACL. `TopicStats` per-topic stats published / received / dropped / dedup_dropped.
+8. **Ordered shutdown**
    Stop components and data plane first, then callback pool and discovery; `flush(timeout_ms)` drains reliable queue, `shutdown()` is idempotent and `Middleware` destructor retains backend before destruction, avoiding callbacks accessing destroyed objects.
 
 ---
 
 ## 5. Shared Memory and Same-Machine Multi-Send
 
-| Path | Trigger | Behavior |
-| --- | --- | --- |
-| SHM | Same machine, same `host_id`, peer declares SHM capability, message ≥ `shm.threshold` | Write shared ring once, all same-machine readers share the same slot (refcount = reader count) |
-| UDS | Same machine small frame, or peer without SHM capability | `net.ipc_mode="uds"` (default) via Unix domain socket; `"tcp"` / `"off"` falls back to TCP loopback |
-| UDP / multicast | Remote and QoS = BestEffort | Unicast; same-group multiple subscribers send multicast once |
-| TCP | Remote and QoS = Reliable | Each Peer has independent send queue and write thread, scheduled by priority |
+| Path            | Trigger                                                                                    | Behavior                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| SHM             | Same machine, same `host_id`, peer declares SHM capability, message ≥ `shm.threshold` | Write shared ring once, all same-machine readers share the same slot (refcount = reader count)            |
+| UDS             | Same machine small frame, or peer without SHM capability                                   | `net.ipc_mode="uds"` (default) via Unix domain socket; `"tcp"` / `"off"` falls back to TCP loopback |
+| UDP / multicast | Remote and QoS = BestEffort                                                                | Unicast; same-group multiple subscribers send multicast once                                              |
+| TCP             | Remote and QoS = Reliable                                                                  | Each Peer has independent send queue and write thread, scheduled by priority                              |
 
 - Two segment types have separate responsibilities: **global registry segment** small and stable (node table, topic summary, heartbeat), **data segment pool** large and high-frequency; merging them would let the registry be dragged by data flow and coarse-grained cleanup on anomalies.
 - Data ring organized by publisher, slot header contains `state / seq / payload_len / refcount / timestamp`; writer sets refcount first then sets Ready with release semantics, reader starts from `latest_seq + 1` and filters topics locally.
@@ -246,11 +231,11 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 
 ## 6. Auto-Discovery and Zero-Config Connect
 
-| Channel | Scope | Purpose |
-| --- | --- | --- |
-| Global registry segment | Same machine | Get all local nodes and topics at startup, directly handshake to build data plane |
-| UDP beacon v2 | Same subnet | Periodically advertise node_id / host_id / endpoints / capabilities / topic summary and version, lease eviction |
-| Static unicast peer | Any reachable | Fallback for multicast-unavailable links (RNDIS / cross-subnet) or fixed topology |
+| Channel                 | Scope         | Purpose                                                                                                         |
+| ----------------------- | ------------- | --------------------------------------------------------------------------------------------------------------- |
+| Global registry segment | Same machine  | Get all local nodes and topics at startup, directly handshake to build data plane                               |
+| UDP beacon v2           | Same subnet   | Periodically advertise node_id / host_id / endpoints / capabilities / topic summary and version, lease eviction |
+| Static unicast peer     | Any reachable | Fallback for multicast-unavailable links (RNDIS / cross-subnet) or fixed topology                               |
 
 - Topic changes use incremental `SUB/UNSUB/PUB_ADVERTISE`; `SVC_ADVERTISE` brings RPC service names into advertisement (server → pub, client → sub).
 - Static `connect_endpoint` is a persistent reconnect target: on disconnect backoff redial, after reconnect auto-replay subscriptions and RPC services; ACL-rejected closed connections are not redialed.
@@ -310,11 +295,11 @@ Endpoint format: `tcp/192.168.42.1:7447`, `udp/...`, `mcast/239.255.0.1:7400@if=
 
 ## 8. Documentation Index
 
-| Document | Content |
-| --- | --- |
-| [`docs/DESIGN.md`](docs/DESIGN.md) | Design baseline and hard constraints: goals/non-goals, overall architecture, public headers, pub-sub, transport, SHM, RPC, discovery, PAL, global config, ACL, pitfall list, class list, test plan, milestones |
-| [`docs/DESIGN_OPTIMIZATION_DETAIL.md`](docs/DESIGN_OPTIMIZATION_DETAIL.md) | OPT-01~05 optimization design: zero-config connect (M1 landed), relay aggregation and SHM fanout / auto-election / central router daemon (M3~M5 not coded), risks and phases |
-| [`scripts/pkg/USAGE.md`](scripts/pkg/USAGE.md) | `scripts/package.sh` produced `dist/yymw` integration package usage guide (headers, static/dynamic libs, `find_package(yymw)`) |
+| Document                                                                    | Content                                                                                                                                                                                                        |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`docs/DESIGN.md`](docs/DESIGN.md)                                         | Design baseline and hard constraints: goals/non-goals, overall architecture, public headers, pub-sub, transport, SHM, RPC, discovery, PAL, global config, ACL, pitfall list, class list, test plan, milestones |
+| [`docs/DESIGN_OPTIMIZATION_DETAIL.md`](docs/DESIGN_OPTIMIZATION_DETAIL.md) | OPT-01~05 optimization design: zero-config connect (M1 landed), relay aggregation and SHM fanout / auto-election / central router daemon (M3~M5 not coded), risks and phases                                   |
+| [`scripts/pkg/USAGE.md`](scripts/pkg/USAGE.md)                             | `scripts/package.sh` produced `dist/yymw` integration package usage guide (headers, static/dynamic libs, `find_package(yymw)`)                                                                           |
 
 ---
 
@@ -370,16 +355,16 @@ Android needs `ANDROID_NDK`, QNX needs `HQX_TOOLCHAIN_PATH`; on Android `ctest` 
 
 Environment: Linux x86_64 / GCC 13 / CMake 3.20+; Android arm64-v8a (NDK r27d, device `27a0dc4f01234567`); cross-machine PC `192.168.42.1` ↔ board `rndis0 192.168.42.129`.
 
-| Verification Item | Result |
-| --- | --- |
-| Linux ctest | 24/24 all green (multiple consecutive rounds), including fanout / RPC / ACL / registry crash cleanup / topic directory e2e |
-| Linux demo | 12 self-checking demos all PASS |
-| Android | 20/20 tests + 11/11 demos all PASS |
-| Cross-machine comprehensive | `comm_demo`, 4 MB `big_frame_demo`, `fanout_demo` three-node real-machine all PASS (board pub zero-copy → board local `via=shm` + PC remote `via=tcp`, byte-by-byte verified) |
-| Zero-config + crash reconnect | No `connect_endpoint`, only beacon connects by key; `kill -9` board then ~5 s judged offline, restart (new uuid) first beacon auto-rebuilds, PC `recv_peer=34`, board `recv_peer=25`, both PASS |
-| Same-machine zero-config topic auto-connect | Registry slot v2 (pub/sub topic inline) + periodic scan match connect, auto-rebuild after node restart |
-| ACL runtime | Discovery / connection / subscription / publication / RPC five points all hooked; covered by `test_acl_runtime` and `acl_demo` |
-| Per-topic stats | `mw.stats().topics` fills published / received / dropped / dedup_dropped |
+| Verification Item                           | Result                                                                                                                                                                                                  |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux ctest                                 | 24/24 all green (multiple consecutive rounds), including fanout / RPC / ACL / registry crash cleanup / topic directory e2e                                                                              |
+| Linux demo                                  | 12 self-checking demos all PASS                                                                                                                                                                         |
+| Android                                     | 20/20 tests + 11/11 demos all PASS                                                                                                                                                                      |
+| Cross-machine comprehensive                 | `comm_demo`, 4 MB `big_frame_demo`, `fanout_demo` three-node real-machine all PASS (board pub zero-copy → board local `via=shm` + PC remote `via=tcp`, byte-by-byte verified)                |
+| Zero-config + crash reconnect               | No `connect_endpoint`, only beacon connects by key; `kill -9` board then ~5 s judged offline, restart (new uuid) first beacon auto-rebuilds, PC `recv_peer=34`, board `recv_peer=25`, both PASS |
+| Same-machine zero-config topic auto-connect | Registry slot v2 (pub/sub topic inline) + periodic scan match connect, auto-rebuild after node restart                                                                                                  |
+| ACL runtime                                 | Discovery / connection / subscription / publication / RPC five points all hooked; covered by `test_acl_runtime` and `acl_demo`                                                                      |
+| Per-topic stats                             | `mw.stats().topics` fills published / received / dropped / dedup_dropped                                                                                                                              |
 
 > QNX code adapted for GCC 8.3 / C++17 and compiles ready, target-machine dual-process joint debugging pending; Windows PAL is explicit stub, not a current delivery platform.
 

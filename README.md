@@ -338,6 +338,25 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
+### 帮助文档
+
+源码中已包含 Doxygen 风格的注释（`@brief` / `@param` / `@return` 等），可通过 Doxygen 生成 HTML 文档：
+
+```bash
+# 需要本机已安装 Doxygen（https://www.doxygen.nl/）
+cmake -S . -B build -DYYMW_BUILD_DOC=ON
+cmake --build build --target docs
+# 文档输出：build/docs/doxygen/html/index.html
+```
+
+生成 PDF 文档（需要本机安装 LaTeX，如 texlive 或 tectonic）：
+
+```bash
+cmake -S . -B build -DYYMW_BUILD_DOC=ON -DYYMW_BUILD_DOC_PDF=ON
+cmake --build build --target docs
+# PDF 输出：build/docs/doxygen/latex/refman.pdf
+```
+
 27 个测试目标彼此独立，日常只关心某个模块时不必全量重编：
 
 ```bash
