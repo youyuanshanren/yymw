@@ -81,7 +81,9 @@ bool openWakeChannel( PollState* s )
     }
     std::memset( &s->wake_addr, 0, sizeof( s->wake_addr ) );
     s->wake_addr.sin_family = AF_INET;
-    s->wake_addr.sin_addr.s_addr = ::htonl( INADDR_LOOPBACK );
+    // QNX 下 htonl 是宏（net/netbyte.h 按端序展开为常量），
+    // 宏名后加 :: 全局作用域限定会编译失败，故不加限定直接调用。
+    s->wake_addr.sin_addr.s_addr = htonl( INADDR_LOOPBACK );
     s->wake_addr.sin_port = 0;
     if ( ::bind( fd, (sockaddr*)&s->wake_addr, sizeof( s->wake_addr ) ) != 0 )
     {
