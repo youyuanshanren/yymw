@@ -4,6 +4,32 @@
 
 跨平台（Linux / Android / QNX / Windows）通信中间件**主线实现**：完全自研 `core` 后端，零第三方传输依赖。
 
+## 创建初衷
+
+yymw 的诞生源于对现有通信中间件的全面审视——对标 zenoh，却发现其缺陷同样明显：
+
+- **zenoh-c**（Rust 编写）：跨平台交叉编译极不方便，Rust 工具链在嵌入式 / QNX / Android 交叉编译链路上门槛高、周期长。
+- **zenoh-pico**（C 编写）：没有共享内存（`Z_FEATURE_SHARED_MEMORY` 缺失），无法零拷贝传大数据；`Z_BATCH_UNICAST_SIZE = 2048`，≥4 KB 拷贝消息静默丢失；`z_open` 失败后进程内状态污染，无法干净重试；无自动分包重装。
+- **QNX 补丁问题**：zenoh 官方不支持 QNX，需自行打补丁维护，社区无响应。
+- **Android 问题**：zenoh-pico 在 Android 上的共享内存 / ashmem 适配不完整。
+
+其他候选方案同样存在硬伤：
+
+| 方案 | 缺陷 |
+|---|---|
+| **nng** | 无共享内存、无自动分包、无自动发现 |
+| **zeromq** | 无共享内存、无自动发现、开源授权（LGPL）对商业闭源不友好 |
+| **DDS** | 部署复杂度高（DCPS 配置、发现协议、QoS 矩阵），轻量场景过重 |
+
+因此 yymw 选择完全自研 `core` 后端，吸收各家之长、规避各家之短：
+
+- **借鉴 zenoh 通配符订阅机制**：`*` 单层匹配、`**/#` 任意层匹配（含零层），订阅端零配置即可按主题模式自动建连。
+- **共享内存 fd 传输**：`FdChannel`（AF_UNIX + SCM_RIGHTS）跨进程传递 fd，同机大帧零拷贝。
+- **共享内存池**：`ShmPool` 常驻大段 + 固定 slot 空闲栈，fd 只传一次，slot 地址全生命周期稳定，`std::vector` / `cv::Mat` 成员容量跨帧保留。
+- **自定义共享内存接口**：`Provider` / `Attacher` 插件化，支持 POSIX shm、ashmem、dmabuf、QNX typed memory、厂商自定义段，无 fd 场景（仅物理地址 / 事件）也可接入。
+- **自动分包重装**：超 MTU 自动分块（UDP 单 chunk ≤ 1400 B），接收端按 `(source_node, msg_id)` 去重，可靠语义 = "连接内可靠 + 接收端去重"。
+- **零配置自动发现**：本机全局注册表段 + UDP beacon v2 + 静态单播 peer 兜底，跨机按 topic 匹配建连、进程崩溃后自动重连。
+
 - **后端选型**：编译期单选 `YYMW_TRANSPORT=core`（默认且唯一合法值）；不链接 zenoh / nng，仓库内不含 `3rdpart/`。`IBackendManager` 保留为外部传输插件扩展点。
 - **控制面**：统一 `Middleware / Publisher / Subscriber / RpcClient / RpcServer` 公开 API；内部 `NodeContext → TopicRegistry → Router → ITransport` 分层，传输线程不直接执行业务回调，统一派发到回调线程池。
 - **传输面**：TCP（可靠）、UDP / 组播 / 广播（BestEffort）、UDS 同机数据通道（`net.ipc_mode=uds`，默认）；WebSocket 为设计可选扩展，当前未实现。

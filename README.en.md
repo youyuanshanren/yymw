@@ -1,8 +1,34 @@
 # yymw
 
+[English](README.en.md) | [中文](README.md)
+
 Cross-platform (Linux / Android / QNX / Windows) communication middleware **mainline implementation**: fully self-developed `core` backend, zero third-party transport dependencies.
 
-[English](README.en.md) | [中文](README.md)
+## Creation Motivation
+
+yymw was born from a thorough review of existing communication middleware — benchmarked against zenoh, yet its flaws are equally apparent:
+
+- **zenoh-c** (written in Rust): cross-platform cross-compilation is highly inconvenient; the Rust toolchain poses a steep barrier on embedded / QNX / Android cross-compilation pipelines, with long cycles.
+- **zenoh-pico** (written in C): no shared memory (`Z_FEATURE_SHARED_MEMORY` missing), cannot zero-copy large data; `Z_BATCH_UNICAST_SIZE = 2048`, ≥4 KB copy messages silently dropped; `z_open` failure pollutes in-process state, cannot cleanly retry; no auto-chunking/reassembly.
+- **QNX patch issues**: zenoh officially does not support QNX, requires self-maintained patches with no community response.
+- **Android issues**: zenoh-pico's shared memory / ashmem adaptation on Android is incomplete.
+
+Other candidate solutions have equally critical flaws:
+
+| Option | Flaws |
+|---|---|
+| **nng** | No shared memory, no auto-chunking, no auto-discovery |
+| **zeromq** | No shared memory, no auto-discovery, open-source license (LGPL) unfriendly to commercial closed-source |
+| **DDS** | Deployment complexity too high (DCPS config, discovery protocol, QoS matrix), overkill for lightweight scenarios |
+
+Therefore yymw chose a fully self-developed `core` backend, absorbing the strengths of each while avoiding their weaknesses:
+
+- **Borrowed zenoh wildcard subscription mechanism**: `*` matches one level, `**/#` matches any level (including zero), subscribers auto-connect by topic pattern with zero config.
+- **Shared memory fd transfer**: `FdChannel` (AF_UNIX + SCM_RIGHTS) passes fd across processes, same-machine large frames zero-copy.
+- **Shared memory pool**: `ShmPool` resident large segment + fixed slot free stack, fd passed once, slot address stable for lifetime, `std::vector` / `cv::Mat` member capacity preserved across frames.
+- **Custom shared memory interface**: `Provider` / `Attacher` plugin architecture, supports POSIX shm, ashmem, dmabuf, QNX typed memory, vendor custom segments; fd-less scenarios (physical address / event only) can also plug in.
+- **Auto-chunking and reassembly**: auto-chunks beyond MTU (UDP single chunk ≤ 1400 B), receiver dedups by `(source_node, msg_id)`, reliable semantics = "connection-internal reliable + receiver dedup".
+- **Zero-config auto-discovery**: local global registry segment + UDP beacon v2 + static unicast peer fallback, cross-machine topic-match connect, auto-reconnect after process crash.
 
 - **Backend selection**: compile-time single choice `YYMW_TRANSPORT=core` (default and only legal value); no zenoh / nng linkage, no `3rdpart/` in the repo. `IBackendManager` retained as an external transport plugin extension point.
 - **Control plane**: unified `Middleware / Publisher / Subscriber / RpcClient / RpcServer` public API; internal `NodeContext → TopicRegistry → Router → ITransport` layering, transport threads never execute business callbacks directly, all dispatched to a callback thread pool.
