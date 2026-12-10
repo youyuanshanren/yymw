@@ -1,5 +1,7 @@
 # yymw
 
+[English](README.en.md) | [中文](README.md)
+
 跨平台（Linux / Android / QNX / Windows）通信中间件**主线实现**：完全自研 `core` 后端，零第三方传输依赖。
 
 - **后端选型**：编译期单选 `YYMW_TRANSPORT=core`（默认且唯一合法值）；不链接 zenoh / nng，仓库内不含 `3rdpart/`。`IBackendManager` 保留为外部传输插件扩展点。
