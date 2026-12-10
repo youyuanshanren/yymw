@@ -35,6 +35,7 @@ set(YYMW_TEST_LIST
     test_error_code
     test_topic_matcher
     test_frame_codec
+    test_timer_heap
     test_endpoint
     test_json_merge
     test_pubsub_tcp_e2e

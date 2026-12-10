@@ -69,6 +69,40 @@ void closeFd( int& fd )
     }
 }
 
+void shutdownFd( int fd )
+{
+    if ( fd >= 0 )
+    {
+        ::shutdown( fd, SHUT_RDWR );
+    }
+}
+
+int lastNetError()
+{
+    return errno;
+}
+
+bool ensureWinsock()
+{
+    return true;
+}
+
+bool socketError( int fd, int* err )
+{
+    if ( err == nullptr )
+    {
+        return false;
+    }
+    *err     = 0;
+    socklen_t sl = sizeof( *err );
+    if ( ::getsockopt( fd, SOL_SOCKET, SO_ERROR, (char*)err, &sl ) != 0 )
+    {
+        *err = errno;
+        return false;
+    }
+    return true;
+}
+
 bool setNonblock( int fd, bool on )
 {
     int fl = fcntl( fd, F_GETFL, 0 );
@@ -150,6 +184,11 @@ int tcpAccept( int lfd,
     {
         return -1;
     }
+    return tcpAcceptOnce( lfd, peer_ip, peer_port );
+}
+
+int tcpAcceptOnce( int lfd, std::string& peer_ip, std::uint16_t& peer_port )
+{
     sockaddr_in sa;
     socklen_t sl = sizeof( sa );
     int cfd      = ::accept( lfd, (sockaddr*)&sa, &sl );
@@ -161,6 +200,36 @@ int tcpAccept( int lfd,
     peer_port = ntohs( sa.sin_port );
     setTcpNodelay( cfd );
     return cfd;
+}
+
+int tcpStartConnect( const std::string& ip, std::uint16_t port )
+{
+    int fd = ::socket( AF_INET, SOCK_STREAM, 0 );
+    if ( fd < 0 )
+    {
+        return -1;
+    }
+    sockaddr_in sa;
+    if ( !fillAddr( ip, port, sa ) )
+    {
+        closeFd( fd );
+        return -1;
+    }
+    if ( !setNonblock( fd, true ) )
+    {
+        closeFd( fd );
+        return -1;
+    }
+    if ( ::connect( fd, (sockaddr*)&sa, sizeof( sa ) ) == 0 )
+    {
+        return fd;  // 本机连接立即完成（如 127.0.0.1）
+    }
+    if ( errno == EINPROGRESS )
+    {
+        return fd;  // 连接进行中，由事件循环 kPollOut + SO_ERROR 判定
+    }
+    closeFd( fd );
+    return -1;
 }
 
 int tcpConnect( const std::string& ip, std::uint16_t port, int timeout_ms )
@@ -245,6 +314,11 @@ int recvSome( int fd, std::string& acc, int timeout_ms )
     {
         return ( errno == EINTR ) ? 0 : -1;
     }
+    return recvSomeNonblock( fd, acc );
+}
+
+int recvSomeNonblock( int fd, std::string& acc )
+{
     char tmp[ 65536 ];
     ssize_t n = ::recv( fd, tmp, sizeof( tmp ), 0 );
     if ( n > 0 )
@@ -254,13 +328,43 @@ int recvSome( int fd, std::string& acc, int timeout_ms )
     }
     if ( n == 0 )
     {
-        return -1;  // peer closed
+        return -1;  // 对端关闭
     }
-    if ( errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK )
+    if ( errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR )
     {
         return 0;
     }
     return -1;
+}
+
+bool sendOnce( int fd,
+                const void* buf,
+                std::size_t len,
+                std::size_t* sent,
+                int* err )
+{
+    ssize_t n = ::send( fd, buf, len, MSG_NOSIGNAL );
+    if ( n >= 0 )
+    {
+        if ( sent )
+        {
+            *sent = static_cast<std::size_t>( n );
+        }
+        if ( err )
+        {
+            *err = 0;
+        }
+        return true;
+    }
+    if ( sent )
+    {
+        *sent = 0;
+    }
+    if ( err )
+    {
+        *err = errno;
+    }
+    return false;
 }
 
 int udpOpen( const std::string& bind_ip,
@@ -738,39 +842,387 @@ bool defaultRoute( std::string& iface, std::string& gateway )
 }
 
 #else
-// Windows：本轮不实现（DESIGN §10）。链接期会缺符号，构建系统不编 Windows。
-void closeFd( int& )
+// ---- Windows：Winsock2 TCP 实现（事件循环改造配套；DESIGN §10 首版
+// select/poll 策略）。UDP/IPC/网卡枚举仍后置，返回失败。----
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
+namespace yymw {
+namespace pal {
+namespace {
+
+bool fillAddrW( const std::string& ip, std::uint16_t port, sockaddr_in& sa )
 {
+    std::memset( &sa, 0, sizeof( sa ) );
+    sa.sin_family = AF_INET;
+    sa.sin_port   = htons( port );
+    if ( ip.empty() || ip == "*" || ip == "0.0.0.0" )
+    {
+        sa.sin_addr.s_addr = htonl( INADDR_ANY );
+        return true;
+    }
+    return ::inet_pton( AF_INET, ip.c_str(), &sa.sin_addr ) == 1;
 }
 
-bool setNonblock( int, bool )
+std::string ipToStringW( const in_addr& a )
 {
+    char b[ INET_ADDRSTRLEN ] = { 0 };
+    ::inet_ntop( AF_INET, &a, b, sizeof( b ) );
+    return b;
+}
+
+bool fdSetReadable( int fd, int timeout_ms )
+{
+    fd_set r;
+    FD_ZERO( &r );
+    FD_SET( static_cast<SOCKET>( fd ), &r );
+    timeval tv { timeout_ms / 1000, ( timeout_ms % 1000 ) * 1000 };
+    return ::select( 0, &r, nullptr, nullptr, &tv ) > 0;
+}
+
+bool fdSetWritable( int fd, int timeout_ms )
+{
+    fd_set w;
+    FD_ZERO( &w );
+    FD_SET( static_cast<SOCKET>( fd ), &w );
+    timeval tv { timeout_ms / 1000, ( timeout_ms % 1000 ) * 1000 };
+    return ::select( 0, nullptr, &w, nullptr, &tv ) > 0;
+}
+
+}  // namespace
+
+bool ensureWinsock()
+{
+    static bool ok = [] {
+        WSADATA d;
+        return ::WSAStartup( MAKEWORD( 2, 2 ), &d ) == 0;
+    }();
+    return ok;
+}
+
+void closeFd( int& fd )
+{
+    if ( fd >= 0 )
+    {
+        ::closesocket( static_cast<SOCKET>( fd ) );
+        fd = -1;
+    }
+}
+
+void shutdownFd( int fd )
+{
+    if ( fd >= 0 )
+    {
+        ::shutdown( static_cast<SOCKET>( fd ), SD_BOTH );
+    }
+}
+
+int lastNetError()
+{
+    return ::WSAGetLastError();
+}
+
+bool socketError( int fd, int* err )
+{
+    if ( err == nullptr )
+    {
+        return false;
+    }
+    *err = 0;
+    int sl = sizeof( *err );
+    if ( ::getsockopt( static_cast<SOCKET>( fd ),
+                       SOL_SOCKET,
+                       SO_ERROR,
+                       (char*)err,
+                       &sl )
+         != 0 )
+    {
+        *err = ::WSAGetLastError();
+        return false;
+    }
+    return true;
+}
+
+bool setNonblock( int fd, bool on )
+{
+    u_long m = on ? 1 : 0;
+    return ::ioctlsocket( static_cast<SOCKET>( fd ), FIONBIO, &m ) == 0;
+}
+
+bool setTcpNodelay( int fd )
+{
+    int on = 1;
+    return ::setsockopt( static_cast<SOCKET>( fd ),
+                         IPPROTO_TCP,
+                         TCP_NODELAY,
+                         (const char*)&on,
+                         sizeof( on ) )
+           == 0;
+}
+
+bool setRecvBuffer( int fd, std::uint32_t bytes )
+{
+    int v = static_cast<int>( bytes );
+    return ::setsockopt( static_cast<SOCKET>( fd ),
+                         SOL_SOCKET,
+                         SO_RCVBUF,
+                         (const char*)&v,
+                         sizeof( v ) )
+           == 0;
+}
+
+bool setSendBuffer( int fd, std::uint32_t bytes )
+{
+    int v = static_cast<int>( bytes );
+    return ::setsockopt( static_cast<SOCKET>( fd ),
+                         SOL_SOCKET,
+                         SO_SNDBUF,
+                         (const char*)&v,
+                         sizeof( v ) )
+           == 0;
+}
+
+int tcpListen( const std::string& bind_ip,
+                std::uint16_t port,
+                std::uint16_t* actual_port )
+{
+    if ( !ensureWinsock() )
+    {
+        return -1;
+    }
+    SOCKET s = ::socket( AF_INET, SOCK_STREAM, 0 );
+    if ( s == INVALID_SOCKET )
+    {
+        return -1;
+    }
+    int on = 1;
+    ::setsockopt( s, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, sizeof( on ) );
+    sockaddr_in sa;
+    if ( !fillAddrW( bind_ip, port, sa )
+         || ::bind( s, (sockaddr*)&sa, sizeof( sa ) ) != 0
+         || ::listen( s, 128 ) != 0 )
+    {
+        ::closesocket( s );
+        return -1;
+    }
+    if ( actual_port )
+    {
+        sockaddr_in g;
+        int sl = sizeof( g );
+        if ( ::getsockname( s, (sockaddr*)&g, &sl ) == 0 )
+        {
+            *actual_port = ntohs( g.sin_port );
+        }
+    }
+    return static_cast<int>( s );
+}
+
+int tcpAcceptOnce( int lfd, std::string& peer_ip, std::uint16_t& peer_port )
+{
+    sockaddr_in sa;
+    int sl = sizeof( sa );
+    SOCKET cfd = ::accept( static_cast<SOCKET>( lfd ), (sockaddr*)&sa, &sl );
+    if ( cfd == INVALID_SOCKET )
+    {
+        return -1;
+    }
+    peer_ip   = ipToStringW( sa.sin_addr );
+    peer_port = ntohs( sa.sin_port );
+    setTcpNodelay( static_cast<int>( cfd ) );
+    return static_cast<int>( cfd );
+}
+
+int tcpAccept( int lfd,
+                std::string& peer_ip,
+                std::uint16_t& peer_port,
+                int timeout_ms )
+{
+    if ( !fdSetReadable( lfd, timeout_ms ) )
+    {
+        return -1;
+    }
+    return tcpAcceptOnce( lfd, peer_ip, peer_port );
+}
+
+int tcpStartConnect( const std::string& ip, std::uint16_t port )
+{
+    if ( !ensureWinsock() )
+    {
+        return -1;
+    }
+    SOCKET s = ::socket( AF_INET, SOCK_STREAM, 0 );
+    if ( s == INVALID_SOCKET )
+    {
+        return -1;
+    }
+    sockaddr_in sa;
+    if ( !fillAddrW( ip, port, sa ) )
+    {
+        ::closesocket( s );
+        return -1;
+    }
+    u_long on = 1;
+    ::ioctlsocket( s, FIONBIO, &on );
+    if ( ::connect( s, (sockaddr*)&sa, sizeof( sa ) ) == 0 )
+    {
+        return static_cast<int>( s );
+    }
+    if ( ::WSAGetLastError() == WSAEWOULDBLOCK )
+    {
+        return static_cast<int>( s );  // 连接进行中
+    }
+    ::closesocket( s );
+    return -1;
+}
+
+int tcpConnect( const std::string& ip, std::uint16_t port, int timeout_ms )
+{
+    int fd = tcpStartConnect( ip, port );
+    if ( fd < 0 )
+    {
+        return -1;
+    }
+    if ( !fdSetWritable( fd, timeout_ms ) )
+    {
+        closeFd( fd );
+        return -1;
+    }
+    int err      = 0;
+    int el       = sizeof( err );
+    ::getsockopt( static_cast<SOCKET>( fd ),
+                  SOL_SOCKET,
+                  SO_ERROR,
+                  (char*)&err,
+                  &el );
+    if ( err != 0 )
+    {
+        closeFd( fd );
+        return -1;
+    }
+    setTcpNodelay( fd );
+    return fd;
+}
+
+bool sendAll( int fd, const void* buf, std::size_t len )
+{
+    const char* p   = static_cast<const char*>( buf );
+    std::size_t off = 0;
+    while ( off < len )
+    {
+        int n = ::send( static_cast<SOCKET>( fd ), p + off,
+                        static_cast<int>( len - off ), 0 );
+        if ( n <= 0 )
+        {
+            return false;
+        }
+        off += static_cast<std::size_t>( n );
+    }
+    return true;
+}
+
+bool sendAll( int fd, const void* buf, std::size_t len, int* err )
+{
+    const char* p   = static_cast<const char*>( buf );
+    std::size_t off = 0;
+    while ( off < len )
+    {
+        int n = ::send( static_cast<SOCKET>( fd ), p + off,
+                        static_cast<int>( len - off ), 0 );
+        if ( n <= 0 )
+        {
+            if ( err )
+            {
+                *err = ::WSAGetLastError();
+            }
+            return false;
+        }
+        off += static_cast<std::size_t>( n );
+    }
+    return true;
+}
+
+int recvSome( int fd, std::string& acc, int timeout_ms )
+{
+    if ( !fdSetReadable( fd, timeout_ms ) )
+    {
+        return 0;
+    }
+    return recvSomeNonblock( fd, acc );
+}
+
+int recvSomeNonblock( int fd, std::string& acc )
+{
+    char tmp[ 65536 ];
+    int n = ::recv( static_cast<SOCKET>( fd ), tmp, sizeof( tmp ), 0 );
+    if ( n > 0 )
+    {
+        acc.append( tmp, static_cast<std::size_t>( n ) );
+        return 1;
+    }
+    if ( n == 0 )
+    {
+        return -1;  // 对端关闭
+    }
+    int e = ::WSAGetLastError();
+    if ( e == WSAEWOULDBLOCK || e == WSAEINTR )
+    {
+        return 0;
+    }
+    return -1;
+}
+
+bool sendOnce( int fd,
+                const void* buf,
+                std::size_t len,
+                std::size_t* sent,
+                int* err )
+{
+    int n = ::send( static_cast<SOCKET>( fd ),
+                    static_cast<const char*>( buf ),
+                    static_cast<int>( len ),
+                    0 );
+    if ( n >= 0 )
+    {
+        if ( sent )
+        {
+            *sent = static_cast<std::size_t>( n );
+        }
+        if ( err )
+        {
+            *err = 0;
+        }
+        return true;
+    }
+    if ( sent )
+    {
+        *sent = 0;
+    }
+    if ( err )
+    {
+        *err = ::WSAGetLastError();
+    }
     return false;
 }
 
-int tcpListen( const std::string&, std::uint16_t, std::uint16_t* )
+// 内核级 TCP keepalive：SIO_KEEPALIVE_VALS（探测次数 Windows 固定 10 次
+// 不可调）。失败静默返回 false——应用层心跳兜底。
+bool setTcpKeepalive( int fd, int idle_s, int intvl_s, int cnt_s )
 {
-    return -1;
-}
-
-int tcpAccept( int, std::string&, std::uint16_t&, int )
-{
-    return -1;
-}
-
-int tcpConnect( const std::string&, std::uint16_t, int )
-{
-    return -1;
-}
-
-bool sendAll( int, const void*, std::size_t )
-{
-    return false;
-}
-
-int recvSome( int, std::string&, int )
-{
-    return -1;
+    (void)cnt_s;
+    DWORD ka[ 3 ] = { 1,
+                      static_cast<DWORD>( idle_s ) * 1000u,
+                      static_cast<DWORD>( intvl_s ) * 1000u };
+    DWORD ret = 0;
+    return ::WSAIoctl( static_cast<SOCKET>( fd ),
+                       SIO_KEEPALIVE_VALS,
+                       ka,
+                       sizeof( ka ),
+                       nullptr,
+                       0,
+                       &ret,
+                       nullptr,
+                       nullptr )
+           == 0;
 }
 
 int udpOpen( const std::string&, std::uint16_t, bool, std::uint16_t* )
@@ -810,21 +1262,6 @@ bool udpEnableBroadcast( int )
     return false;
 }
 
-bool setRecvBuffer( int, std::uint32_t )
-{
-    return false;
-}
-
-bool setSendBuffer( int, std::uint32_t )
-{
-    return false;
-}
-
-bool setTcpNodelay( int )
-{
-    return false;
-}
-
 int ipcBind( const std::string& )
 {
     return -1;
@@ -843,16 +1280,6 @@ bool ipcSendto( int, const std::string&, const void*, std::size_t )
 int ipcRecvfrom( int, void*, std::size_t, std::string&, int )
 {
     return -1;
-}
-
-bool sendAll( int, const void*, std::size_t, int* )
-{
-    return false;
-}
-
-bool setTcpKeepalive( int, int, int, int )
-{
-    return false;
 }
 
 bool listIfaceStates( std::vector<IfaceState>& )

@@ -285,7 +285,7 @@
 
 ### 6.3 线程模型
 
-- 每 Peer：1 读线程 + 1 写线程（首版简单模型；后续可演进到 epoll 事件循环，接口不变）。
+- TCP 传输：**单事件循环**（pal_poller 统一抽象：Linux/Android 用 epoll，QNX 用 poll，Windows 用 WSAPoll）——accept、非阻塞收发（写侧两级缓冲：外部线程 pend 区追加 + CAS 排队 → 循环线程无锁写出）、心跳判死、拨号退避重试全部收敛于一个循环线程，线程数 O(1) 不随节点数增长；定时器由小顶堆统一驱动（keepalive/拨号重试/连接超时），空堆兜底 tick ≤200ms；跨线程关闭/拨号请求经 LoopOp 队列交循环线程执行（防回调重入死锁）。
 - 发现：1 beacon 线程 + 1 租约扫描（可并入定时器线程）。
 - 回调：回调线程池（默认 2 线程），每 subscriber 保序串行。
 - **线程对象一律 `detach` + `shared_ptr` 自持有或集中 join**，禁止"线程函数里销毁持有自身的 thread 对象"（§13.1）。
@@ -404,7 +404,8 @@
 
 | 模块 | Linux | Android | QNX | Windows |
 |---|---|---|---|---|
-| pal_socket | BSD socket + epoll | 同左 | 同左 | Winsock2 + IOCP/select（首版 select） |
+| pal_socket | BSD socket + 非阻塞收发原语 | 同左 | 同左 | Winsock2 + 非阻塞收发原语（UDP/IPC 未实现） |
+| pal_poller | epoll + eventfd 唤醒 | 同左 | poll + 自环 UDP 唤醒 | WSAPoll + 自环 UDP 唤醒 |
 | pal_shm | shm_open/memfd | ashmem 或文件+mmap（无 shm_open） | shm_open/typed_mem | 命名文件映射 |
 | pal_event | futex/eventfd | futex | 条件变量+原子/脉冲 | 事件 + WaitOnAddress |
 | pal_fd_pass | SCM_RIGHTS | SCM_RIGHTS（ashmem fd 可传） | SCM_RIGHTS | DuplicateHandle |
@@ -649,7 +650,7 @@
 
 | 层 | 用例 |
 |---|---|
-| 单元 | 通配符匹配（含 `a/**/b` 匹配 `a/b`）、Endpoint 解析、JSON 合并与非法值、ACL 判定顺序、去重窗口、分块/重组（含超时、乱序、重复块）、slot 状态机与引用计数、配置覆盖优先级 |
+| 单元 | 通配符匹配（含 `a/**/b` 匹配 `a/b`）、Endpoint 解析、JSON 合并与非法值、ACL 判定顺序、去重窗口、分块/重组（含超时、乱序、重复块）、slot 状态机与引用计数、配置覆盖优先级、定时器小顶堆（到期序/同刻 FIFO/回调内重排/清空） |
 | 本机 e2e | SHM 精确送达与计数归零、IPC/TCP/UDP/WS/组播/广播、多发（同机 SHM + 远端 TCP 同 topic）、QoS 丢帧与 deadline、RPC 并发/超时/无服务、黑白名单、迟加入、自投递、4MB+ 大帧、kill -9 读者后的强收、kill -9 节点后的注册表清理 |
 | 跨机 e2e | 双网卡绑卡发现、静态 peer 兜底、双向吞吐与 RTT、跨机大文件拆组包、断网重连 |
 | 压力/故障 | 慢订阅者背压、万帧洪泛、频繁建断连、段写满、注册表槽满退化 |
@@ -668,6 +669,14 @@
 5. **M5 RPC**：RpcDispatcher + 错误码 + 大载荷。
 6. **M6 跨平台**：Android、QNX、Windows PAL；WS 传输。
 7. **M7 硬化**：压力/故障测试、指标完善、flush/drain 语义审计、文档定稿。
+
+---
+
+## 17. 实现状态记录
+
+| 日期 | 内容 | 验证 |
+|---|---|---|
+| 2026-12-10 | **TcpTransport 线程模型改造为单事件循环**（线程数 O(n)→O(1)）：PAL 新增统一 Poller（epoll / poll 双后端，Windows 为 WSAPoll 源码级补齐未编译验证）；sendFrame 改非阻塞 + 两级输出缓冲（pend_buf/out_buf + 高水位判死）；connect 改非阻塞 + EPOLLOUT 完成检测；keepalive/拨号退避/判死合并为事件循环 + 定时器小顶堆（`timer_heap.h`）；跨线程关闭/重拨请求经 LoopOp 队列串行化。改造中修复两处缺陷：accept 出的 socket 不继承 `O_NONBLOCK`（POSIX accept(2)），事件循环内须显置非阻塞；`decodeFrame` 的 `consumed` 为覆盖语义（本帧大小），连续消费须逐帧 `erase`（§13.3）。新增 `test_timer_heap`。 | PC (Linux x64) ctest 28/28 全绿；Android 板端（NDK r27d / arm64-v8a / android-28）单测 28/28；跨机四场景全 PASS：comm_demo（双向 pub/sub + RPC，rpc_fail=0）、big_frame_demo（4MB×5 帧逐字节一致）、fanout_demo（板内 SHM 3/3 + 跨机 TCP 3/3）、reconnect_demo（kill -9 后自动重拨重建、数据恢复）。 |
 
 
 

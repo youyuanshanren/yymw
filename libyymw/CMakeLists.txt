@@ -26,10 +26,13 @@ set(YYMW_SOURCES
     src/mw/rpc_server.cpp
     src/mw/rpc_client.cpp)
 
-# ---- 平台适配层（Linux 全实现；QNX/Android 源码内编译开关隔离）----
+# ---- 平台适配层（Linux 全实现；QNX/Android/Windows 源码内编译开关隔离）----
+# pal_poller 双后端互斥编译：epoll（Linux/Android）与 poll/WSAPoll（其余平台）
 list(APPEND YYMW_SOURCES
     src/pal/pal_time.cpp
-    src/pal/pal_socket.cpp)
+    src/pal/pal_socket.cpp
+    src/pal/pal_poller_epoll.cpp
+    src/pal/pal_poller_poll.cpp)
 
 # ---- 自研后端 core（DESIGN §4）----
 list(APPEND YYMW_SOURCES
@@ -109,6 +112,11 @@ endif()
 
 if(QNX)
     target_link_libraries(yymw PRIVATE socket)
+endif()
+
+if(WIN32)
+    # Winsock2：pal_socket/pal_poller 的 Windows 后端依赖
+    target_link_libraries(yymw PRIVATE ws2_32)
 endif()
 
 # ---- 安装 ----
