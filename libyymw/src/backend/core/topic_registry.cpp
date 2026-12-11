@@ -184,6 +184,24 @@ std::vector<std::string> TopicRegistry::allRemotePatterns()
     return out;
 }
 
+int TopicRegistry::patternRemoteCount( const std::string& pattern )
+{
+    std::lock_guard<std::mutex> lk( m_ );
+    int n = 0;
+    for ( auto& kv : remotes_ )
+    {
+        for ( auto& e : kv.second )
+        {
+            if ( e.info.pattern == pattern )
+            {
+                ++n;
+                break;
+            }
+        }
+    }
+    return n;
+}
+
 void TopicRegistry::clearAll()
 {
     std::lock_guard<std::mutex> lk( m_ );

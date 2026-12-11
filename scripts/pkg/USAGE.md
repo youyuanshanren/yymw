@@ -53,6 +53,8 @@ int main() {
 | `net.ipc_sndbuf_bytes` | UDS 发送缓冲字节数（`SO_SNDBUF`，默认 4MB，`0` = 系统默认）。内核实际值受 `net.core.wmem_max` 截顶 |
 | `registry.auto_connect` | 零配置同机 topic 自动建连（默认开）：节点把 pub/sub 主题写入本机全局注册表，周期扫描匹配（订阅 pattern × 对端 pub、本机 pub × 对端 sub）后自动直连 `127.0.0.1:ctrl_port`；**同机任何节点崩溃重启，经注册表新槽自动重建连接，无需配置对端 IP、无需 discovery**。未配置任何监听端点时节点会自动监听临时端口。设 `false` 关闭 |
 | `discovery.enabled` / `discovery.unicast_peers` | 发现开关 / 组播不可用时直发的静态 peer 列表 |
+| `discovery.scope` | 发现作用域（默认 `all`）：`local` = 不启动网络 beacon，同机走注册表、跨设备数据全部经路由链（`router.peers` 静态互联）中继，业务节点零跨设备配置（DESIGN §9.5/§18.7） |
+| `router.peers` | router 静态互联对端列表（如 `"192.168.42.1:7447"`），持久重连自动恢复，不依赖 beacon 发现；建议链式/星型部署，避免成环 |
 | `discovery.host_id` | 共享内存域 ID：同 `host_id` 才走同机 SHM 零拷贝与 UDS 通道 |
 | `shm.mode` / `shm.threshold` | 共享内存模式与自动切换阈值 |
 

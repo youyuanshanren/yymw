@@ -107,7 +107,8 @@ struct Config {
 
 ## OPT-03：跨系统单 TCP 入口 + 系统内 SHM 转发（RelayService）
 
-> **2026-12-11 状态**：✅ 核心路径已实现（DESIGN §18.3）。未引入独立 `RelayService` 类：以 `CoreBackend` hook 实现（`subSuppressedFor` 单入口收敛、`propagateSubUpstream` 聚合订阅上转、`onIngestData` 扇出、`forgetRouter` 退化直连）+ `Router::setIngestHook`；扇出大帧走 SHM 描述符、小帧/跨机走拷贝。验收：`test_router_relay_e2e`。
+> **2026-12-11 状态**：✅ 核心路径已实现（DESIGN §18.3）。未引入独立 `RelayService` 类：以 `CoreBackend` hook 实现（`subSuppressedFor` 单入口收敛、`propagateSubUpstream` 聚合订阅上转（差集 + origin 排除防路由链回声）、`onIngestData` 扇出、`forgetRouter` 退化直连）+ `Router::setIngestHook`；扇出大帧走 SHM 描述符、小帧/跨机走拷贝。验收：`test_router_relay_e2e`。
+> 同日扩展：**路由链静态互联**（`router.peers` + `discovery.scope=local`，DESIGN §18.7/§9.5）——跨设备全走路由形态，SUB 沿链传播、数据经 `(src,seq)` 透传去重回流；验收：`test_router_chain_e2e`。
 
 > 现状：`Router::route_publish()` 对每个远端 peer 各发一份 `MSG_DATA`。若系统 B 有 N 个订阅者，系统 A 的视频流要复制 N 份 TCP。
 

@@ -663,6 +663,16 @@ void applyDiscovery( const Json& root, DiscoveryConfig& d )
     readString( *obj, "mcast_group", d.mcast_group );
     readU16( *obj, "mcast_port", d.mcast_port );
     readStringArray( *obj, "unicast_peers", d.unicast_peers );
+    // 发现作用域（DESIGN §9.5）：仅允许 "all" / "local"，非法值告警回退 all
+    readString( *obj, "scope", d.scope );
+    if ( d.scope != "all" && d.scope != "local" )
+    {
+        std::fprintf( stderr,
+                      "[yymw][config] warn: discovery.scope 非法值 '%s'，"
+                      "已回退 all\n",
+                      d.scope.c_str() );
+        d.scope = "all";
+    }
 }
 
 void applyChunked( const Json& root, ChunkedConfig& c )
@@ -861,7 +871,8 @@ void applyRelay( const Json& root, RelayConfig& r )
     readU32( *obj, "max_queue_depth", r.max_queue_depth );
 }
 
-// "router": { enabled, priority, advertise, control_services }   DESIGN §18
+// "router": { enabled, priority, advertise, control_services, peers:[...] }
+// DESIGN §18
 void applyRouter( const Json& root, RouterConfig& r )
 {
     const Json* obj = root.get( "router" );
@@ -877,6 +888,8 @@ void applyRouter( const Json& root, RouterConfig& r )
     }
     readBool( *obj, "advertise", r.advertise );
     readBool( *obj, "control_services", r.control_services );
+    // router 静态互联对端（DESIGN §18.7 链式拓扑）：持久重连，不依赖 beacon
+    readStringArray( *obj, "peers", r.peers );
 }
 
 // "history": { patterns:[...], max_bytes_per_topic, depth, ttl_ms }

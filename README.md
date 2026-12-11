@@ -28,13 +28,13 @@ yymw 的诞生源于对现有通信中间件的全面审视——对标 zenoh，
 - **共享内存池**：`ShmPool` 常驻大段 + 固定 slot 空闲栈，fd 只传一次，slot 地址全生命周期稳定，`std::vector` / `cv::Mat` 成员容量跨帧保留。
 - **自定义共享内存接口**：`Provider` / `Attacher` 插件化，支持 POSIX shm、ashmem、dmabuf、QNX typed memory、厂商自定义段，无 fd 场景（仅物理地址 / 事件）也可接入。
 - **自动分包重装**：超 MTU 自动分块（UDP 单 chunk ≤ 1400 B），接收端按 `(source_node, msg_id)` 去重，可靠语义 = "连接内可靠 + 接收端去重"。
-- **零配置自动发现**：本机全局注册表段 + UDP beacon v2 + 静态单播 peer 兜底，跨机按 topic 匹配建连、进程崩溃后自动重连。
+- **零配置自动发现**：本机全局注册表段 + UDP beacon v2 + 静态单播 peer 兜底，跨机按 topic 匹配建连、进程崩溃后自动重连；`discovery.scope=local` 可整体关闭跨设备广播，跨设备数据全部经路由链（`router.peers` 静态互联）中继。
 
 - **后端选型**：编译期单选 `YYMW_TRANSPORT=core`（默认且唯一合法值）；不链接 zenoh / nng，仓库内不含 `3rdpart/`。`IBackendManager` 保留为外部传输插件扩展点。
 - **控制面**：统一 `Middleware / Publisher / Subscriber / RpcClient / RpcServer` 公开 API；内部 `NodeContext → TopicRegistry → Router → ITransport` 分层，传输线程不直接执行业务回调，统一派发到回调线程池。
 - **传输面**：TCP（可靠）、UDP / 组播 / 广播（BestEffort）、UDS 同机数据通道（`net.ipc_mode=uds`，默认）；WebSocket 为设计可选扩展，当前未实现。
 - **数据面**：同机大帧走自研共享内存（`ShmPool` / `ShmRing` / `RefCount` + `FdChannel`），同机小帧或无 SHM 能力订阅者走 UDS；远端按 QoS 走 TCP / UDP / 组播。同一条消息可同时命中本地 SHM 与远端网络订阅者（同机零拷贝 + 远端单发，`fanout_demo` 已验证）。
-- **发现**：本机全局注册表段（零配置同机 topic 自动建连）+ UDP beacon v2 / 静态单播 peer（跨机按 topic 匹配建连、进程崩溃后自动重连）。
+- **发现**：本机全局注册表段（零配置同机 topic 自动建连）+ UDP beacon v2 / 静态单播 peer（跨机按 topic 匹配建连、进程崩溃后自动重连）；`discovery.scope=local` 形态下不启动 beacon，同机走注册表、跨设备只经 router 链（DESIGN §9.5/§18.7）。
 - **工程化**：内置迷你 JSON 解析器（零依赖全局配置）、ACL 三维度五生效点、逐主题 `TopicStats`、自研 `FrameCodec`（显式小端序列化）+ 大帧自动拆组包。
 - **错误码**：全局 `ErrorCode`（稳定数值 ID，按模块分段）+ 名称/文字描述映射、`ErrorInfo` 载体与日志流直打；`RpcStatus` / `FdStatus` 可桥接为统一错误码。
 
@@ -44,7 +44,7 @@ yymw 的诞生源于对现有通信中间件的全面审视——对标 zenoh，
 
 | 平台 | SHM / 本机面 | 网络面 | 备注 |
 | --- | --- | --- | --- |
-| Linux x86_64 | 已验证（POSIX shm + fd 通道、池化、崩溃强收） | 已验证（TCP / UDP / UDS / 组播 beacon） | 24/24 ctest + 12 个自校验 demo 全绿 |
+| Linux x86_64 | 已验证（POSIX shm + fd 通道、池化、崩溃强收） | 已验证（TCP / UDP / UDS / 组播 beacon） | 32/32 ctest + 12 个自校验 demo 全绿 |
 | Android arm64 | 已验证（ashmem/memfd + fd 传递、UDS 抽象命名空间） | 已验证（PC ↔ 板 RNDIS 跨机收发与重连） | 20/20 测试 + 11/11 demo 全 PASS；ctest 须上板跑 |
 | QNX 7.1 aarch64le | 代码就绪（GCC 8.3 降为 C++17 + 专用 toolchain） | 代码就绪 | 未完成目标机双进程联调 |
 | Windows x64 | PAL 为显式 stub | 未承诺 | 代码用 PAL 隔离，当前不作为交付平台 |
@@ -218,7 +218,7 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
    本机靠全局注册表段启动即得节点与主题表；跨机靠 beacon v2（主题内联 + 周期重发）+ 无状态 MatchPlanner 按 key 匹配建连，uuid 字典序小者发起。不维护中心目录副本 / gossip / LWW，租约表只判死。
 
 5. **零配置为默认，静态配置可覆盖**  
-   `registry.auto_connect=true`（默认）时，同机主题匹配即直连 `127.0.0.1:ctrl_port`；跨机无端点时靠 beacon 自动建连。固定拓扑可用 `listen_endpoint` / `connect_endpoint` / `unicast_peers` / ACL 锁定。
+   `registry.auto_connect=true`（默认）时，同机主题匹配即直连 `127.0.0.1:ctrl_port`；跨机无端点时靠 beacon 自动建连。固定拓扑可用 `listen_endpoint` / `connect_endpoint` / `unicast_peers` / ACL 锁定；要求业务节点不参与跨设备发现的部署用 `discovery.scope=local` + `router.peers`（路由链，DESIGN §9.5/§18.7）。
 
 6. **显式线格式 + 分块 + 去重**  
    所有帧显式小端序列化，禁止裸结构体上线；超阈值自动分块（UDP 单块 ≤ 1400 B），接收端按 `(source_node, msg_id)` 去重，可靠语义为“连接内可靠 + 去重”，不承诺 exactly-once。
@@ -255,11 +255,13 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 | 全局注册表段 | 同机 | 启动即得全量本机节点与主题，直接握手建数据面 |
 | UDP beacon v2 | 同子网 | 周期通告 node_id / host_id / 端点 / 能力 / 主题摘要与版本，租约淘汰 |
 | 静态单播 peer | 任意可达 | 组播不可用链路（RNDIS / 跨子网）或固定拓扑兜底 |
+| 路由链（scope=local） | 跨设备 | `discovery.scope=local` 时不启动 beacon；同机走注册表，跨设备数据全部经 `router.peers` 静态互联的 router 链中继（DESIGN §9.5/§18.7） |
 
 - 主题变更走增量 `SUB/UNSUB/PUB_ADVERTISE`；`SVC_ADVERTISE` 把 RPC 服务名纳入通告（server → pub，client → sub）。
 - 静态 `connect_endpoint` 为持久重连目标：断线后退避重拨，重连后自动重放订阅与 RPC 服务；ACL 拒绝关闭的连接不重拨。
 - 双向确认：先发现对方的一方不得停止发 beacon；租约超时与 FIN/RST 分别判 `lease_timeout` / `disconnect`。
 - 多网卡：beacon 在配置网卡上各发一份，组播收发显式绑 `IP_MULTICAST_IF`，避免“本机通、跨机不通”。
+- 跨设备全走路由（`discovery.scope=local` + `router.peers`）：业务节点零跨设备配置、零跨设备直连路径（攻击面收敛为仅 router 暴露端口）；router 链持久重连自动收敛，代价是跨设备可用性绑定 router 链且时延随链深增长。部署形态为一机一路由。
 - 测试约定：`registry.auto_connect` 默认开启，共享注册表段会让并行 ctest 因 topic 撞车误连；e2e 测试必须显式设 `false`，并使用独立 `segment_name` 与专属 topic 前缀。
 
 ---
@@ -279,9 +281,16 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
   },
   "discovery": {
     "enabled": true,
+    "scope": "all",
     "mcast_group": "239.255.42.1", "mcast_port": 7400,
     "unicast_peers": ["192.168.42.129:7400"]
   },
+  "node_role": { "system_id": "", "router": false },
+  "router": {
+    "enabled": false, "advertise": true, "control_services": true,
+    "peers": []
+  },
+  "relay": { "enabled": true, "fanout": "shm", "direct_fallback": true },
   "registry": {
     "enabled": true, "segment_name": "yymw_registry",
     "heartbeat_ms": 1000, "dead_ms": 3000, "auto_connect": true
@@ -305,6 +314,19 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
     "deny_topics": ["secret/**"], "allow_topics": []
   },
   "rpc": { "default_timeout_ms": 10000 }
+}
+```
+
+跨设备全走路由的最小部署示例（设备 B 侧 router；设备 A 侧类似，`peers` 填对端地址；业务节点配置相同 `discovery.scope` 即可，无需任何跨设备参数）：
+
+```jsonc
+{
+  "node_name": "yymw-router",
+  "net": { "tcp_listen": "0.0.0.0:7447" },
+  "node_role": { "router": true, "system_id": "dev-b" },
+  "discovery": { "scope": "local" },
+  "router": { "enabled": true, "peers": ["192.168.42.1:7447"] },
+  "relay": { "enabled": true, "fanout": "shm" }
 }
 ```
 
@@ -396,7 +418,7 @@ Android 需 `ANDROID_NDK`，QNX 需 `HQX_TOOLCHAIN_PATH`；Android 上 `ctest` �
 
 | 验证项 | 结果 |
 | --- | --- |
-| Linux ctest | 24/24 全绿（连续多轮），含 fanout / RPC / ACL / 注册表崩溃清理 / 主题目录 e2e |
+| Linux ctest | 32/32 全绿（连续多轮），含 fanout / RPC / ACL / 注册表崩溃清理 / 主题目录 e2e / router relay / 路由链（scope=local + peers） |
 | Linux demo | 12 个自校验 demo 全 PASS |
 | Android | 20/20 测试 + 11/11 demo 全 PASS |
 | 跨机综合 | `comm_demo`、4 MB `big_frame_demo`、`fanout_demo` 三节点真机全 PASS（板 pub 零拷贝 → 板 local `via=shm` + PC remote `via=tcp`，逐字节校验） |

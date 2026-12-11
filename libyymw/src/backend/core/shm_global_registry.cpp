@@ -587,6 +587,7 @@ std::vector<LocalNodeInfo> ShmGlobalRegistry::listAlive() const
         n.host_id = std::string( s.host_id );
         n.last_heartbeat_ms =
             s.last_heartbeat.load( std::memory_order_acquire );
+        n.caps      = s.caps;
         n.has_shm   = ( s.caps & kCapShm ) != 0;
         n.ctrl_port = s.ctrl_port;
         parseBlob( s.pub_blob, s.pub_count, n.publish_topics );

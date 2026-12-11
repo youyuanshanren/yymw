@@ -222,3 +222,54 @@ TEST_CASE( "config ext: node_role / relay / router / history sections" )
     CHECK(c3.history.patterns.empty());
     std::remove(path.c_str());
 }
+
+// DESIGN §9.5 / §18.7 新增：discovery.scope（发现作用域）与 router.peers
+// （router 静态互联）解析，含非法 scope 回退与缺省兼容。
+TEST_CASE( "config ext: discovery.scope / router.peers" )
+{
+    const std::string path =
+        "/tmp/yymw_cfg_scope_" + std::to_string(::getpid()) + ".json";
+    {
+        std::ofstream f(path);
+        f << R"JSON5(
+{
+  "discovery": { "enabled": true, "scope": "local" },
+  "router": {
+    "enabled": true,
+    "peers": [ "192.168.42.10:7447", "tcp/192.168.42.11:7447" ]
+  }
+}
+)JSON5";
+    }
+    yymw::Config cfg = yymw::Config::createDefault();
+    std::string err;
+    CHECK(yymw::loadConfigFile(path, cfg, &err));
+    CHECK(cfg.discovery.scope == "local");
+    CHECK(cfg.router.peers.size() == 2);
+    CHECK(cfg.router.peers[0] == "192.168.42.10:7447");
+    CHECK(cfg.router.peers[1] == "tcp/192.168.42.11:7447");
+    std::remove(path.c_str());
+
+    // 非法 scope → 回退 "all" 并告警（不报错，保持宽容）
+    {
+        std::ofstream f(path);
+        f << R"JSON5(
+{ "discovery": { "scope": "world" } }
+)JSON5";
+    }
+    yymw::Config c2 = yymw::Config::createDefault();
+    CHECK(yymw::loadConfigFile(path, c2, &err));
+    CHECK(c2.discovery.scope == "all");
+    std::remove(path.c_str());
+
+    // 缺省 section：scope="all"、peers 空（旧配置文件零改动兼容）
+    {
+        std::ofstream f(path);
+        f << "{ \"node\": { \"name\": \"legacy\" } }";
+    }
+    yymw::Config c3 = yymw::Config::createDefault();
+    CHECK(yymw::loadConfigFile(path, c3, &err));
+    CHECK(c3.discovery.scope == "all");
+    CHECK(c3.router.peers.empty());
+    std::remove(path.c_str());
+}

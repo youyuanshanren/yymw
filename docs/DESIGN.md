@@ -468,6 +468,22 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
   - 跨机：TCP FIN/RST 立即判死；UDP beacon 租约超时判静默掉线
 - **重启恢复**：新进程全新 uuid + 新端口 → 首拍 beacon → 对端无状态匹配 → 自动重建连接
 
+### 9.5 发现作用域（discovery.scope）
+
+`discovery.scope` 控制节点参与发现网络的范围：
+
+| 值 | 行为 |
+|---|---|
+| `all`（默认） | beacon 全网通告（组播 + 静态单播 peer），现有行为不变 |
+| `local` | **不启动网络 beacon**（`enableDiscovery` 仅保留上/下线回调）；同机建连走注册表 auto_connect（§9.2）；业务节点经注册表槽 caps 识别本机 router（`kCapRouter`，免发起方裁决直拨，§18.2）；**跨设备数据一律经 router 链（§18.7）** |
+
+约束与语义：
+
+- `scope=local` 依赖 `registry.enabled=true`（同机发现的唯一通道，缺失时启动告警）；
+- 部署形态为**一机一路由**：router 与业务节点同机部署，业务节点不再拥有任何跨设备直连路径（`relay.direct_fallback` 的跨设备退化自然失效，可用性完全由 router 链承载）；
+- 跨设备节点判死只能依赖 TCP FIN/RST、应用层心跳（`net.peer_timeout_ms`）与链路监控，无 beacon 租约兜底；
+- 收益：业务节点零跨设备配置（多网卡/RNDIS 组播选路问题整体消失），且跨设备攻击面收敛为仅 router 进程暴露的端口。
+
 ---
 
 ## 10. 跨平台适配层（PAL）
@@ -529,6 +545,7 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
   },
   "discovery": {
     "enabled": true,
+    "scope": "all",
     "mcast_group": "239.255.42.1",
     "mcast_port": 7400,
     "beacon_ms": 1000,
@@ -587,7 +604,8 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
     "enabled": false,
     "priority": 100,
     "advertise": true,
-    "control_services": true
+    "control_services": true,
+    "peers": []
   },
   "history": {
     "patterns": [],
@@ -762,6 +780,8 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
 | | 注册表异常清理 | `test_registry_crash.cpp`、`test_crash_reap.cpp` |
 | | router 单入口扇出 + direct fallback | `test_router_relay_e2e.cpp`（§18.2/§18.3） |
 | | router 历史备份 + 迟加入查询不重不漏 | `test_router_history_e2e.cpp`（§18.4） |
+| | 路由链：scope=local + router.peers 四节点全链路 | `test_router_chain_e2e.cpp`（§9.5/§18.7） |
+| | discovery.scope / router.peers 配置解析 | `test_config_ext.cpp` |
 | 跨机 e2e | PC ↔ Android 零配置自动建连 + kill -9 重启恢复 | 实机验证通过 |
 
 验收门槛：e2e 连续多轮全绿；所有丢帧路径有指标可核对。
@@ -876,7 +896,8 @@ CLI：`yymw-router --config <json>`（daemon）；`--stats --config <json>`（�
   "net": { "tcp_listen": "0.0.0.0:7447" },
   "node_role": { "router": true },
   "router": { "enabled": true, "advertise": true,
-              "control_services": false },
+              "control_services": false,
+              "peers": ["192.168.42.1:7447"] },
   "relay": { "enabled": true, "fanout": "shm",
              "direct_fallback": true },
   "history": { "patterns": [], "depth": 64, "ttl_ms": 60000,
@@ -884,4 +905,45 @@ CLI：`yymw-router --config <json>`（daemon）；`--stats --config <json>`（�
 }
 ```
 
+跨设备全走路由的最小部署（设备 B 侧，配合 §9.5；设备 A 侧 router 类似，peers 填对端地址）：
+
+```json
+{
+  "node_name": "yymw-router",
+  "net": { "tcp_listen": "0.0.0.0:7447" },
+  "node_role": { "router": true, "system_id": "dev-b" },
+  "discovery": { "scope": "local" },
+  "router": { "enabled": true, "advertise": true,
+              "control_services": false,
+              "peers": ["192.168.42.1:7447"] },
+  "relay": { "enabled": true, "fanout": "shm" },
+  "history": { "patterns": [] }
+}
+```
+
 **无 router 部署形态**：不部署 router 进程（或 `router.advertise=false`）时，业务节点行为与引入 router 前完全一致——`relay.direct_fallback`（默认 true）保证订阅直连 publisher 的原有自动建连路径不受影响；router 可见性是 SUB 抑制/单入口收敛的唯一开关（§18.2），router 不可见即自动退化为全直连 mesh。
+
+### 18.7 路由链（router.peers 静态互联）
+
+跨设备全走路由的部署形态（配合 §9.5 `discovery.scope=local`）：每台设备一个 router，业务节点只认本机，**router 之间经 `router.peers` 静态互联**（持久重连，对端重启自动恢复，不依赖 beacon 发现）：
+
+```
+设备 A：PA → RA ──静态互联── RB ← SB 设备 B
+```
+
+数据面机制（全部复用 §18.3 固定 relay，无新增转发组件）：
+
+- **SUB 沿链传播**：下游 router 对上游是普通"异系统 peer"——SB 的 SUB 在 RB 聚合后向异系统对端（RA）转发，RA 登记进聚合集后向本系统匹配的 publisher 下发聚合 SUB，数据沿 SUB 树回流；
+- **回声防护**：上游传播排除来源对端（`origin`），链上无 SUB 回声；数据面 `(src_uuid, seq)` 透传 + DedupWindow 吸收链/直连并行期重复；
+- **差集语义**：聚合集按 pattern 计数（`patternRemoteCount`），SUB 仅在兴趣 0→1 时向上游传播、UNSUB 仅在 N→0 时撤回（修复多订阅者部分退订误撤上游的问题）；
+- **publisher 接入**：scope=local 下 publisher 经注册表兴趣匹配（本机 pub × router 槽内聚合订阅集）拨号 router；router 在 publisher 建连时按其注册表 pub 过滤后重放聚合 SUB（仅 scope=local 启用，经典部署路径不变）；
+- 同机 publisher ↔ 同机 subscriber 的直连（SHM 零拷贝）不受影响——业务节点 SUB 仅对**异系统**对端收敛，同机直发照旧。
+
+约束：
+
+- `router.peers` 建议链式/星型部署，**避免静态成环**（环上 SUB 双向传播虽由 origin 排除 + 去重兜底不产生风暴，但浪费带宽）；
+- 数据经 N 级 router 链逐跳拷贝转发，端到端时延与带宽随链深线性增长，视频等大流量场景链深应尽量短；
+- 跨设备可用性 100% 绑定 router 链：任一中间 router 挂掉，其后所有设备的跨设备数据中断（同机不受影响），恢复依赖持久重连自动收敛；
+- HistoryStore 只备份流经本 router 的数据，跨链回看查询仅覆盖本段。
+
+---

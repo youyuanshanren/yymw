@@ -188,6 +188,9 @@ struct CoreBackend::Impl
     bool is_router = false;  // node_role.router && router.enabled
     bool relay_active
         = false;             // is_router && relay.enabled（数据面桥接/扇出开关）
+    // discovery.scope="local"（DESIGN §9.5）：不启动网络 beacon，同机建连走
+    // 注册表，跨设备数据只经 router 链（router.peers 静态互联）。
+    bool discovery_scope_local = false;
     std::unique_ptr<core::HistoryStore> history;
     std::vector<core::TopicMatcher>
         hist_matchers_;  // history.patterns 预编译（init 后不变）
@@ -317,11 +320,12 @@ struct CoreBackend::Impl
                     }
                     reg.addRemote( node_id, s );
                     // router 聚合订阅（DESIGN §18.3）：下游 subscriber 的 SUB
-                    // 向上游（异系统已连节点）转发 + 同步 beacon 通告；只发
-                    // 差集（peersMatching 已含者不重发）。
-                    if ( relay_active )
+                    // 向上游转发 + 同步 beacon 通告；只发差集（聚合集已含该
+                    // pattern 时不重发）。scope=local 链式形态（§18.7）同时
+                    // 通知本系统匹配的 publisher（数据经 router 链导出）。
+                    if ( relay_active && reg.patternRemoteCount( s.pattern ) == 1 )
                     {
-                        propagateSubUpstream( s );
+                        propagateSubUpstream( s, node_id );
                         syncRegistryTopics();
                     }
                 }
@@ -333,9 +337,13 @@ struct CoreBackend::Impl
                 if ( core::decodeUnsub( f.payload, pattern ) )
                 {
                     reg.removeRemote( node_id, pattern );
-                    if ( relay_active )
+                    // 差集语义（DESIGN §18.3）：仅当聚合集不再含该 pattern
+                    // （本系统对该 pattern 兴趣清零）才向上游撤回，避免多
+                    // 订阅者部分退订时误撤。
+                    if ( relay_active
+                         && reg.patternRemoteCount( pattern ) == 0 )
                     {
-                        propagateUnsubUpstream( pattern );
+                        propagateUnsubUpstream( pattern, node_id );
                         syncRegistryTopics();
                     }
                 }
@@ -506,9 +514,14 @@ struct CoreBackend::Impl
             {
                 continue;
             }
+            // router 直连（DESIGN §18.2/§9.5）：同机 router 恒为"消费侧"，
+            // 有本地订阅即无条件拨号（不受发起方裁决约束；scope=local 下
+            // 这是业务节点找到 router 的唯一通道）。可见性/系统归属在
+            // HELLO 握手（onPeerUp）按 caps+system_id 复核。
+            const bool n_router = ( n.caps & core::kCapRouter ) != 0;
             // 兴趣匹配：我的 sub pattern × 对端 pub topic；我的 pub topic ×
             // 对端 sub pattern
-            bool interest = false;
+            bool interest = n_router && !is_router && !subs.empty();
             for ( auto& s : subs )
             {
                 for ( auto& t : n.publish_topics )
@@ -556,8 +569,13 @@ struct CoreBackend::Impl
             // 发起方裁决（恰一方拨号，DESIGN_OPT §3.0.1）：uuid
             // 小者优先拨对端； 对端无监听端口时由大 uuid
             // 一方兜底拨（否则双方互相等待永无法建连）。
+            // router 对端不受裁决约束（§18.2，与 beacon 路径一致）。
             bool i_should_dial = false;
-            if ( ctx.uuid_hex < n.node_id )
+            if ( n_router )
+            {
+                i_should_dial = n.ctrl_port != 0;
+            }
+            else if ( ctx.uuid_hex < n.node_id )
             {
                 i_should_dial = ( n.ctrl_port != 0 );
             }
@@ -887,6 +905,10 @@ struct CoreBackend::Impl
             }
         }
         // router（DESIGN §18.3）：向异系统上游节点额外重放聚合的远端订阅集。
+        // scope=local 链式形态（DESIGN §18.7）：同系统 publisher 建连时按其
+        // 注册表 pub 过滤后重放聚合集——无 beacon 时 publisher 与 router 的
+        // 建连虽由注册表兴趣匹配驱动，但 SUB 必须由 router 侧显式下发，
+        // publisher 才会向 router 送数据。
         if ( relay_active )
         {
             std::string peer_system;
@@ -898,10 +920,34 @@ struct CoreBackend::Impl
                     peer_system = it->second.system_id;
                 }
             }
-            if ( peer_system != ctx.system_id )
+            const bool cross_system = peer_system != ctx.system_id;
+            const bool local_chain =
+                discovery_scope_local && peer_system == ctx.system_id;
+            if ( cross_system || local_chain )
             {
+                std::vector<std::string> peer_pubs;
+                if ( local_chain )
+                {
+                    peer_pubs = registryPubTopicsOf( node_id );
+                }
                 for ( auto& pat : reg.allRemotePatterns() )
                 {
+                    if ( local_chain )
+                    {
+                        bool pub_match = false;
+                        for ( auto& pt : peer_pubs )
+                        {
+                            if ( core::TopicMatcher::matches( pat, pt ) )
+                            {
+                                pub_match = true;
+                                break;
+                            }
+                        }
+                        if ( !pub_match )
+                        {
+                            continue;
+                        }
+                    }
                     SubInfo q;
                     q.pattern = pat;
                     sendControl( node_id,
@@ -917,9 +963,32 @@ struct CoreBackend::Impl
         }
     }
 
-    // router 聚合转发（DESIGN §18.3）：下游 SUB/UNSUB 只向上游（异系统、非
-    // router 自身、非声明该 SUB 的对端）重发，避免回环噪声。
-    void propagateSubUpstream( const SubInfo& s )
+    // 查询本机对端在注册表槽内通告的发布主题（链式拓扑 publisher 匹配用，
+    // DESIGN §18.7）。注册表未激活或对端不在本机 → 空列表。
+    std::vector<std::string> registryPubTopicsOf( const std::string& node_id )
+    {
+        std::vector<std::string> out;
+        if ( !registry || !registry->active() )
+        {
+            return out;
+        }
+        for ( auto& n : registry->listAlive() )
+        {
+            if ( n.node_id == node_id )
+            {
+                out = std::move( n.publish_topics );
+                break;
+            }
+        }
+        return out;
+    }
+
+    // router 聚合转发（DESIGN §18.3/§18.7）：下游 SUB/UNSUB 只向上游（异
+    // 系统、非 router 自身、非声明该 SUB 的来源对端 origin）重发，避免
+    // router 链上的 SUB 回声。scope=local 链式形态（§18.7）额外通知本系统
+    // 已连且注册表 pub 命中的 publisher——无 beacon 时这是数据进入 router
+    // 链的唯一入口。
+    void propagateSubUpstream( const SubInfo& s, const std::string& origin )
     {
         std::string payload = core::encodeSub( s.pattern,
                                                s.reliability,
@@ -927,13 +996,22 @@ struct CoreBackend::Impl
                                                s.priority,
                                                s.deadline_ms );
         std::vector<std::string> targets;
+        std::vector<std::string> local_pubs;
         {
             std::lock_guard<std::mutex> lk( peers_m );
             for ( auto& kv : peers )
             {
-                if ( kv.second.system_id != ctx.system_id )
+                if ( kv.second.system_id != ctx.system_id
+                     && kv.first != origin )
                 {
                     targets.push_back( kv.first );
+                }
+                else if (
+                    discovery_scope_local
+                    && kv.second.system_id == ctx.system_id
+                    && kv.first != origin )
+                {
+                    local_pubs.push_back( kv.first );
                 }
             }
         }
@@ -941,25 +1019,68 @@ struct CoreBackend::Impl
         {
             sendControl( t, core::MSG_SUB, s.pattern, payload );
         }
+        // 本系统 publisher（按注册表 pub 过滤，订阅者不收 SUB 噪声）
+        for ( auto& t : local_pubs )
+        {
+            bool pub_match = false;
+            for ( auto& pt : registryPubTopicsOf( t ) )
+            {
+                if ( core::TopicMatcher::matches( s.pattern, pt ) )
+                {
+                    pub_match = true;
+                    break;
+                }
+            }
+            if ( pub_match )
+            {
+                sendControl( t, core::MSG_SUB, s.pattern, payload );
+            }
+        }
     }
 
-    void propagateUnsubUpstream( const std::string& pattern )
+    void propagateUnsubUpstream( const std::string& pattern,
+                                 const std::string& origin )
     {
         std::string payload = core::encodeUnsub( pattern );
         std::vector<std::string> targets;
+        std::vector<std::string> local_pubs;
         {
             std::lock_guard<std::mutex> lk( peers_m );
             for ( auto& kv : peers )
             {
-                if ( kv.second.system_id != ctx.system_id )
+                if ( kv.second.system_id != ctx.system_id
+                     && kv.first != origin )
                 {
                     targets.push_back( kv.first );
+                }
+                else if (
+                    discovery_scope_local
+                    && kv.second.system_id == ctx.system_id
+                    && kv.first != origin )
+                {
+                    local_pubs.push_back( kv.first );
                 }
             }
         }
         for ( auto& t : targets )
         {
             sendControl( t, core::MSG_UNSUB, pattern, payload );
+        }
+        for ( auto& t : local_pubs )
+        {
+            bool pub_match = false;
+            for ( auto& pt : registryPubTopicsOf( t ) )
+            {
+                if ( core::TopicMatcher::matches( pattern, pt ) )
+                {
+                    pub_match = true;
+                    break;
+                }
+            }
+            if ( pub_match )
+            {
+                sendControl( t, core::MSG_UNSUB, pattern, payload );
+            }
         }
     }
 
@@ -1232,6 +1353,38 @@ struct CoreBackend::Impl
             pr.caps          = caps;
             pr.endpoint      = endpoint;
             peers[ node_id ] = pr;
+        }
+        // router 可见性登记（DESIGN §18.2）：caps 带 kCapRouter 且同系统 →
+        // 记入可见集。beacon 之外的第二登记路径：scope=local（无 beacon，
+        // §9.5）与静态 connect 场景。首见时撤回已下发异系统 publisher 的
+        // 存量 SUB（数据改经 router 扇出）。
+        if ( !is_router && ( caps & core::kCapRouter ) != 0 )
+        {
+            std::string peer_sys;
+            {
+                std::lock_guard<std::mutex> lk( peers_m );
+                auto it = peers.find( node_id );
+                if ( it != peers.end() )
+                {
+                    peer_sys = it->second.system_id;
+                }
+            }
+            if ( peer_sys == ctx.system_id )
+            {
+                bool first_router = false;
+                {
+                    std::lock_guard<std::mutex> lk( rt_m );
+                    auto ins = router_nodes_.insert( node_id );
+                    first_router = ins.second && router_nodes_.size() == 1;
+                }
+                // 首见 router：撤回已下发异系统 publisher 的存量 SUB。
+                // 注意 retractCrossSystemSubs → subSuppressedFor →
+                // routerVisible() 会再取 rt_m，必须在锁外调用（非递归锁）。
+                if ( first_router )
+                {
+                    retractCrossSystemSubs();
+                }
+            }
         }
         // 依据 HELLO 通告的 UDP 端点登记数据报对端地址（通告 IP 为通配时用 TCP
         // 远端 IP 兜底）。
@@ -2393,6 +2546,14 @@ bool CoreBackend::initialize()
     // 节点激活；普通节点默认全部闲置，行为与现状一致。
     I.is_router   = I.config.node_role.router && I.config.router.enabled;
     I.relay_active = I.is_router && I.config.relay.enabled;
+    I.discovery_scope_local = I.config.discovery.scope == "local";
+    if ( I.discovery_scope_local && !I.config.registry.enabled )
+    {
+        YYMW_CORE_LOG(
+            1,
+            "discovery.scope=local 依赖 registry（同机发现唯一通道），当前 "
+            "registry.enabled=false → 同机/跨设备建连均不可用" );
+    }
     if ( I.is_router && I.config.router.advertise )
     {
         I.ctx.caps |= core::kCapRouter | core::kCapRelay | core::kCapDirectory;
@@ -2584,6 +2745,29 @@ bool CoreBackend::initialize()
         if ( parseHostPort( conn, &host, &port ) && port > 0 )
         {
             I.tcp->connect( host, port, true );
+        }
+    }
+
+    // router 静态互联（DESIGN §18.7）：router.peers 持久重连拨号，router 链
+    // 的唯一跨设备通道（scope=local 下不依赖 beacon 发现）。对端重启经
+    // persistent 语义自动恢复；SUB/DATA 沿链传播由 relay 聚合机制自组织。
+    if ( I.is_router )
+    {
+        for ( auto& ep : I.config.router.peers )
+        {
+            std::string host;
+            std::uint16_t port = 0;
+            if ( parseHostPort( stripScheme( ep ), &host, &port ) && port > 0 )
+            {
+                I.tcp->connect( host, port, true );
+            }
+            else
+            {
+                YYMW_CORE_LOG( 1,
+                               "router.peers 非法端点 '%s'（期望 ip:port），"
+                               "已忽略",
+                               ep.c_str() );
+            }
         }
     }
 
@@ -2958,6 +3142,14 @@ bool CoreBackend::enableDiscovery( const std::string& metadata,
         pimpl_->on_dead            = std::move( on_dead );
     }
     pimpl_->discovery_enabled.store( true );
+
+    // discovery.scope="local"（DESIGN §9.5）：不启动网络 beacon，仅保留
+    // 上/下线回调（TCP/注册表事件仍触发）。同机建连走注册表 auto_connect，
+    // 跨设备只经 router 静态互联（router.peers）。
+    if ( pimpl_->discovery_scope_local )
+    {
+        return true;
+    }
 
     // 启动 beacon 发现（M4，DESIGN §9.1）：组播 + 静态单播兜底，租约淘汰。
     // 已启动或平台不支持 socket → 仅保留回调（TCP 静态连接仍可触发上/下线）。

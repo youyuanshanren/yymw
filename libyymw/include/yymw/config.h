@@ -161,6 +161,15 @@ struct YYMW_API DiscoveryConfig
     /// 静态 peer 单播 beacon 直发列表（组播不可用链路兜底，如
     /// "192.168.42.129:7400"）
     std::vector<std::string> unicast_peers;
+
+    /// 发现作用域（DESIGN §9.5）：
+    ///   "all"（默认）= beacon 全网通告（组播 + 静态单播 peer）；
+    ///   "local"     = 仅本机——不启动网络 beacon，同机建连走注册表
+    ///                 auto_connect（router 可见性经注册表 caps 登记），
+    ///                 跨设备数据一律经 router 链（router.peers 静态互联），
+    ///                 业务节点不再拥有任何跨设备直连路径。
+    ///                 依赖 registry.enabled=true（否则同机也无法发现）。
+    std::string scope = "all";
 };
 
 /************************************************************************
@@ -304,6 +313,13 @@ struct YYMW_API RouterConfig
 
     /// 是否注册控制面/历史查询 RPC 服务（yymw.ctrl.* / yymw.router.*）
     bool control_services = true;
+
+    /// router 静态互联对端列表（DESIGN §18.7 链式拓扑），如 "192.168.1.10:7447"
+    /// 或 "tcp/192.168.1.10:7447"。持久重连（对端重启自动恢复），不依赖 beacon
+    /// 发现——discovery.scope="local" 形态下这是唯一的跨设备建连通道。
+    /// 建议链式/星型部署，避免静态成环（环上 SUB 双向传播靠 DedupWindow
+    /// 吸收重复，浪费带宽）。
+    std::vector<std::string> peers;
 };
 
 /************************************************************************

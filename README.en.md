@@ -28,12 +28,12 @@ Therefore yymw chose a fully self-developed `core` backend, absorbing the streng
 - **Shared memory pool**: `ShmPool` resident large segment + fixed slot free stack, fd passed once, slot address stable for lifetime, `std::vector` / `cv::Mat` member capacity preserved across frames.
 - **Custom shared memory interface**: `Provider` / `Attacher` plugin architecture, supports POSIX shm, ashmem, dmabuf, QNX typed memory, vendor custom segments; fd-less scenarios (physical address / event only) can also plug in.
 - **Auto-chunking and reassembly**: auto-chunks beyond MTU (UDP single chunk ≤ 1400 B), receiver dedups by `(source_node, msg_id)`, reliable semantics = "connection-internal reliable + receiver dedup".
-- **Zero-config auto-discovery**: local global registry segment + UDP beacon v2 + static unicast peer fallback, cross-machine topic-match connect, auto-reconnect after process crash.
+- **Zero-config auto-discovery**: local global registry segment + UDP beacon v2 + static unicast peer fallback, cross-machine topic-match connect, auto-reconnect after process crash; `discovery.scope=local` disables all cross-device beaconing entirely, with cross-device data relayed through the router chain (`router.peers` static interconnect).
 - **Backend selection**: compile-time single choice `YYMW_TRANSPORT=core` (default and only legal value); no zenoh / nng linkage, no `3rdpart/` in the repo. `IBackendManager` retained as an external transport plugin extension point.
 - **Control plane**: unified `Middleware / Publisher / Subscriber / RpcClient / RpcServer` public API; internal `NodeContext → TopicRegistry → Router → ITransport` layering, transport threads never execute business callbacks directly, all dispatched to a callback thread pool.
 - **Transport plane**: TCP (reliable), UDP / multicast / broadcast (BestEffort), UDS same-machine data channel (`net.ipc_mode=uds`, default); WebSocket is a design-time optional extension, not currently implemented.
 - **Data plane**: same-machine large frames use self-developed shared memory (`ShmPool` / `ShmRing` / `RefCount` + `FdChannel`), same-machine small frames or SHM-less subscribers use UDS; remote follows QoS over TCP / UDP / multicast. A single message can simultaneously hit local SHM and remote network subscribers (same-machine zero-copy + remote single-send, verified by `fanout_demo`).
-- **Discovery**: local global registry segment (zero-config same-machine topic auto-connect) + UDP beacon v2 / static unicast peer (cross-machine topic-match connect, auto-reconnect after process crash).
+- **Discovery**: local global registry segment (zero-config same-machine topic auto-connect) + UDP beacon v2 / static unicast peer (cross-machine topic-match connect, auto-reconnect after process crash); with `discovery.scope=local` no beacon is started — same-machine discovery uses the registry, and all cross-device traffic goes through the router chain (DESIGN §9.5/§18.7).
 - **Engineering**: built-in mini JSON parser (zero-dependency global config), ACL three-dimension five-enforcement-point, per-topic `TopicStats`, self-developed `FrameCodec` (explicit little-endian serialization) + large-frame auto-chunking.
 - **Error codes**: global `ErrorCode` (stable numeric ID, segmented by module) + name/text description mapping, `ErrorInfo` carrier and direct log-stream output; `RpcStatus` / `FdStatus` bridgeable to unified error codes.
 
@@ -43,7 +43,7 @@ Therefore yymw chose a fully self-developed `core` backend, absorbing the streng
 
 | Platform          | SHM / Local Plane                                              | Network Plane                                                         | Notes                                                       |
 | ----------------- | -------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Linux x86_64      | Verified (POSIX shm + fd channel, pooling, crash reclaim)      | Verified (TCP / UDP / UDS / multicast beacon)                         | 24/24 ctest + 12 self-checking demos all green              |
+| Linux x86_64      | Verified (POSIX shm + fd channel, pooling, crash reclaim)      | Verified (TCP / UDP / UDS / multicast beacon)                         | 32/32 ctest + 12 self-checking demos all green              |
 | Android arm64     | Verified (ashmem/memfd + fd passing, UDS abstract namespace)   | Verified (PC ↔ board RNDIS cross-machine send/receive and reconnect) | 20/20 tests + 11/11 demos all PASS; ctest must run on board |
 | QNX 7.1 aarch64le | Code ready (GCC 8.3 downgraded to C++17 + dedicated toolchain) | Code ready                                                            | Target-machine dual-process joint debugging not completed   |
 | Windows x64       | PAL is explicit stub                                           | Not committed                                                         | Code isolated via PAL, not a delivery platform currently    |
@@ -207,8 +207,8 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 1. **Compile-time backend single choice**`YYMW_TRANSPORT=core` is the only legal value; passing any other value errors at CMake configure time. No runtime "multi-backend switching", avoiding semantic divergence between two sets.
 2. **Layering and thread constraints**Core layer does not directly depend on platform socket APIs, uniformly via `pal::*` and `ITransport`; transport threads only send/receive, business callbacks go to callback thread pool, per-subscriber ordering preserved.
 3. **Router only faces logical subscribers**`Publisher::publish` → `Router::route` generates a `DeliveryPlan` per subscriber: same-machine SHM / UDS, remote TCP / UDP / multicast; same-machine subscribers already on SHM do not receive network copies, avoiding double delivery.
-4. **Discovery is a first-class citizen**Local relies on global registry segment to get node and topic table at startup; cross-machine relies on beacon v2 (topic inline + periodic resend) + stateless MatchPlanner to connect by key, smaller uuid initiates. No central directory copy / gossip / LWW, lease table only judges death.
-5. **Zero-config is default, static config can override**When `registry.auto_connect=true` (default), same-machine topic match directly connects to `127.0.0.1:ctrl_port`; cross-machine with no endpoint relies on beacon auto-connect. Fixed topology can be locked with `listen_endpoint` / `connect_endpoint` / `unicast_peers` / ACL.
+4. **Discovery is a first-class citizen**Local relies on global registry segment to get node and topic table at startup; cross-machine relies on beacon v2 (topic inline + periodic resend) + stateless MatchPlanner to connect by key, smaller uuid initiates. No central directory copy / gossip / LWW, lease table only judges death. `discovery.scope=local` narrows discovery to the local machine and delegates all cross-device traffic to the router chain (DESIGN §9.5/§18.7).
+5. **Zero-config is default, static config can override**When `registry.auto_connect=true` (default), same-machine topic match directly connects to `127.0.0.1:ctrl_port`; cross-machine with no endpoint relies on beacon auto-connect. Fixed topology can be locked with `listen_endpoint` / `connect_endpoint` / `unicast_peers` / ACL; deployments where business nodes must not participate in cross-device discovery use `discovery.scope=local` + `router.peers` (router chain, DESIGN §9.5/§18.7).
 6. **Explicit wire format + chunking + dedup**All frames explicitly little-endian serialized, no bare structs on the wire; auto-chunking beyond threshold (UDP single chunk ≤ 1400 B), receiver dedups by `(source_node, msg_id)`, reliable semantics is "connection-internal reliable + dedup", exactly-once not promised.
 7. **ACL and metrics built-in**Node name / IP-CIDR / topic three dimensions, deny first; enforced at discovery, connection, subscription, publication, RPC five points, same-machine SHM path also passes ACL. `TopicStats` per-topic stats published / received / dropped / dedup_dropped.
 8. **Ordered shutdown**
@@ -240,11 +240,13 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 | Global registry segment | Same machine  | Get all local nodes and topics at startup, directly handshake to build data plane                               |
 | UDP beacon v2           | Same subnet   | Periodically advertise node_id / host_id / endpoints / capabilities / topic summary and version, lease eviction |
 | Static unicast peer     | Any reachable | Fallback for multicast-unavailable links (RNDIS / cross-subnet) or fixed topology                               |
+| Router chain (scope=local) | Cross-device | With `discovery.scope=local` no beacon is started; same-machine discovery uses the registry, and all cross-device data is relayed via the router chain with static `router.peers` interconnect (DESIGN §9.5/§18.7) |
 
 - Topic changes use incremental `SUB/UNSUB/PUB_ADVERTISE`; `SVC_ADVERTISE` brings RPC service names into advertisement (server → pub, client → sub).
 - Static `connect_endpoint` is a persistent reconnect target: on disconnect backoff redial, after reconnect auto-replay subscriptions and RPC services; ACL-rejected closed connections are not redialed.
 - Bidirectional confirmation: the party that discovers first must not stop sending beacon; lease timeout and FIN/RST respectively judge `lease_timeout` / `disconnect`.
 - Multi-NIC: beacon sends one copy per configured NIC, multicast send/receive explicitly binds `IP_MULTICAST_IF`, avoiding "local works, remote doesn't".
+- Cross-device all-through-router (`discovery.scope=local` + `router.peers`): business nodes get zero cross-device configuration and zero cross-device direct-connection paths (attack surface shrinks to the ports exposed by the router only); the router chain reconnects persistently and converges automatically, at the cost of cross-device availability being bound to the chain and latency growing with chain depth. Deployment form: one router per device.
 - Test convention: `registry.auto_connect` is on by default, shared registry segment causes parallel ctest to falsely connect on topic collision; e2e tests must explicitly set `false`, and use independent `segment_name` and exclusive topic prefix.
 
 ---
@@ -264,9 +266,16 @@ Built-in mini JSON parser (object/array/string/number/bool/null, supports commen
   },
   "discovery": {
     "enabled": true,
+    "scope": "all",
     "mcast_group": "239.255.42.1", "mcast_port": 7400,
     "unicast_peers": ["192.168.42.129:7400"]
   },
+  "node_role": { "system_id": "", "router": false },
+  "router": {
+    "enabled": false, "advertise": true, "control_services": true,
+    "peers": []
+  },
+  "relay": { "enabled": true, "fanout": "shm", "direct_fallback": true },
   "registry": {
     "enabled": true, "segment_name": "yymw_registry",
     "heartbeat_ms": 1000, "dead_ms": 3000, "auto_connect": true
@@ -290,6 +299,19 @@ Built-in mini JSON parser (object/array/string/number/bool/null, supports commen
     "deny_topics": ["secret/**"], "allow_topics": []
   },
   "rpc": { "default_timeout_ms": 10000 }
+}
+```
+
+Minimal deployment for cross-device all-through-router (device B router; device A similar with `peers` pointing to the peer; business nodes only need the same `discovery.scope`, no cross-device parameters at all):
+
+```jsonc
+{
+  "node_name": "yymw-router",
+  "net": { "tcp_listen": "0.0.0.0:7447" },
+  "node_role": { "router": true, "system_id": "dev-b" },
+  "discovery": { "scope": "local" },
+  "router": { "enabled": true, "peers": ["192.168.42.1:7447"] },
+  "relay": { "enabled": true, "fanout": "shm" }
 }
 ```
 
@@ -362,7 +384,7 @@ Environment: Linux x86_64 / GCC 13 / CMake 3.20+; Android arm64-v8a (NDK r27d, d
 
 | Verification Item                           | Result                                                                                                                                                                                                  |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Linux ctest                                 | 24/24 all green (multiple consecutive rounds), including fanout / RPC / ACL / registry crash cleanup / topic directory e2e                                                                              |
+| Linux ctest                                 | 32/32 all green (multiple consecutive rounds), including fanout / RPC / ACL / registry crash cleanup / topic directory e2e / router relay / router chain (scope=local + peers)                                                                                          |
 | Linux demo                                  | 12 self-checking demos all PASS                                                                                                                                                                         |
 | Android                                     | 20/20 tests + 11/11 demos all PASS                                                                                                                                                                      |
 | Cross-machine comprehensive                 | `comm_demo`, 4 MB `big_frame_demo`, `fanout_demo` three-node real-machine all PASS (board pub zero-copy → board local `via=shm` + PC remote `via=tcp`, byte-by-byte verified)                |

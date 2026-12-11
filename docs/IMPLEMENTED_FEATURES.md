@@ -95,7 +95,7 @@
 | 注册表槽 v2 内联 pub/sub 主题 | `ShmGlobalRegistry` | ✅ | 主题变更即时 bump `topics_version`，无需版本号协商 |
 | 零配置同机自动建连 | `CoreBackend::autoconnectScan()` | ✅ | 默认开启（`registry.auto_connect=true`）；周期扫描注册表存活节点主题集合 → TopicMatcher 匹配 → 自动建连；uuid 小者发起防互拨 |
 | 同机节点心跳与异常清理 | `ShmGlobalRegistry` | ✅ | 心跳超时（默认 3s）+ pid 存活探测 → 标记 Dead → 回收槽位 |
-| 同机节点遍历 | `global_registry.h` LocalNodeInfo API | ✅ | 外部查询当前本机活跃节点 |
+| 同机节点遍历 | `global_registry.h` LocalNodeInfo API | ✅ | 外部查询当前本机活跃节点（含 `caps` 能力位，业务节点据此识别本机 router） |
 
 ### 5.2 跨机路径（beacon v2 无状态匹配）
 
@@ -104,7 +104,10 @@
 | beacon v2（主题自包含） | `DiscoveryManager` | ✅ | magic `"YMD"` version=2；自包含 pub_topics + sub_patterns + topic_digest 粗筛；内联字节超限时 topics_inline=0 退化 |
 | 组播 beacon | `DiscoveryManager` | ✅ | `discovery.mcast_group` 组播组；收发显式 `IP_MULTICAST_IF` 绑网卡 |
 | 单播 beacon 直发 | `DiscoveryManager` | ✅ | `discovery.unicast_peers` 静态 peer 兜底（组播不可用时，如 USB RNDIS） |
+| 发现作用域 | `discovery.scope`（`all`/`local`） | ✅ | `local` = 不启动网络 beacon，同机走注册表、跨设备只经路由链（DESIGN §9.5）；非法值告警回退 `all` |
 | 无状态主题匹配自动建连 | `CoreBackend` | ✅ | 每收一拍 beacon 即 TopicMatcher 匹配 → 未连接则建连；拨号在途 CAS 去重 |
+| 注册表 router 直连 | `CoreBackend::autoconnectScan()` | ✅ | 注册表槽 caps 带 `kCapRouter` 且本机有订阅 → 免 uuid 裁决直拨（scope=local 下业务节点找 router 的唯一通道） |
+| 注册表 router 可见性 | `CoreBackend::onPeerUp()` | ✅ | HELLO caps+system_id 复核登记可见集（beacon 之外的第二路径，覆盖 scope=local 与静态 connect） |
 | 匹配回发通告快路径 | `CoreBackend` | ✅ | 对新节点/主题版本变化的通告，单播回发自身（版本号去重防风暴） |
 | **MSG_BYE 优雅退出** | `CoreBackend` / `TcpTransport` | ✅ | 进程主动退出时向已连接对端发 MSG_BYE；对端标记 reason="bye" 优雅清理，不计异常掉线指标 |
 | 租约超时判静默掉线 | `DiscoveryManager` | ✅ | 每节点维护租约表（仅用于判死，不承载目录语义） |
@@ -181,7 +184,7 @@
 | 严格校验 | ✅ | 类型不符报错（带路径）、未知字段 warning |
 | node 段（name/uuid/host_id） | ✅ | |
 | net 段（interfaces/tcp_listen/enable_udp/enable_ipc/keepalive_ms/rcvbuf_bytes） | ✅ | |
-| discovery 段（enabled/mcast_group/mcast_port/beacon_ms/lease_ms/unicast_peers） | ✅ | |
+| discovery 段（enabled/mcast_group/mcast_port/beacon_ms/lease_ms/unicast_peers/scope） | ✅ | `scope`：`all`（默认）/`local`（发现作用域，DESIGN §9.5） |
 | registry 段（enabled/segment_name/max_nodes/heartbeat_ms/dead_ms/auto_connect） | ✅ | |
 | shm 段（mode/threshold/pool_slot_size/pool_slot_count/allow_any_peer_uid） | ✅ | |
 | chunked 段（enabled/threshold/chunk_size/reassemble_timeout_ms/max_reassembly_bytes） | ✅ | |
@@ -190,7 +193,7 @@
 | rpc 段（default_timeout_ms/max_inflight） | ✅ | |
 | node_role 段（system_id/router） | ✅ | router 角色唯一真源（DESIGN §18.2）；system_id 缺省取 host_id |
 | relay 段（enabled/fanout/direct_fallback/backpressure/max_queue_depth） | ✅ | 固定 relay 数据面（DESIGN §18.3） |
-| router 段（enabled/priority/advertise/control_services） | ✅ | 中心节点能力开关（DESIGN §18.5/§18.6） |
+| router 段（enabled/priority/advertise/control_services/peers） | ✅ | 中心节点能力开关 + `peers` 静态互联对端列表（DESIGN §18.5-§18.7） |
 | history 段（patterns/max_bytes_per_topic/depth/ttl_ms） | ✅ | 内存环形回看三重上限（DESIGN §18.4） |
 
 ---
@@ -265,16 +268,17 @@
 | 固定 relay 角色声明 | `node_role.router` + beacon/HELLO 能力位 `kCapRouter/kCapRelay/kCapDirectory` | ✅ | 配置确定、不做选举（OPT-04 延后） |
 | system_id 跨系统识别 | beacon v2 尾字段 + HELLO 尾字段 | ✅ | 旧版本对端不发即兼容（缺省同 host_id） |
 | 单入口收敛 | `CoreBackend::subSuppressedFor()` | ✅ | 业务节点本系统可见 router 时，不向异系统非 router 对端下发 SUB；router 首见时对已直连的异系统 publisher 补发 UNSUB 撤回 |
-| 业务节点强制连 router | `CoreBackend::onDiscoveryAnnounce()` | ✅ | 同系统 kCapRouter + 有本地订阅 → 无条件拨号（不受 uuid 裁决约束，防双方都不拨号的建连死锁） |
-| 聚合订阅上转 | `CoreBackend::propagateSubUpstream/UnsubUpstream` | ✅ | pattern 差集转发给异系统上游 publisher；聚合视图同步纳入 beacon sub_patterns |
+| 业务节点强制连 router | `CoreBackend::onDiscoveryAnnounce()` / `autoconnectScan()` | ✅ | 同系统 kCapRouter + 有本地订阅 → 无条件拨号（不受 uuid 裁决约束，防双方都不拨号的建连死锁）；beacon 与注册表两条路径 |
+| 聚合订阅上转 | `CoreBackend::propagateSubUpstream/UnsubUpstream` | ✅ | pattern 差集转发给异系统上游 publisher（origin 排除防路由链回声，`patternRemoteCount` 判定 0→1 / N→0）；聚合视图同步纳入 beacon sub_patterns |
 | relay 扇出 | `CoreBackend::onIngestData()`（`Router::setIngestHook`） | ✅ | `(src_uuid, seq)` 透传，接收端 DedupWindow 去重；大帧走 SHM 描述符、小帧/跨机走拷贝 |
+| 路由链静态互联 | `router.peers` + `TcpTransport` 持久拨号 | ✅ | router 间跨设备建连不依赖 beacon（DESIGN §18.7）；scope=local 下数据面 SUB 沿链传播 / 同系统 publisher 聚合 SUB 重放（注册表 pub 匹配过滤）；建议链式/星型，避免成环 |
 | direct fallback 退化 | `CoreBackend::forgetRouter()` | ✅ | router 离开可见集（判死/leave）→ 向异系统 publisher 重放 SUB（`relay_direct_fallback` 计数） |
 | 历史回看内存环形 | `core::HistoryStore`（`IHistoryBackend` 抽象） | ✅ | depth / max_bytes / ttl 三重上限，满则丢最旧并计数；预留磁盘后端 |
 | 历史镜像订阅 | `history.patterns` 预编译 TopicMatcher | ✅ | router 对命中 pattern 的流多收一份（ingest 时写入，不投递业务回调） |
 | 控制面 RPC | `CoreBackend::registerRouterServices()` | ✅ | `yymw.ctrl.ListNodes / ListTopics / GetStats`、`yymw.router.ListBacklog / QueryHistory`（紧凑二进制线格式） |
 | router 进程 | `apps/yymw-router`（`YYMW_BUILD_ROUTER`，默认 ON） | ✅ | daemon / `--stats --nodes --topics --backlog` 查询模式；Linux/systemd 交付，QNX/Windows 首版不交付 |
 | 价值演示 | `demo/router_video_demo.cpp` | ✅ | router / pub / sub / joiner 四角色 |
-| e2e 测试 | `test_router_relay_e2e` / `test_router_history_e2e` / `test_history_store` | ✅ | 单入口扇出 + 退化直连；历史备份 + 迟加入查询不重不漏；环形缓存三重上限单测 |
+| e2e 测试 | `test_router_relay_e2e` / `test_router_history_e2e` / `test_router_chain_e2e` / `test_history_store` | ✅ | 单入口扇出 + 退化直连；历史备份 + 迟加入查询不重不漏；路由链（scope=local + peers）四节点全链路：SUB 沿链传播 / 数据 (src,seq) 透传去重 / 退订沿链撤回；环形缓存三重上限单测 |
 
 ---
 
