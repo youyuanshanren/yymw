@@ -214,3 +214,40 @@ TEST_CASE( "discovery: silent peer lease timeout detection" )
     pal::closeFd(sfd);
     C.stop();
 }
+
+// beacon v2 / HELLO 的 system_id 可选尾字段（DESIGN §18）：新字段往返正确，
+// 旧格式帧（无尾字段）解码不受影响、字段为空——保证 router 与旧版本节点
+// 混合部署时发现/握手链路不破坏。
+TEST_CASE( "discovery: system_id trailing field backward compatibility" )
+{
+    // 新编码带 system_id + kCapRouter
+    std::string s = DiscoveryManager::encodeBeacon(
+        kUuidA32, "n", "h", 1, 2, 16 /*kCapRouter*/, "m", false, {}, "sysA" );
+    DiscoveryManager::Beacon b;
+    REQUIRE( DiscoveryManager::decodeBeacon( s.data(), s.size(), b ) );
+    CHECK( b.system_id == "sysA" );
+    CHECK( b.caps == 16u );
+    CHECK( b.metadata == "m" );
+
+    // 旧编码（默认不发 system_id）：解码成功、字段为空
+    std::string oldBeacon = DiscoveryManager::encodeBeacon(
+        kUuidA32, "n", "h", 1, 2, 0, "m", false );
+    DiscoveryManager::Beacon b2;
+    REQUIRE( DiscoveryManager::decodeBeacon( oldBeacon.data(), oldBeacon.size(), b2 ) );
+    CHECK( b2.system_id.empty() );
+    CHECK( b2.metadata == "m" );
+
+    // HELLO 尾字段同理
+    std::string h = encodeHello( "nm", kUuidA32, "hostH", 16,
+                                 "tcp/1.2.3.4:7447", "udp/1.2.3.4:5000",
+                                 "ipc/@x", "sysZ" );
+    HelloInfo hi;
+    REQUIRE( decodeHello( h, hi ) );
+    CHECK( hi.system_id == "sysZ" );
+    CHECK( hi.ipc_endpoint == "ipc/@x" );
+
+    std::string h0 = encodeHello( "nm", kUuidA32, "hostH", 0, "tcp/1.2.3.4:7447" );
+    HelloInfo hi0;
+    REQUIRE( decodeHello( h0, hi0 ) );
+    CHECK( hi0.system_id.empty() );
+}

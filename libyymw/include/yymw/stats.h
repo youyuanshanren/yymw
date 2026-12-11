@@ -58,6 +58,14 @@ struct NodeStats
     std::uint64_t shm_forced_reclaims = 0;  ///< 读者崩溃后强收的 slot 数
     std::uint64_t net_dropped         = 0;  ///< 网络路径丢帧总数
     std::uint64_t peers_connected     = 0;
+    // ---- router/relay/历史回看指标（DESIGN §18；非 router 节点恒为 0）----
+    std::uint64_t relay_fanout_sent   = 0;  ///< relay 扇出帧数（含 SHM 描述符）
+    std::uint64_t relay_fanout_dropped = 0;  ///< relay 扇出丢弃帧数
+    std::uint64_t relay_shm_alloc_fail = 0;  ///< 扇出 SHM 分配失败（回退拷贝）
+    std::uint64_t relay_direct_fallback = 0;  ///< router 不可见回退直连的订阅重放次数
+    std::uint64_t history_stored      = 0;  ///< 历史缓存累计存入帧
+    std::uint64_t history_evicted     = 0;  ///< 历史缓存淘汰帧（丢最旧）
+    std::uint64_t history_evicted_bytes = 0;  ///< 淘汰累计字节
     std::vector<TopicStats> topics;
 };
 

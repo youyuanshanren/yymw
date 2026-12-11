@@ -97,6 +97,23 @@ public:
     }
 
     /************************************************************************
+     * @brief   数据接收入钩子（router 固定 relay 扇出 + 历史回看写入，DESIGN §18）
+     * @param   hook 形如 f(from_node, src_uuid, frame, body)；空=不启用
+     * **********************************************************************
+     * @remarks
+     * onData 去重通过后、本机投递前调用（无论本机是否有匹配订阅）；非 router
+     * 节点不设置，行为与现状完全一致。
+     ************************************************************************/
+    using IngestHook = std::function<void( const std::string& from_node,
+                                            const std::string& src_uuid,
+                                            const Frame& f,
+                                            const std::string& body )>;
+    void setIngestHook( IngestHook hook )
+    {
+        ingest_ = std::move( hook );
+    }
+
+    /************************************************************************
      * @brief   发布一条精确主题消息，本机匹配订阅直接投递，远端订阅者经传输发送
      * @param   topic 主题名
      * @param   data 数据指针
@@ -243,6 +260,7 @@ private:
     QosScheduler* qos_ = nullptr;  // 生效 QoS 解析（空=全部按可靠处理）
     ITransport* local_ = nullptr;  // 同机 UDS 数据通道（空=不启用）
     std::function<bool( const std::string& )> pick_local_;  // 对端是否走 UDS
+    IngestHook ingest_;  // router 数据接收入钩子（DESIGN §18；空=关）
 
     std::atomic<std::uint64_t> out_seq_ { 0 };
     std::atomic<std::uint64_t> delivered_ { 0 };

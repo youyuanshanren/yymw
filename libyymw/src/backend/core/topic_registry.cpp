@@ -14,6 +14,7 @@
 #include "topic_registry.h"
 
 #include <algorithm>
+#include <unordered_set>
 #include <utility>
 
 namespace yymw {
@@ -159,6 +160,24 @@ std::vector<std::string> TopicRegistry::peersMatching(
             {
                 out.push_back( kv.first );
                 break;
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> TopicRegistry::allRemotePatterns()
+{
+    std::lock_guard<std::mutex> lk( m_ );
+    std::vector<std::string> out;
+    std::unordered_set<std::string> uniq;
+    for ( auto& kv : remotes_ )
+    {
+        for ( auto& e : kv.second )
+        {
+            if ( uniq.insert( e.info.pattern ).second )
+            {
+                out.push_back( e.info.pattern );
             }
         }
     }

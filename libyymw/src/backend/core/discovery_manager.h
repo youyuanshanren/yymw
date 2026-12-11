@@ -22,6 +22,8 @@
  *   u32 topics_version | u64 topic_digest
  *   [topics_inline] u16 pub_count + str... | u16 sub_count + str...
  *   str metadata
+ *   str system_id（可选尾部字段，DESIGN §18；旧版本解码到 metadata 即停、
+ *   忽略尾部剩余，天然向后兼容）
  * 内联字节超限时 topics_inline=0（只带 digest 粗筛），连上后靠 SUB 重放
  * 自组织。
  *
@@ -56,6 +58,7 @@ struct DiscoveredNode
     std::string uuid_hex;
     std::string name;
     std::string host_id;
+    std::string system_id;           // 逻辑系统 ID（尾部可选字段，缺省同 host_id）
     std::string ctrl_ip;               // beacon 来源 IP（发起 TCP 连接的目标）
     std::uint16_t src_port       = 0;  // beacon 来源 UDP 端口（匹配回发通告用）
     std::uint16_t ctrl_port      = 0;  // 对端 TCP 控制面监听端口
@@ -240,6 +243,7 @@ public:
         std::string uuid_hex;
         std::string name;
         std::string host_id;
+        std::string system_id;  // 尾部可选字段；旧版本不发则解码为空
         std::uint16_t ctrl_port      = 0;
         std::uint16_t udp_port       = 0;
         std::uint32_t caps           = 0;
@@ -263,6 +267,7 @@ public:
      * @param   metadata 元数据
      * @param   leave 是否为离开通告
      * @param   topics 内联主题集合；可为空
+     * @param   system_id 逻辑系统 ID（DESIGN §18）；空 = 尾部不发（兼容旧格式）
      * @return  编码后的字节串
      * **********************************************************************
      * @remarks
@@ -275,7 +280,8 @@ public:
                                       std::uint32_t caps,
                                       const std::string& metadata,
                                       bool leave,
-                                      const BeaconTopics& topics = {} );
+                                      const BeaconTopics& topics = {},
+                                      const std::string& system_id = {} );
 
     /************************************************************************
      * @brief   解码一帧 beacon 通告

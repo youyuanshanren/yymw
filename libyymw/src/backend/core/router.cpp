@@ -181,6 +181,13 @@ void Router::onData( const std::string& from_node,
         return;
     }
 
+    // router 数据接收入钩子（去重后、本机投递前；含本机无匹配订阅的情况，
+    // DESIGN §18 relay 扇出/历史回看）
+    if ( ingest_ )
+    {
+        ingest_( from_node, src, f, body );
+    }
+
     auto locals = reg_.matchLocal( f.topic );
     if ( locals.empty() )
     {

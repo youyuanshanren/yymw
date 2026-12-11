@@ -30,6 +30,7 @@ struct NodeContext
 {
     std::string uuid_hex;        // 16B 节点标识（hex）
     std::string host_id;         // 共享内存域 ID
+    std::string system_id;       // 逻辑系统 ID（空=取 host_id，DESIGN §18）
     std::string name;            // 节点名
     std::uint32_t caps     = 0;  // 能力位（kCap* ）
     std::uint16_t tcp_port = 0;  // 实际 TCP 监听端口（0=未启用）

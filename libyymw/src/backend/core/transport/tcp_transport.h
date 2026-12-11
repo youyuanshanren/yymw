@@ -57,7 +57,8 @@ public:
                                          const std::string& endpoint,
                                          const std::string& remote_ip,
                                          const std::string& udp_endpoint,
-                                         const std::string& ipc_endpoint )>;
+                                         const std::string& ipc_endpoint,
+                                         const std::string& system_id )>;
     using PeerDown = std::function<void( const std::string& node_id,
                                          const std::string& reason,
                                          ErrorCode code )>;
@@ -291,6 +292,7 @@ private:
         std::string
             udp_endpoint;  // 对端 HELLO 通告的 UDP 端点（"udp/ip:port"）
         std::string ipc_endpoint;  // 对端 HELLO 通告的 UDS 端点（"ipc/<路径>"）
+        std::string system_id;     // 对端逻辑系统 ID（HELLO 尾字段，DESIGN §18）
         std::uint32_t caps = 0;
         bool hello_sent    = false;
         std::atomic<bool> alive { false };

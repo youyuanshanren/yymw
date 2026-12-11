@@ -66,6 +66,9 @@ constexpr std::uint32_t kCapShm   = 1u;
 constexpr std::uint32_t kCapWs    = 2u;
 constexpr std::uint32_t kCapMcast = 4u;
 constexpr std::uint32_t kCapIpc   = 8u;  ///< 同机 UDS 数据通道（DESIGN §6.2）
+constexpr std::uint32_t kCapRouter    = 16u;  ///< 中心路由节点（DESIGN §18）
+constexpr std::uint32_t kCapRelay     = 32u;  ///< 具备 relay 扇出能力（DESIGN §18.3）
+constexpr std::uint32_t kCapDirectory = 64u;  ///< 具备目录/可观测能力（DESIGN §18.5）
 
 /************************************************************************
  * @brief   传输位（订阅者声明期望通道）
@@ -155,6 +158,7 @@ DecodeStatus decodeFrame( const char* data,
  *   | endpoint(u16+bytes)
  *   | udp_endpoint(u16+bytes, 可选尾字段, 缺省=空)
  *   | ipc_endpoint(u16+bytes, 可选尾字段, 缺省=空)  // "ipc/<socket 路径>"
+ *   | system_id(u16+bytes, 可选尾字段, 缺省=空, DESIGN §18)
  ************************************************************************/
 std::string encodeHello( const std::string& name,
                           const std::string& uuid_hex,
@@ -162,7 +166,8 @@ std::string encodeHello( const std::string& name,
                           std::uint32_t caps,
                           const std::string& endpoint,
                           const std::string& udp_endpoint = {},
-                          const std::string& ipc_endpoint = {} );
+                          const std::string& ipc_endpoint = {},
+                          const std::string& system_id = {} );
 
 /************************************************************************
  * @brief   HELLO 载荷解析结果
@@ -180,6 +185,7 @@ struct HelloInfo
     std::string
         udp_endpoint;  // 对端 UDP 单播通告端点（"udp/ip:port"；空=未启用）
     std::string ipc_endpoint;  // 对端 UDS 通告端点（"ipc/<路径>"；空=未启用）
+    std::string system_id;     // 对端逻辑系统 ID（DESIGN §18；空=旧对端，按 host_id 理解）
 };
 
 /************************************************************************

@@ -151,7 +151,8 @@ std::string DiscoveryManager::buildSelfBeacon( bool leave )
                           ctx_.caps,
                           meta,
                           leave,
-                          topics );
+                          topics,
+                          ctx_.system_id );
 }
 
 std::string DiscoveryManager::encodeBeacon( const std::string& uuid_hex,
@@ -162,7 +163,8 @@ std::string DiscoveryManager::encodeBeacon( const std::string& uuid_hex,
                                              std::uint32_t caps,
                                              const std::string& metadata,
                                              bool leave,
-                                             const BeaconTopics& topics )
+                                             const BeaconTopics& topics,
+                                             const std::string& system_id )
 {
     const std::uint64_t digest = topicsDigest( topics.pubs, topics.subs );
     const bool inline_ok =
@@ -197,6 +199,12 @@ std::string DiscoveryManager::encodeBeacon( const std::string& uuid_hex,
         }
     }
     putStr( s, metadata );
+    // 尾部可选字段：非空才追加，旧版本解码到 metadata 即停、忽略尾部剩余
+    // （DESIGN §18 system_id；天然向后兼容）
+    if ( !system_id.empty() )
+    {
+        putStr( s, system_id );
+    }
     return s;
 }
 
@@ -294,6 +302,14 @@ bool DiscoveryManager::decodeBeacon( const char* data,
     if ( !rd_str( out.metadata ) )
     {
         return false;
+    }
+    // 尾部可选 system_id（旧版本不发则为空，上层按 host_id 理解）
+    if ( o < len )
+    {
+        if ( !rd_str( out.system_id ) )
+        {
+            return false;
+        }
     }
     return true;
 }
@@ -529,6 +545,8 @@ void DiscoveryManager::handleBeacon( const Beacon& b,
             }
             node.name           = b.name;
             node.host_id        = b.host_id;
+            // 旧版本不发 system_id：缺省同 host_id（单机即单系统）
+            node.system_id      = b.system_id.empty() ? b.host_id : b.system_id;
             node.ctrl_port      = b.ctrl_port;
             node.udp_port       = b.udp_port;
             node.caps           = b.caps;

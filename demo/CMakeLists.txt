@@ -19,6 +19,7 @@ set(YYMW_DEMO_LIST
     fanout_demo         # 视频帧多发：同机 SHM + 局域网网络（pub|local|remote）
     comm_demo           # 跨机综合验证（pub/sub + RPC 双向）
     reconnect_demo      # 零配置跨机按 key 自动建连 + 掉线重启重连验证
+    router_video_demo   # yymw-router 中心节点：单入口扇出 + 迟加入历史回放（DESIGN §18）
     network_demo)       # 链路监控 + 对端上下线事件 + last_error 查询（LINK_MONITOR）
 
 foreach(demo ${YYMW_DEMO_LIST})

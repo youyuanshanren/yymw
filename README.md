@@ -76,8 +76,9 @@ yymw/
 ├── CMakeLists.txt                # 顶层构建入口；YYMW_TRANSPORT=core 编译期单选
 ├── LICENSE
 ├── docs/
-│   ├── DESIGN.md                 # 自研中间件详细设计：目标/架构/API/传输/SHM/RPC/发现/ACL/坑/类清单
-│   └── DESIGN_OPTIMIZATION_DETAIL.md # 零配置建连、relay/选举/中心 router 优化设计与实施状态
+│   ├── DESIGN.md                 # 自研中间件详细设计：目标/架构/API/传输/SHM/RPC/发现/ACL/坑/类清单/中心 router（§18）
+│   ├── IMPLEMENTED_FEATURES.md   # 当前已具备功能清单（含 yymw-router / 固定 relay / 历史回看）
+│   └── FEATURES_ROADMAP.md       # 未来规划：OPT-02~05 实施状态（relay/router/历史已落地，选举延后）与里程碑
 ├── libyymw/                      # 库本体（源码 + 公开头）
 │   ├── include/
 │   │   ├── yymw/                 # 统一通信层（对外 API，与既有 yymw 头文件兼容）
@@ -120,15 +121,18 @@ yymw/
 │       │   ├── windows/win_shm.cpp
 │       │   └── custom/           #   厂商定制 Provider/Attacher 插槽
 │       └── pal/                  # 平台适配：pal_socket / pal_time（其余原语按平台条件编译）
-├── demo/                         # 15 个自校验 demo，均打印 PASS/FAIL 并返回退出码
+├── demo/                         # 16 个自校验 demo，均打印 PASS/FAIL 并返回退出码
 │   ├── hello_pubsub.cpp          #   基础 API、通配符、Message 元数据、stats
 │   ├── net_pubsub_demo.cpp / comm_demo.cpp / big_frame_demo.cpp
 │   ├── qos_demo.cpp / chunked_demo.cpp / shm_demo.cpp / yyshm_pool_demo.cpp
 │   ├── rpc_demo.cpp / config_demo.cpp / acl_demo.cpp
 │   ├── discovery_demo.cpp / registry_demo.cpp
 │   ├── fanout_demo.cpp           #   同机 SHM + 远端 TCP 多发
+│   ├── router_video_demo.cpp     #   router 单入口扇出 / 历史回看价值演示（router|pub|sub|joiner）
 │   └── reconnect_demo.cpp        #   跨机零配置按 key 建连 + 崩溃重启重连
-├── catch_test/                   # 25 个 Catch2 测试目标（单测 + 本机/跨机 e2e）
+├── apps/
+│   └── yymw-router/              # 中心路由节点常驻进程（DESIGN §18；YYMW_BUILD_ROUTER 默认 ON）
+├── catch_test/                   # 31 个 Catch2 测试目标（单测 + 本机/跨机 e2e）
 ├── scripts/
 │   ├── package.sh                #   三平台预编译包打包入口
 │   ├── test.sh                   #   测试构建/运行入口（支持只编单个测试目标）
@@ -312,8 +316,9 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/DESIGN.md`](docs/DESIGN.md) | 设计基线与强约束：目标/非目标、总体架构、公开头文件、pub-sub、传输、SHM、RPC、发现、PAL、全局配置、ACL、坑位清单、类清单、测试计划、里程碑 |
-| [`docs/DESIGN_OPTIMIZATION_DETAIL.md`](docs/DESIGN_OPTIMIZATION_DETAIL.md) | OPT-01~05 优化设计：零配置建连（M1 已落地）、relay 聚合与 SHM 扇出 / 自动选举 / 中心 router daemon（M3~M5 未编码）、风险与分期 |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | 设计基线与强约束：目标/非目标、总体架构、公开头文件、pub-sub、传输、SHM、RPC、发现、PAL、全局配置、ACL、坑位清单、类清单、测试计划、里程碑、中心路由节点 yymw-router（§18） |
+| [`docs/IMPLEMENTED_FEATURES.md`](docs/IMPLEMENTED_FEATURES.md) | 当前已具备功能清单（含 yymw-router / 固定 relay 单入口扇出 / HistoryStore 历史回看） |
+| [`docs/FEATURES_ROADMAP.md`](docs/FEATURES_ROADMAP.md) | OPT-02~05 规划与实施状态：零配置建连 / relay 聚合与扇出 / 中心 router daemon 已落地；自动选举（OPT-04）降级为无专用 router 形态的补充项 |
 | [`scripts/pkg/USAGE.md`](scripts/pkg/USAGE.md) | `scripts/package.sh` 产出的 `dist/yymw` 集成包使用指南（头文件、静态/动态库、`find_package(yymw)`） |
 
 ---
@@ -406,7 +411,7 @@ Android 需 `ANDROID_NDK`，QNX 需 `HQX_TOOLCHAIN_PATH`；Android 上 `ctest` �
 
 ## 11. 已知边界与后续
 
-- **未实现**：WebSocket 传输（配置字段保留）、relay 聚合订阅 / 单 TCP 入口转发、转发者自动选举与故障切换、中心 `yymw-router` daemon（`docs/DESIGN_OPTIMIZATION_DETAIL.md` M3~M5）。
+- **未实现**：WebSocket 传输（配置字段保留）、转发者自动选举与故障切换（OPT-04，有固定 router 形态后按需）、磁盘持久化历史后端（`IHistoryBackend` 预留）。已实现：relay 聚合订阅 / 单 TCP 入口扇出、中心 `yymw-router` daemon、内存历史回看查询（`docs/DESIGN.md` §18、`docs/FEATURES_ROADMAP.md`）。
 - **不承诺**：跨互联网 NAT 穿透、TLS/加密、磁盘持久化、exactly-once；可靠语义为“连接内可靠 + 接收端去重”。
 - **平台**：QNX 实机待验证；Windows 数据面/发现未承诺；Android 上 SHM 与注册表按 `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` 开关编译。
 - **并发测试**：涉及同机注册表的用例必须隔离 `segment_name` 与 topic 前缀，并显式关闭 `registry.auto_connect`。

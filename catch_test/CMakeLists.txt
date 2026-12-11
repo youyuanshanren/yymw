@@ -59,7 +59,10 @@ set(YYMW_TEST_LIST
     test_pubsub_fanout
     test_rpc_e2e
     test_network_information
-    test_keepalive_e2e)
+    test_keepalive_e2e
+    test_history_store
+    test_router_relay_e2e
+    test_router_history_e2e)
 
 foreach(test_name ${YYMW_TEST_LIST})
     add_executable(${test_name} ${test_name}.cpp)
@@ -73,8 +76,13 @@ foreach(test_name ${YYMW_TEST_LIST})
     add_test(NAME ${test_name} COMMAND ${test_name} -s -r compact)
     # e2e 涉及建连与线程调度，给足超时
     set_tests_properties(${test_name} PROPERTIES TIMEOUT 60)
-    # 返回 77 = 平台功能缺失而跳过（如 Android 上 ShmPlane/ShmGlobalRegistry 桩）
+    # 返回 77 = 平台功能缺失而跳过（如 Android 上 ShmPlane/ShmGlobalRegistry 桩 ）
     set_tests_properties(${test_name} PROPERTIES SKIP_RETURN_CODE 77)
+    # router e2e 同时拉起 3~4 个后端事件循环，对 CPU 争抢敏感：标记串行，
+    # 避免 -j 并行下因调度延迟使 wait_until 超时（单独/串行均稳定通过）。
+    if(test_name STREQUAL "test_router_relay_e2e" OR test_name STREQUAL "test_router_history_e2e")
+        set_tests_properties(${test_name} PROPERTIES RUN_SERIAL TRUE)
+    endif()
     # Catch2 在 Android 上会调用 __android_log_write，需要链接 -llog
     if(ANDROID)
         target_link_libraries(${test_name} PRIVATE log)

@@ -147,3 +147,78 @@ TEST_CASE( "config ext: qos default + topics + acl parsed" )
 
     std::remove(path.c_str());
 }
+
+// OPT-02 / DESIGN §18 新增 section：node_role / relay / router / history 解析，
+// 含非法枚举值回退（relay.fanout / relay.backpressure）与默认全可选（向后兼容）。
+TEST_CASE( "config ext: node_role / relay / router / history sections" )
+{
+    const std::string path = "/tmp/yymw_cfg_router_" + std::to_string(::getpid()) + ".json";
+    {
+        std::ofstream f(path);
+        f << R"JSON5(
+{
+  "node_role": { "system_id": "cockpit", "router": true },
+  "relay": {
+    "enabled": true,
+    "fanout": "copy",
+    "direct_fallback": false,
+    "backpressure": "drop_newest",
+    "max_queue_depth": 64
+  },
+  "router": { "enabled": true, "priority": 120, "advertise": false, "control_services": true },
+  "history": {
+    "patterns": ["video/**", "imu/#"],
+    "max_bytes_per_topic": 1048576,
+    "depth": 16,
+    "ttl_ms": 5000
+  }
+}
+)JSON5";
+    }
+    yymw::Config cfg = yymw::Config::createDefault();
+    std::string err;
+    CHECK(yymw::loadConfigFile(path, cfg, &err));
+    CHECK(cfg.node_role.system_id == "cockpit");
+    CHECK(cfg.node_role.router == true);
+    CHECK(cfg.relay.fanout == "copy");
+    CHECK(cfg.relay.direct_fallback == false);
+    CHECK(cfg.relay.backpressure == "drop_newest");
+    CHECK(cfg.relay.max_queue_depth == 64u);
+    CHECK(cfg.router.enabled == true);
+    CHECK(cfg.router.priority == 120);
+    CHECK(cfg.router.advertise == false);
+    CHECK(cfg.history.patterns.size() == 2);
+    CHECK(cfg.history.patterns[0] == "video/**");
+    CHECK(cfg.history.max_bytes_per_topic == 1048576u);
+    CHECK(cfg.history.depth == 16u);
+    CHECK(cfg.history.ttl_ms == 5000u);
+    std::remove(path.c_str());
+
+    // 非法枚举值 → 回退默认并告警（不报错，保持宽容）
+    {
+        std::ofstream f(path);
+        f << R"JSON5(
+{
+  "relay": { "fanout": "shm_or_copy", "backpressure": "block_forever" }
+}
+)JSON5";
+    }
+    yymw::Config c2 = yymw::Config::createDefault();
+    CHECK(yymw::loadConfigFile(path, c2, &err));
+    CHECK(c2.relay.fanout == "shm");
+    CHECK(c2.relay.backpressure == "drop_oldest");
+    std::remove(path.c_str());
+
+    // 缺省 section：全部保持默认（旧配置文件零改动兼容）
+    {
+        std::ofstream f(path);
+        f << "{ \"node\": { \"name\": \"legacy\" } }";
+    }
+    yymw::Config c3 = yymw::Config::createDefault();
+    CHECK(yymw::loadConfigFile(path, c3, &err));
+    CHECK(c3.node_role.router == false);
+    CHECK(c3.router.enabled == false);
+    CHECK(c3.relay.enabled == true);
+    CHECK(c3.history.patterns.empty());
+    std::remove(path.c_str());
+}

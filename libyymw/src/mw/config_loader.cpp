@@ -14,6 +14,7 @@
 #include "yymw/config_loader.h"
 
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -812,6 +813,87 @@ void applyAcl( const Json& root, AclConfig& a )
     readStringArray( *obj, "deny_topics", a.deny_topics );
 }
 
+// "node_role": { system_id, router }   DESIGN §18 / §11.2
+void applyNodeRole( const Json& root, NodeRoleConfig& r )
+{
+    const Json* obj = root.get( "node_role" );
+    if ( obj == nullptr || obj->kind != Json::Kind::Object )
+    {
+        return;
+    }
+    readString( *obj, "system_id", r.system_id );
+    readBool( *obj, "router", r.router );
+}
+
+// "relay": { enabled, fanout, direct_fallback, backpressure, max_queue_depth }
+// DESIGN §18.3
+void applyRelay( const Json& root, RelayConfig& r )
+{
+    const Json* obj = root.get( "relay" );
+    if ( obj == nullptr || obj->kind != Json::Kind::Object )
+    {
+        return;
+    }
+    readBool( *obj, "enabled", r.enabled );
+    std::string fanout;
+    if ( readString( *obj, "fanout", fanout ) )
+    {
+        if ( fanout != "shm" && fanout != "copy" )
+        {
+            fanout = "shm";
+            std::fprintf( stderr,
+                          "[yymw][config] warn: relay.fanout 非法值，已回退 shm\n" );
+        }
+        r.fanout = fanout;
+    }
+    readBool( *obj, "direct_fallback", r.direct_fallback );
+    std::string bp;
+    if ( readString( *obj, "backpressure", bp ) )
+    {
+        if ( bp != "block" && bp != "drop_oldest" && bp != "drop_newest" )
+        {
+            bp = "drop_oldest";
+            std::fprintf( stderr,
+                          "[yymw][config] warn: relay.backpressure 非法值，已回退 drop_oldest\n" );
+        }
+        r.backpressure = bp;
+    }
+    readU32( *obj, "max_queue_depth", r.max_queue_depth );
+}
+
+// "router": { enabled, priority, advertise, control_services }   DESIGN §18
+void applyRouter( const Json& root, RouterConfig& r )
+{
+    const Json* obj = root.get( "router" );
+    if ( obj == nullptr || obj->kind != Json::Kind::Object )
+    {
+        return;
+    }
+    readBool( *obj, "enabled", r.enabled );
+    std::uint32_t pri = 0;
+    if ( readU32( *obj, "priority", pri ) )
+    {
+        r.priority = static_cast<int>( pri );
+    }
+    readBool( *obj, "advertise", r.advertise );
+    readBool( *obj, "control_services", r.control_services );
+}
+
+// "history": { patterns:[...], max_bytes_per_topic, depth, ttl_ms }
+// DESIGN §18.4
+void applyHistory( const Json& root, HistoryConfig& h )
+{
+    const Json* obj = root.get( "history" );
+    if ( obj == nullptr || obj->kind != Json::Kind::Object )
+    {
+        return;
+    }
+    readStringArray( *obj, "patterns", h.patterns );
+    readSize( *obj, "max_bytes_per_topic", h.max_bytes_per_topic );
+    readU32( *obj, "depth", h.depth );
+    readU32( *obj, "ttl_ms", h.ttl_ms );
+}
+
 bool applyRoot( const Json& root, Config& cfg, std::string* err )
 {
     if ( root.kind != Json::Kind::Object )
@@ -925,6 +1007,10 @@ bool applyRoot( const Json& root, Config& cfg, std::string* err )
     applyRegistry( root, cfg.registry );
     applyQos( root, cfg.qos_default, cfg.qos_topics );
     applyAcl( root, cfg.acl );
+    applyNodeRole( root, cfg.node_role );
+    applyRelay( root, cfg.relay );
+    applyRouter( root, cfg.router );
+    applyHistory( root, cfg.history );
     return true;
 }
 

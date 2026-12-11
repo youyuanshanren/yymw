@@ -110,3 +110,9 @@ endif()
 if(YYMW_BUILD_DEMO)
     add_subdirectory(demo)
 endif()
+
+# yymw-router 中心节点进程（DESIGN §18 / ROADMAP OPT-05）
+option(YYMW_BUILD_ROUTER "Build yymw-router central node process" ON)
+if(YYMW_BUILD_ROUTER)
+    add_subdirectory(apps/yymw-router)
+endif()

@@ -441,6 +441,9 @@ bool TcpTransport::dispatchFrame( const std::shared_ptr<Peer>& p,
                     p->caps                 = hi.caps;
                     p->udp_endpoint         = hi.udp_endpoint;
                     p->ipc_endpoint         = hi.ipc_endpoint;
+                    // 旧对端不发 system_id：缺省同 host_id（单机即单系统）
+                    p->system_id =
+                        hi.system_id.empty() ? hi.host_id : hi.system_id;
                     p->counted              = true;
                     by_node_[ hi.uuid_hex ] = p;
                     promote                 = true;
@@ -472,7 +475,8 @@ bool TcpTransport::dispatchFrame( const std::shared_ptr<Peer>& p,
                          hi.endpoint,
                          p->remote_ip,
                          p->udp_endpoint,
-                         p->ipc_endpoint );
+                         p->ipc_endpoint,
+                         p->system_id );
                 }
             }
             else if ( !p->alive.load() )
@@ -1158,7 +1162,8 @@ Frame TcpTransport::makeHello()
                               ctx_.caps,
                               localEndpoint( ctx_.listen_ip, listen_port_ ),
                               udpEndpointOf( ctx_ ),
-                              ipcEndpointOf( ctx_ ) );
+                              ipcEndpointOf( ctx_ ),
+                              ctx_.system_id );
     return h;
 }
 

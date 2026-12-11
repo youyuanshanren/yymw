@@ -75,8 +75,9 @@ yymw/
 ├── CMakeLists.txt                # Top-level build entry; YYMW_TRANSPORT=core compile-time single choice
 ├── LICENSE
 ├── docs/
-│   ├── DESIGN.md                 # Self-developed middleware detailed design: goals/architecture/API/transport/SHM/RPC/discovery/ACL/pitfalls/class list
-│   └── DESIGN_OPTIMIZATION_DETAIL.md # Zero-config connect, relay/election/central router optimization design and implementation status
+│   ├── DESIGN.md                 # Self-developed middleware detailed design: goals/architecture/API/transport/SHM/RPC/discovery/ACL/pitfalls/class list/central router (§18)
+│   ├── IMPLEMENTED_FEATURES.md   # Currently implemented feature list (incl. yymw-router / fixed relay / history replay)
+│   └── FEATURES_ROADMAP.md       # Future roadmap: OPT-02~05 status (relay/router/history landed, election deferred) and milestones
 ├── libyymw/                      # Library core (source + public headers)
 │   ├── include/
 │   │   ├── yymw/                 # Unified communication layer (public API, compatible with existing yymw headers)
@@ -119,15 +120,18 @@ yymw/
 │       │   ├── windows/win_shm.cpp
 │       │   └── custom/           #   Vendor custom Provider/Attacher slots
 │       └── pal/                  # Platform adaptation: pal_socket / pal_time (other primitives conditionally compiled per platform)
-├── demo/                         # 15 self-checking demos, each prints PASS/FAIL and returns exit code
+├── demo/                         # 16 self-checking demos, each prints PASS/FAIL and returns exit code
 │   ├── hello_pubsub.cpp          #   Basic API, wildcards, Message metadata, stats
 │   ├── net_pubsub_demo.cpp / comm_demo.cpp / big_frame_demo.cpp
 │   ├── qos_demo.cpp / chunked_demo.cpp / shm_demo.cpp / yyshm_pool_demo.cpp
 │   ├── rpc_demo.cpp / config_demo.cpp / acl_demo.cpp
 │   ├── discovery_demo.cpp / registry_demo.cpp
 │   ├── fanout_demo.cpp           #   Same-machine SHM + remote TCP multi-send
+│   ├── router_video_demo.cpp     #   router single-entry fanout / history replay value demo (router|pub|sub|joiner)
 │   └── reconnect_demo.cpp        #   Cross-machine zero-config connect by key + crash-restart reconnect
-├── catch_test/                   # 25 Catch2 test targets (unit + local/cross-machine e2e)
+├── apps/
+│   └── yymw-router/              # Central router daemon process (DESIGN §18; YYMW_BUILD_ROUTER default ON)
+├── catch_test/                   # 31 Catch2 test targets (unit + local/cross-machine e2e)
 ├── scripts/
 │   ├── package.sh                #   Three-platform prebuilt package packaging entry
 │   ├── test.sh                   #   Test build/run entry (supports building a single test target)
@@ -297,8 +301,9 @@ Endpoint format: `tcp/192.168.42.1:7447`, `udp/...`, `mcast/239.255.0.1:7400@if=
 
 | Document                                                                    | Content                                                                                                                                                                                                        |
 | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`docs/DESIGN.md`](docs/DESIGN.md)                                         | Design baseline and hard constraints: goals/non-goals, overall architecture, public headers, pub-sub, transport, SHM, RPC, discovery, PAL, global config, ACL, pitfall list, class list, test plan, milestones |
-| [`docs/DESIGN_OPTIMIZATION_DETAIL.md`](docs/DESIGN_OPTIMIZATION_DETAIL.md) | OPT-01~05 optimization design: zero-config connect (M1 landed), relay aggregation and SHM fanout / auto-election / central router daemon (M3~M5 not coded), risks and phases                                   |
+| [`docs/DESIGN.md`](docs/DESIGN.md)                                         | Design baseline and hard constraints: goals/non-goals, overall architecture, public headers, pub-sub, transport, SHM, RPC, discovery, PAL, global config, ACL, pitfall list, class list, test plan, milestones, central router yymw-router (§18) |
+| [`docs/IMPLEMENTED_FEATURES.md`](docs/IMPLEMENTED_FEATURES.md)             | Currently implemented feature list (incl. yymw-router / fixed relay single-entry fanout / HistoryStore history replay) |
+| [`docs/FEATURES_ROADMAP.md`](docs/FEATURES_ROADMAP.md)                     | OPT-02~05 roadmap and status: zero-config connect / relay aggregation & fanout / central router daemon landed; auto-election (OPT-04) downgraded to a supplement for the no-dedicated-router form |
 | [`scripts/pkg/USAGE.md`](scripts/pkg/USAGE.md)                             | `scripts/package.sh` produced `dist/yymw` integration package usage guide (headers, static/dynamic libs, `find_package(yymw)`)                                                                           |
 
 ---
@@ -372,7 +377,7 @@ Environment: Linux x86_64 / GCC 13 / CMake 3.20+; Android arm64-v8a (NDK r27d, d
 
 ## 11. Known Boundaries and Follow-ups
 
-- **Not implemented**: WebSocket transport (config field retained), relay aggregation subscription / single TCP entry forwarding, forwarder auto-election and failover, central `yymw-router` daemon (`docs/DESIGN_OPTIMIZATION_DETAIL.md` M3~M5).
+- **Not implemented**: WebSocket transport (config field retained), forwarder auto-election and failover (OPT-04, on-demand once fixed router form exists), disk-persistent history backend (`IHistoryBackend` reserved). Landed: relay aggregation subscription / single TCP entry fanout, central `yymw-router` daemon, in-memory history replay query (`docs/DESIGN.md` §18, `docs/FEATURES_ROADMAP.md`).
 - **Not promised**: cross-internet NAT traversal, TLS/encryption, disk persistence, exactly-once; reliable semantics is "connection-internal reliable + receiver dedup".
 - **Platforms**: QNX real machine pending verification; Windows data plane/discovery not committed; Android SHM and registry compiled per `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` switches.
 - **Concurrency tests**: cases involving same-machine registry must isolate `segment_name` and topic prefix, and explicitly disable `registry.auto_connect`.

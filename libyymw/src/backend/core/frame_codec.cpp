@@ -138,7 +138,8 @@ std::string encodeHello( const std::string& name,
                           std::uint32_t caps,
                           const std::string& endpoint,
                           const std::string& udp_endpoint,
-                          const std::string& ipc_endpoint )
+                          const std::string& ipc_endpoint,
+                          const std::string& system_id )
 {
     std::string s;
     putStr( s, name );
@@ -148,6 +149,11 @@ std::string encodeHello( const std::string& name,
     putStr( s, endpoint );
     putStr( s, udp_endpoint );
     putStr( s, ipc_endpoint );
+    // 尾部可选字段：非空才追加，旧对端解码到已知字段即停（DESIGN §18）
+    if ( !system_id.empty() )
+    {
+        putStr( s, system_id );
+    }
     return s;
 }
 
@@ -189,6 +195,12 @@ bool decodeHello( const std::string& p, HelloInfo& out )
     if ( off < p.size() )
     {
         (void)getStr( p, off, out.ipc_endpoint );
+    }
+    // system_id 为可选尾字段（DESIGN §18）：旧对端不发则保持空
+    out.system_id.clear();
+    if ( off < p.size() )
+    {
+        (void)getStr( p, off, out.system_id );
     }
     return true;
 }

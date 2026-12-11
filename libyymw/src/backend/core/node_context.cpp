@@ -32,6 +32,9 @@ void NodeContext::init( const Config& cfg )
         uuid_hex = Uuid::random().hex();
     }
     host_id = resolveHostId( cfg.discovery.host_id );
+    // 逻辑系统 ID：配置缺省取 host_id（DESIGN §18，聚合多机为一个系统）
+    system_id = cfg.node_role.system_id.empty() ? host_id
+                                                : cfg.node_role.system_id;
     name    = cfg.node_name.empty() ? "node-" + uuid_hex.substr( 0, 8 )
                                     : cfg.node_name;
     pid     = static_cast<std::uint32_t>( ::getpid() );

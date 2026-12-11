@@ -246,6 +246,90 @@ struct YYMW_API RegistryConfig
 };
 
 /************************************************************************
+ * @brief   节点角色配置（DESIGN §18 / ROADMAP OPT-02 node_role）
+ * @date    2026-12-11
+ * **********************************************************************
+ * @remarks
+ * 固定 relay 形态：部署专用 router 后 relay 归属由配置确定，不经选举。
+ ************************************************************************/
+struct YYMW_API NodeRoleConfig
+{
+    /// 逻辑系统 ID（聚合多台机器为一个系统）；空 = 取 host_id
+    std::string system_id;
+
+    /// 本节点是否为 router 角色（启用后 beacon caps 带 kCapRouter）
+    bool router = false;
+};
+
+/************************************************************************
+ * @brief   relay 数据面配置（DESIGN §18.3 / ROADMAP OPT-03 relay）
+ * @date    2026-12-11
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+struct YYMW_API RelayConfig
+{
+    /// relay 扇出总开关（仅 node_role.router=true 的节点实际激活）
+    bool enabled = true;
+
+    /// 本系统扇出方式："shm"（零拷贝描述符，失败自动拷贝兜底）| "copy"
+    std::string fanout = "shm";
+
+    /// router 不可达时订阅者直连 publisher 兜底（回退现有直连路径）
+    bool direct_fallback = true;
+
+    /// 扇出队列满时策略："block" | "drop_oldest" | "drop_newest"
+    std::string backpressure = "drop_oldest";
+
+    /// 每 peer 扇出队列深度上限
+    std::uint32_t max_queue_depth = 128;
+};
+
+/************************************************************************
+ * @brief   router 进程能力配置（DESIGN §18 / ROADMAP OPT-05 router）
+ * @date    2026-12-11
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+struct YYMW_API RouterConfig
+{
+    /// router 总开关（yymw-router 进程置 true）
+    bool enabled = false;
+
+    /// 预留优先级位（固定 relay 形态下不参与选举，保留字段语义兼容）
+    int priority = 100;
+
+    /// 是否在 beacon caps 通告 kCapRouter|kCapRelay|kCapDirectory
+    bool advertise = true;
+
+    /// 是否注册控制面/历史查询 RPC 服务（yymw.ctrl.* / yymw.router.*）
+    bool control_services = true;
+};
+
+/************************************************************************
+ * @brief   历史回看缓存配置（DESIGN §18.4 / router history）
+ * @date    2026-12-11
+ * **********************************************************************
+ * @remarks
+ * 仅内存环形，不落盘（DESIGN §1.2 非目标不变）；备份有带宽/内存代价，
+ * 必须按 pattern 显式开启，默认空 = 不备份。
+ ************************************************************************/
+struct YYMW_API HistoryConfig
+{
+    /// 备份主题 pattern 列表（支持 * / ** / # 通配）；空 = 不备份
+    std::vector<std::string> patterns;
+
+    /// 每 topic 字节上限，超限丢最旧并计数
+    std::size_t max_bytes_per_topic = 64ull << 20;
+
+    /// 每 topic 帧数上限（视频帧 4MB×64=256MB，默认深度必须小）
+    std::uint32_t depth = 64;
+
+    /// 条目存活时长（毫秒），0 = 不按时间淘汰
+    std::uint32_t ttl_ms = 60000;
+};
+
+/************************************************************************
  * @brief   通用配置
  * @date    2026-12-07
  * **********************************************************************
@@ -299,6 +383,12 @@ struct YYMW_API Config
 
     /// 本机全局注册表（DESIGN §9.2）
     RegistryConfig registry;
+
+    /// 节点角色 / relay / router / 历史回看（DESIGN §18）
+    NodeRoleConfig node_role;
+    RelayConfig relay;
+    RouterConfig router;
+    HistoryConfig history;
 
     /// 本节点名称（发现通告 / ACL 节点名维度）；空 = 进程名
     std::string node_name;
