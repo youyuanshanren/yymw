@@ -21,7 +21,13 @@
 #include <unordered_map>
 #include <vector>
 
-#if !defined( _WIN32 )
+#if defined( _WIN32 )
+// Windows 分支的实现用到 socket/select/ioctlsocket 等，必须在文件顶部
+// 按全局作用域包含：放到下方 #else 段会落进 namespace yymw::pal 里，
+// 导致 ::socket 这类全局调用找不到声明。
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -844,11 +850,9 @@ bool defaultRoute( std::string& iface, std::string& gateway )
 #else
 // ---- Windows：Winsock2 TCP 实现（事件循环改造配套；DESIGN §10 首版
 // select/poll 策略）。UDP/IPC/网卡枚举仍后置，返回失败。----
-#include <winsock2.h>
-#include <ws2tcpip.h>
-
-namespace yymw {
-namespace pal {
+// winsock2/ws2tcpip 已在上方文件头部按全局作用域包含。
+// 注：yymw::pal 由文件上方的 namespace 打开，此处不能再重复打开，
+// 否则 Windows 分支多出两个未闭合的命名空间。
 namespace {
 
 bool fillAddrW( const std::string& ip, std::uint16_t port, sockaddr_in& sa )

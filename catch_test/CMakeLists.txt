@@ -65,6 +65,15 @@ set(YYMW_TEST_LIST
     test_router_history_e2e
     test_router_chain_e2e)
 
+if(WIN32)
+    # 这三个 e2e 依赖 fork() / waitpid() / SIGKILL 构造崩溃场景，
+    # Windows 无对应语义（需改用 CreateProcess），暂不参与 Windows 构建
+    list(REMOVE_ITEM YYMW_TEST_LIST
+        test_crash_reap
+        test_keepalive_e2e
+        test_registry_crash)
+endif()
+
 foreach(test_name ${YYMW_TEST_LIST})
     add_executable(${test_name} ${test_name}.cpp)
     target_include_directories(${test_name} PRIVATE

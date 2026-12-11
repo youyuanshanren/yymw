@@ -13,10 +13,17 @@
 
 #include "acl_engine.h"
 
+#if defined( _WIN32 )
+#include <winsock2.h>
+#include <ws2tcpip.h>  // InetPtonA / AF_INET
+#else
 #include <arpa/inet.h>
+#endif
 #include <cstdlib>
 #include <cstring>
+#if !defined( _WIN32 )
 #include <sys/socket.h>  // AF_INET（QNX 的 <arpa/inet.h> 不传递引入）
+#endif
 
 #include "topic_matcher.h"
 

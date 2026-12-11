@@ -18,7 +18,46 @@
 #include <new>
 #include <unistd.h>
 
+#if defined( _WIN32 )
+#include <windows.h>
+#endif
+
 #include "yyshm/pool.h"
+
+namespace {
+
+/************************************************************************
+ * @brief   探测进程是否仍存活
+ * @param   pid 目标进程 ID
+ * @return  true 表示进程还在运行
+ * **********************************************************************
+ * @remarks POSIX 用 kill(pid, 0)，EPERM 也代表进程存在；Windows 没有
+ *          kill，改用 OpenProcess + GetExitCodeProcess(STILL_ACTIVE)。
+ ************************************************************************/
+bool processAlive( std::int32_t pid )
+{
+    if ( pid <= 0 )
+    {
+        return false;
+    }
+#if defined( _WIN32 )
+    const HANDLE h = ::OpenProcess(
+        PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>( pid ) );
+    if ( h == nullptr )
+    {
+        return false;  // 打不开：进程已退出或无权限
+    }
+    DWORD code       = 0;
+    const bool alive = ::GetExitCodeProcess( h, &code ) != 0
+                       && code == STILL_ACTIVE;
+    ::CloseHandle( h );
+    return alive;
+#else
+    return ::kill( static_cast<pid_t>( pid ), 0 ) == 0 || errno == EPERM;
+#endif
+}
+
+}  // namespace
 
 namespace yyshm {
 namespace {
@@ -537,7 +576,7 @@ void PooledProvider::reapDeadHolders()
                 continue;
             }
             // Probe the process
-            if ( kill( static_cast<pid_t>( pid ), 0 ) != 0 && errno == ESRCH )
+            if ( !processAlive( pid ) )
             {
                 dead_pids[ dead_count++ ] = pid;
             }

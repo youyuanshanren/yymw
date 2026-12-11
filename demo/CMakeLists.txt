@@ -22,6 +22,11 @@ set(YYMW_DEMO_LIST
     router_video_demo   # yymw-router 中心节点：单入口扇出 + 迟加入历史回放（DESIGN §18）
     network_demo)       # 链路监控 + 对端上下线事件 + last_error 查询（LINK_MONITOR）
 
+if(WIN32)
+    # 依赖 fork() / SIGKILL 构造崩溃强收场景，Windows 暂不参与构建
+    list(REMOVE_ITEM YYMW_DEMO_LIST yyshm_pool_demo)
+endif()
+
 foreach(demo ${YYMW_DEMO_LIST})
     add_executable(${demo} ${demo}.cpp)
     target_link_libraries(${demo} PRIVATE yymw::yymw)
