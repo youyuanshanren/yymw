@@ -46,7 +46,7 @@ Therefore yymw chose a fully self-developed `core` backend, absorbing the streng
 | Linux x86_64      | Verified (POSIX shm + fd channel, pooling, crash reclaim)      | Verified (TCP / UDP / UDS / multicast beacon)                         | 32/32 ctest + 12 self-checking demos all green              |
 | Android arm64     | Verified (ashmem/memfd + fd passing, UDS abstract namespace)   | Verified (PC ↔ board RNDIS cross-machine send/receive and reconnect) | 20/20 tests + 11/11 demos all PASS; ctest must run on board |
 | QNX 7.1 aarch64le | Code ready (GCC 8.3 downgraded to C++17 + dedicated toolchain) | Code ready                                                            | Target-machine dual-process joint debugging not completed   |
-| Windows x64       | PAL is explicit stub                                           | Not committed                                                         | Code isolated via PAL, not a delivery platform currently    |
+| Windows i686 (mingw cross) | Not enabled (`ShmGlobalRegistry::open` returns false on Windows; SHM data plane / same-machine registry unavailable) | Verified (TCP / UDP / multicast / discovery / UDP-loopback IPC / router relay / history) | Win10 on-device regression 25/29; the 4 failures are all SHM-mechanism gaps or router-chain investigation |
 
 > This directory only contains design and implementation; does not modify `../middleware` or `../yytools`. The POSIX/SysV implementation in `yytools/libyytools/src/share_memory.cpp` serves as platform-layer reference; its "create/open + mmap + crash signal cleanup" semantics are absorbed into `yyshm`'s POSIX provider.
 
@@ -380,7 +380,7 @@ Android needs `ANDROID_NDK`, QNX needs `HQX_TOOLCHAIN_PATH`; on Android `ctest` 
 
 ### Local Verification Conclusions
 
-Environment: Linux x86_64 / GCC 13 / CMake 3.20+; Android arm64-v8a (NDK r27d, device `27a0dc4f01234567`); cross-machine PC `192.168.42.1` ↔ board `rndis0 192.168.42.129`.
+Environment: Linux x86_64 / GCC 13 / CMake 3.20+; Android arm64-v8a (NDK r27d, device `27a0dc4f01234567`); cross-machine PC `192.168.42.1` ↔ board `rndis0 192.168.42.129`; Windows 10 (mingw i686 cross-compile, static PE32).
 
 | Verification Item                           | Result                                                                                                                                                                                                  |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -392,8 +392,9 @@ Environment: Linux x86_64 / GCC 13 / CMake 3.20+; Android arm64-v8a (NDK r27d, d
 | Same-machine zero-config topic auto-connect | Registry slot v2 (pub/sub topic inline) + periodic scan match connect, auto-rebuild after node restart                                                                                                  |
 | ACL runtime                                 | Discovery / connection / subscription / publication / RPC five points all hooked; covered by `test_acl_runtime` and `acl_demo`                                                                      |
 | Per-topic stats                             | `mw.stats().topics` fills published / received / dropped / dedup_dropped                                                                                                                              |
+| Windows on-device                           | Win10 regression 25/29 PASS (TCP/UDP/multicast/discovery/UDS-loopback IPC/router relay/history); 4 failures: shm/registry/fanout (SHM registry not enabled on Windows) + router_chain (under investigation) |
 
-> QNX code adapted for GCC 8.3 / C++17 and compiles ready, target-machine dual-process joint debugging pending; Windows PAL is explicit stub, not a current delivery platform.
+> QNX code adapted for GCC 8.3 / C++17 and compiles ready, target-machine dual-process joint debugging pending; Windows network plane verified on real machine (Win10 25/29), SHM data plane / global registry not ported (`ShmGlobalRegistry::open` returns false on Windows).
 
 ---
 
@@ -401,5 +402,5 @@ Environment: Linux x86_64 / GCC 13 / CMake 3.20+; Android arm64-v8a (NDK r27d, d
 
 - **Not implemented**: WebSocket transport (config field retained), forwarder auto-election and failover (OPT-04, on-demand once fixed router form exists), disk-persistent history backend (`IHistoryBackend` reserved). Landed: relay aggregation subscription / single TCP entry fanout, central `yymw-router` daemon, in-memory history replay query (`docs/DESIGN.md` §18, `docs/FEATURES_ROADMAP.md`).
 - **Not promised**: cross-internet NAT traversal, TLS/encryption, disk persistence, exactly-once; reliable semantics is "connection-internal reliable + receiver dedup".
-- **Platforms**: QNX real machine pending verification; Windows data plane/discovery not committed; Android SHM and registry compiled per `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` switches.
+- **Platforms**: QNX real machine pending verification; Windows network plane verified but SHM data plane / global registry not ported (same-machine zero-copy and same-machine auto-connect unavailable, data falls back to TCP); Android SHM and registry compiled per `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` switches.
 - **Concurrency tests**: cases involving same-machine registry must isolate `segment_name` and topic prefix, and explicitly disable `registry.auto_connect`.

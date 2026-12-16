@@ -47,7 +47,7 @@ yymw 的诞生源于对现有通信中间件的全面审视——对标 zenoh，
 | Linux x86_64 | 已验证（POSIX shm + fd 通道、池化、崩溃强收） | 已验证（TCP / UDP / UDS / 组播 beacon） | 32/32 ctest + 12 个自校验 demo 全绿 |
 | Android arm64 | 已验证（ashmem/memfd + fd 传递、UDS 抽象命名空间） | 已验证（PC ↔ 板 RNDIS 跨机收发与重连） | 20/20 测试 + 11/11 demo 全 PASS；ctest 须上板跑 |
 | QNX 7.1 aarch64le | 代码就绪（GCC 8.3 降为 C++17 + 专用 toolchain） | 代码就绪 | 未完成目标机双进程联调 |
-| Windows x64 | PAL 为显式 stub | 未承诺 | 代码用 PAL 隔离，当前不作为交付平台 |
+| Windows i686（mingw 交叉） | 未启用（`ShmGlobalRegistry` Windows 下 `open` 返回 false，SHM 数据面/同机注册表不可用） | 已验证（TCP / UDP / 组播 / 发现 / UDP 回环 IPC / router relay / history） | Win10 实机回归 25/29；4 项失败均为 SHM 机制缺失或路由链待查 |
 
 > 本目录只放方案与实现，不改动 `../middleware` 与 `../yytools`。`yytools/libyytools/src/share_memory.cpp` 中的 POSIX/SysV 实现作为平台层参考，其“创建/打开 + mmap + 崩溃信号清理”的语义被吸收进 `yyshm` 的 POSIX provider。
 
@@ -414,7 +414,7 @@ Android 需 `ANDROID_NDK`，QNX 需 `HQX_TOOLCHAIN_PATH`；Android 上 `ctest` �
 
 ### 本机验证结论
 
-环境：Linux x86_64 / GCC 13 / CMake 3.20+；Android arm64-v8a（NDK r27d，设备 `27a0dc4f01234567`）；跨机 PC `192.168.42.1` ↔ 板 `rndis0 192.168.42.129`。
+环境：Linux x86_64 / GCC 13 / CMake 3.20+；Android arm64-v8a（NDK r27d，设备 `27a0dc4f01234567`）；跨机 PC `192.168.42.1` ↔ 板 `rndis0 192.168.42.129`；Windows 10（mingw i686 交叉编译，静态 PE32）。
 
 | 验证项 | 结果 |
 | --- | --- |
@@ -426,8 +426,9 @@ Android 需 `ANDROID_NDK`，QNX 需 `HQX_TOOLCHAIN_PATH`；Android 上 `ctest` �
 | 同机零配置 topic 自动建连 | 注册表槽 v2（pub/sub 主题内联）+ 周期扫描匹配建连，节点重启后自动重建 |
 | ACL 运行时 | 发现 / 连接 / 订阅 / 发布 / RPC 五点全部挂接；`test_acl_runtime` 与 `acl_demo` 覆盖 |
 | 逐主题统计 | `mw.stats().topics` 填充 published / received / dropped / dedup_dropped |
+| Windows 实机 | Win10 回归 25/29 通过（TCP/UDP/组播/发现/UDS 回环 IPC/router relay/history）；4 项失败：shm/registry/fanout（SHM 注册表 Windows 未启用）+ router_chain（待查） |
 
-> QNX 代码已按 GCC 8.3 / C++17 适配并编译就绪，目标机双进程联调待做；Windows PAL 为显式 stub，不作为当前交付平台。
+> QNX 代码已按 GCC 8.3 / C++17 适配并编译就绪，目标机双进程联调待做；Windows 网络面已实机验证（Win10 25/29），SHM 数据面/全局注册表未移植（`ShmGlobalRegistry::open` Windows 返回 false）。
 
 ---
 
@@ -435,7 +436,7 @@ Android 需 `ANDROID_NDK`，QNX 需 `HQX_TOOLCHAIN_PATH`；Android 上 `ctest` �
 
 - **未实现**：WebSocket 传输（配置字段保留）、转发者自动选举与故障切换（OPT-04，有固定 router 形态后按需）、磁盘持久化历史后端（`IHistoryBackend` 预留）。已实现：relay 聚合订阅 / 单 TCP 入口扇出、中心 `yymw-router` daemon、内存历史回看查询（`docs/DESIGN.md` §18、`docs/FEATURES_ROADMAP.md`）。
 - **不承诺**：跨互联网 NAT 穿透、TLS/加密、磁盘持久化、exactly-once；可靠语义为“连接内可靠 + 接收端去重”。
-- **平台**：QNX 实机待验证；Windows 数据面/发现未承诺；Android 上 SHM 与注册表按 `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` 开关编译。
+- **平台**：QNX 实机待验证；Windows 网络面已验证但 SHM 数据面/全局注册表未移植（同机零拷贝与同机自动建连不可用，数据回退 TCP）；Android 上 SHM 与注册表按 `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` 开关编译。
 - **并发测试**：涉及同机注册表的用例必须隔离 `segment_name` 与 topic 前缀，并显式关闭 `registry.auto_connect`。
 
 ---

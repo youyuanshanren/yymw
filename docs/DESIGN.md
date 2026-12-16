@@ -291,6 +291,7 @@
 - 对端以 socket 路径寻址，由上层登记（`addPeer`）。
 - Android 支持 `@` 前缀抽象命名空间套接字。
 - `SO_PEERCRED` 校验 uid，同机安全边界。
+- **Windows 等价实现**：无 AF_UNIX，pal 层以 UDP 回环实现 `ipcBind/ipcBindAuto/ipcSendto/ipcRecvfrom` 四原语，端点编码为 `"127.0.0.1:<port>"`（`ipcBindAuto` 绑临时端口后 getsockname 回填）；无连接、消息边界、来源地址语义与 AF_UNIX SOCK_DGRAM 一一对应，本层与分块重组零改动。HELLO 通告端点为 `"ipc/127.0.0.1:<port>"`，同机判定仍按 host_id。
 
 **未实现**：WebSocket（WsTransport）—— 预留扩展点，后续按需实现。
 
@@ -490,7 +491,7 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
 
 | 模块 | Linux | Android | QNX | Windows |
 |---|---|---|---|---|
-| pal_socket | BSD socket + 非阻塞收发原语 | 同左 | 同左 | Winsock2 + 非阻塞收发原语 |
+| pal_socket | BSD socket + 非阻塞收发原语 | 同左 | 同左 | Winsock2 + 非阻塞收发原语（TCP/UDP/组播/广播）；IPC 四原语以 UDP 回环等价实现（AF_UNIX 无对应机制） |
 | pal_poller | epoll + eventfd 唤醒 | epoll + eventfd | poll + 自环 UDP 唤醒 | WSAPoll + 自环 UDP 唤醒 |
 | pal_shm | shm_open / memfd | memfd / ashmem fd 直调 | shm_open / typed_mem | 命名文件映射 |
 | pal_time | clock_gettime MONOTONIC | 同左 | 同左 | QueryPerformanceCounter |
@@ -797,8 +798,8 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
 | M3 共享内存 | ShmPlane + yyshm Pool/Provider/Attacher + Descriptor 序列化 + 同机 SHM 选路多发 | ✅ 完成 |
 | M4 发现与注册表 | ShmGlobalRegistry + 零配置同机自动建连（registry.auto_connect） + beacon v2 + 跨机无状态主题匹配自动建连 + MSG_BYE 优雅退出 | ✅ 完成 |
 | M5 RPC | RpcDispatcher + RpcResult 错误码 + 服务目录 hasService() + MSG_SVC_ADVERTISE | ✅ 完成 |
-| M5.5 中心路由 | OPT-02 router 相关配置 section + OPT-03 固定 relay 单入口扇出 + HistoryStore 内存回看 + OPT-05 yymw-router 进程（OPT-04 选举不做，§18.2） | ✅ 完成（Linux；QNX/Windows 未实机） |
-| M6 跨平台 | Android（NDK） + QNX（编译通过）+ Windows（代码就位，未实机验证） | ⚠️ 部分完成 |
+| M5.5 中心路由 | OPT-02 router 相关配置 section + OPT-03 固定 relay 单入口扇出 + HistoryStore 内存回看 + OPT-05 yymw-router 进程（OPT-04 选举不做，§18.2） | ✅ 完成（Linux；relay/history e2e Win10 实测通过；QNX 未实机，router 进程 Windows 不交付） |
+| M6 跨平台 | Android（NDK） + QNX（编译通过）+ Windows（mingw i686 交叉 + Win10 实机回归 25/29；SHM 数据面/全局注册表未移植） | ⚠️ 部分完成 |
 | M7 硬化 | 压力/故障测试、指标完善、flush/drain 语义审计 | 🔄 进行中 |
 
 ---

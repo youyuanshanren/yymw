@@ -91,7 +91,7 @@
 
 | 功能 | 实现类 | 状态 | 说明 |
 |---|---|---|---|
-| 全局注册表段 | `ShmGlobalRegistry` | ✅ | 全系统唯一 POSIX 共享内存段，定长节点槽数组 + 心跳扫描 |
+| 全局注册表段 | `ShmGlobalRegistry` | ✅ | 全系统唯一 POSIX 共享内存段，定长节点槽数组 + 心跳扫描；Windows 未启用（`open` 返回 false），同机自动建连/SHM 数据面在 Windows 不可用 |
 | 注册表槽 v2 内联 pub/sub 主题 | `ShmGlobalRegistry` | ✅ | 主题变更即时 bump `topics_version`，无需版本号协商 |
 | 零配置同机自动建连 | `CoreBackend::autoconnectScan()` | ✅ | 默认开启（`registry.auto_connect=true`）；周期扫描注册表存活节点主题集合 → TopicMatcher 匹配 → 自动建连；uuid 小者发起防互拨 |
 | 同机节点心跳与异常清理 | `ShmGlobalRegistry` | ✅ | 心跳超时（默认 3s）+ pid 存活探测 → 标记 Dead → 回收槽位 |
@@ -202,19 +202,20 @@
 
 | 模块 | Linux | Android | QNX | Windows |
 |---|---|---|---|---|
-| pal_socket（BSD socket + 非阻塞） | ✅ | ✅ | ✅ | ✅ (非阻塞) |
-| pal_poller（epoll/poll/WSAPoll） | ✅ epoll | ✅ epoll | ✅ poll | ✅ WSAPoll (源码) |
-| pal_shm（Posix/memfd/ashmem/Qnx/Win） | ✅ | ✅ | ✅ | ✅ |
+| pal_socket（BSD socket + 非阻塞） | ✅ | ✅ | ✅ | ✅ TCP/UDP/组播/广播（Winsock2） |
+| pal_socket IPC 原语（ipcBind/ipcSendto/ipcRecvfrom） | ✅ AF_UNIX | ✅ AF_UNIX | ✅ AF_UNIX | ✅ UDP 回环等价实现（`127.0.0.1:<port>` 端点，语义与 AF_UNIX SOCK_DGRAM 一致） |
+| pal_poller（epoll/poll/WSAPoll） | ✅ epoll | ✅ epoll | ✅ poll | ✅ WSAPoll |
+| pal_shm（Posix/memfd/ashmem/Qnx/Win） | ✅ | ✅ | ✅ | ✅ WinProvider |
 | pal_time（MONOTONIC） | ✅ | ✅ | ✅ | ✅ |
-| pal_netif（getifaddrs/netlink） | ✅ | ✅ | ✅ | ✅ |
-| pal_process（kill(pid,0) + starttime） | ✅ | ✅ | ✅ | ✅ |
+| pal_netif（getifaddrs/netlink/GetAdaptersAddresses） | ✅ | ✅ | ✅ | ✅ GetAdaptersAddresses + GetBestInterfaceEx |
+| pal_process（kill(pid,0) + starttime） | ✅ | ✅ | ✅ | ✅ OpenProcess + 退出码 |
 | pal_fd_pass（SCM_RIGHTS/DuplicateHandle） | ✅ | ✅ | ✅ | ✅ |
 
 跨平台编译状态：
 - **Linux x86_64**：完整编译 + 单测全绿 + 跨机实机验证通过
 - **Android arm64**：完整编译 + 单测全绿 + 板端实机验证通过
 - **QNX aarch64**：编译通过（qnx710 工具链），无可用设备运行时测试
-- **Windows**：代码就位（WSAPoll + WinProvider + ITransport Windows 适配），未实机编译验证
+- **Windows i686（mingw 交叉）**：编译 0 错 0 警 + Win10 实机回归 25/29 通过。未过的 4 项：`test_pubsub_shm_e2e` / `test_pubsub_registry_e2e` / `test_pubsub_fanout`（`ShmGlobalRegistry::open` 在 Windows 返回 false，注册表/SHM 数据面未启用，数据回退 TCP 后收 0 条）+ `test_router_chain_e2e`（路由链场景待查）。网络面（TCP/UDP/组播/发现/IPC/relay/history）全部实测通过
 
 ---
 

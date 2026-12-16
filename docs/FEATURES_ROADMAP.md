@@ -431,7 +431,18 @@ yymw-router --once --config /etc/yymw/router.json   # 前台单实例调试
 
 ### Windows 实机验证
 
-Windows 平台 Provider/Attacher/Socket/Poller 代码已就位（WSAPoll + DuplicateHandle + 命名文件映射），但尚未在真实 Windows 设备上编译运行验证。
+**已完成（2026-12）**：mingw i686 交叉编译 0 错 0 警，Win10 实机回归 25/29 通过。
+
+已落地：
+- **网络面全通**：TCP/UDP/组播/广播（Winsock2）、beacon 发现、router relay / history e2e、网卡枚举（GetAdaptersAddresses）与默认路由（GetBestInterfaceEx）。
+- **IPC**：Windows 无 AF_UNIX，pal 层以 UDP 回环等价实现（端点 `"127.0.0.1:<port>"`，`ipcBindAuto` 绑临时端口后 getsockname 回填），`IpcTransport` 上层零改动；`test_pubsub_ipc_e2e` / `test_pubsub_datagram_e2e` 实测通过。
+- **host_id**：`resolveHostId` 补注册表 `MachineGuid` 兜底（`KEY_WOW64_64KEY` 强制读 64 位视图，否则 32 位进程被 WOW64 重定向到无该值的 WOW6432Node）；此前缺失导致同机多进程 host_id 互异、router 聚合建连全部失效。
+- **测试加固**：e2e 用例 `got[]` 访问前加 `REQUIRE(size)` 守卫（mingw + Catch2 Decomposer 双次求值下越界为 0xC0000005 崩溃，Linux 下静默读脏堆）。
+
+未完成（已知缺口）：
+- **SHM 数据面 / 全局注册表**：`ShmGlobalRegistry::open` 在 Windows 返回 false，同机零拷贝与同机自动建连不可用（`test_pubsub_shm_e2e` / `test_pubsub_registry_e2e` / `test_pubsub_fanout` 失败）；后续可用文件映射（CreateFileMapping/MapViewOfFile）移植。
+- **router_chain**：`test_router_chain_e2e` 失败待查。
+- **yymw-router 进程**：首版不交付（Linux/systemd）。
 
 ---
 
@@ -459,4 +470,4 @@ Windows 平台 Provider/Attacher/Socket/Poller 代码已就位（WSAPoll + Dupli
 | relay 切换窗口重复/丢帧 | 语义复杂 | `(src,seq)` 去重；failover_grace；不承诺断连缓存 |
 | beacon 伪造/恶意节点 | 错误建连/错误 relay 选举 | ACL + `directory.hmac_key` 验签；router 控制面 allowlist |
 | beacon 验签引入 SHA256 后 CPU 开销 | 弱 CPU 节点发现吞吐下降 | 纯软件 HMAC-SHA256 约 250ns/字节；beacon 小（<1KB），影响可忽略；保留可关闭选项 |
-| Windows PAL 未实机验证 | router/directory 不可移植 | 首版不承诺 Windows router；代码用 PAL 隔离 |
+| Windows SHM 数据面未移植 | 同机零拷贝/同机自动建连不可用（数据回退 TCP） | `ShmGlobalRegistry` 用文件映射移植；网络面已实机验证（Win10 25/29） |
