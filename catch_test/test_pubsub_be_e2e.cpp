@@ -108,7 +108,8 @@ TEST_CASE( "pubsub be e2e: best-effort topic routes via datagram channel" )
     CHECK(col.wait_for(static_cast<std::size_t>(N), 3000));
     {
         std::lock_guard<std::mutex> lk(col.m);
-        CHECK(col.got.size() >= static_cast<std::size_t>(N));
+        // REQUIRE：size 不足时中止本用例，防 got[] 越界（UB，mingw 下崩溃）
+        REQUIRE(col.got.size() >= static_cast<std::size_t>(N));
         for (int i = 0; i < N; ++i) {
             CHECK(col.got[static_cast<std::size_t>(i)] == "be-" + std::to_string(i));  // 顺序+内容
             CHECK(col.transports[static_cast<std::size_t>(i)] ==

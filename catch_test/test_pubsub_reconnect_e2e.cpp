@@ -122,7 +122,8 @@ TEST_CASE( "pubsub reconnect e2e: static reconnect after peer crash" )
     CHECK(col.wait_for(static_cast<std::size_t>(N), 3000));
     {
         std::lock_guard<std::mutex> lk(col.m);
-        CHECK(col.got.size() >= static_cast<std::size_t>(N));
+        // REQUIRE：size 不足时中止本用例，防 got[] 越界（UB，mingw 下崩溃）
+        REQUIRE(col.got.size() >= static_cast<std::size_t>(N));
         for (int i = 0; i < N; ++i) {
             CHECK(col.got[static_cast<std::size_t>(i)] == "rc-" + std::to_string(i));
         }

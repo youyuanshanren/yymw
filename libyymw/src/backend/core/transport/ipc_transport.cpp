@@ -197,7 +197,10 @@ void IpcTransport::shutdown()
     }
     if ( !path.empty() )
     {
-        ::unlink( path.c_str() );  // 清理套接字文件
+#if !defined( _WIN32 )
+        ::unlink( path.c_str() );  // 清理套接字文件（Windows 端点为
+                                   // "127.0.0.1:port"，无文件可清理）
+#endif
     }
     std::lock_guard<std::mutex> lk( m_ );
     peers_.clear();

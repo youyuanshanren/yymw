@@ -115,6 +115,9 @@ TEST_CASE( "pubsub registry e2e: zero-config auto-connect via topic match" )
         CHECK(pub->publish("r1-" + std::to_string(i)));
     }
     CHECK(col.wait_for(static_cast<std::size_t>(N), 3000));
+    // 先断言数量再访问 got[]：got 为空时 operator[] 越界是 UB
+    //（mingw + Catch Decomposer 双次求值下实测 0xC0000005）
+    REQUIRE(col.got.size() >= static_cast<std::size_t>(N));
     {
         std::lock_guard<std::mutex> lk(col.m);
         for (int i = 0; i < N; ++i) {
@@ -170,6 +173,7 @@ TEST_CASE( "pubsub registry e2e: auto-reconnect after publisher crash restart" )
         CHECK(pub2->publish("r3-" + std::to_string(i)));
     }
     CHECK(wait_until([&] { return col.size() >= static_cast<std::size_t>(2 * N); }, 3000));
+    REQUIRE(col.got.size() >= static_cast<std::size_t>(2 * N));
     {
         std::lock_guard<std::mutex> lk(col.m);
         for (int i = 0; i < N; ++i) {

@@ -160,7 +160,8 @@ TEST_CASE( "pubsub shm e2e: zero-copy same-host data plane" )
     CHECK(col.wait_for(expected.size(), 5000));
     {
         std::lock_guard<std::mutex> lk(col.m);
-        CHECK(col.got.size() >= expected.size());
+        // REQUIRE：size 不足时中止本用例，防 got[] 越界（UB，mingw 下崩溃）
+        REQUIRE(col.got.size() >= expected.size());
         for (std::size_t i = 0; i < expected.size(); ++i) {
             CHECK(col.transports[i] == "shm");  // 零拷贝描述符路径
             CHECK(col.got[i] == expected[i]);   // 内容一致（含 4MB 大帧）

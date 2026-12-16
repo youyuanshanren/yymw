@@ -2606,10 +2606,10 @@ bool CoreBackend::initialize()
 
     // 同机 UDS 数据通道（DESIGN §6.2 IPC）：net.ipc_mode=="uds"（默认）时启用。
     // 必须先于 TCP 建连：HELLO 握手要通告本机 socket 路径。绑定失败 → 退回 TCP
-    // 回环。
+    // 回环。Windows 无 AF_UNIX，pal 层以 UDP 回环等价实现（端点为
+    // "127.0.0.1:<port>"），同机判定仍按 host_id，端点不跨机可达。
     if ( I.config.net.ipc_mode == "uds" )
     {
-#if !defined( _WIN32 )
         I.ipc = std::make_unique<core::IpcTransport>( I.ctx );
         I.ipc->setFrameSink( [ this ]( const std::string& node, Frame& f )
                                { pimpl_->onFrame( node, f, "ipc" ); } );
@@ -2626,7 +2626,6 @@ bool CoreBackend::initialize()
                 "core backend: ipc bind failed, local data falls back to tcp" );
             I.ipc.reset();
         }
-#endif
     }
 
     I.tcp = std::make_unique<core::TcpTransport>( I.ctx );
