@@ -25,8 +25,11 @@
 // Windows 分支的实现用到 socket/select/ioctlsocket 等，必须在文件顶部
 // 按全局作用域包含：放到下方 #else 段会落进 namespace yymw::pal 里，
 // 导致 ::socket 这类全局调用找不到声明。
+// iphlpapi：listIfaceStates（GetAdaptersAddresses）与 defaultRoute
+// （GetIfEntry2 / GetBestInterfaceEx）依赖。
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -848,9 +851,10 @@ bool defaultRoute( std::string& iface, std::string& gateway )
 }
 
 #else
-// ---- Windows：Winsock2 TCP 实现（事件循环改造配套；DESIGN §10 首版
-// select/poll 策略）。UDP/IPC/网卡枚举仍后置，返回失败。----
-// winsock2/ws2tcpip 已在上方文件头部按全局作用域包含。
+// ---- Windows：Winsock2 实现（TCP 事件循环配套 + UDP/组播/广播 +
+// 网卡枚举/默认路由 iphlpapi）。AF_UNIX IPC 无对应机制，保持桩返回失败，
+// 调用方（core_backend）检测到绑定失败后按设计回退 TCP。----
+// winsock2/ws2tcpip/iphlpapi 已在上方文件头部按全局作用域包含。
 // 注：yymw::pal 由文件上方的 namespace 打开，此处不能再重复打开，
 // 否则 Windows 分支多出两个未闭合的命名空间。
 namespace {
@@ -1229,71 +1233,478 @@ bool setTcpKeepalive( int fd, int idle_s, int intvl_s, int cnt_s )
            == 0;
 }
 
-int udpOpen( const std::string&, std::uint16_t, bool, std::uint16_t* )
+// ---- UDP（Winsock2）：与 POSIX 分支语义一一对应 ----
+
+int udpOpen( const std::string& bind_ip,
+             std::uint16_t port,
+             bool reuse,
+             std::uint16_t* actual )
 {
-    return -1;
+    if ( !ensureWinsock() )
+    {
+        return -1;
+    }
+    SOCKET s = ::socket( AF_INET, SOCK_DGRAM, 0 );
+    if ( s == INVALID_SOCKET )
+    {
+        return -1;
+    }
+    if ( reuse )
+    {
+        int on = 1;
+        ::setsockopt( s,
+                      SOL_SOCKET,
+                      SO_REUSEADDR,
+                      (const char*)&on,
+                      sizeof( on ) );
+    }
+    sockaddr_in sa;
+    if ( !fillAddrW( bind_ip, port, sa )
+         || ::bind( s, (sockaddr*)&sa, sizeof( sa ) ) != 0 )
+    {
+        ::closesocket( s );
+        return -1;
+    }
+    if ( actual )
+    {
+        sockaddr_in g;
+        int sl = sizeof( g );
+        if ( ::getsockname( s, (sockaddr*)&g, &sl ) == 0 )
+        {
+            *actual = ntohs( g.sin_port );
+        }
+    }
+    return static_cast<int>( s );
 }
 
-bool udpSendto( int,
-                 const std::string&,
-                 std::uint16_t,
-                 const void*,
-                 std::size_t )
+bool udpSendto( int fd,
+                const std::string& ip,
+                std::uint16_t port,
+                const void* buf,
+                std::size_t len )
 {
-    return false;
+    sockaddr_in sa;
+    if ( !fillAddrW( ip, port, sa ) )
+    {
+        return false;
+    }
+    int n = ::sendto( static_cast<SOCKET>( fd ),
+                      static_cast<const char*>( buf ),
+                      static_cast<int>( len ),
+                      0,
+                      (sockaddr*)&sa,
+                      sizeof( sa ) );
+    return n == static_cast<int>( len );
 }
 
-int udpRecvfrom( int, void*, std::size_t, std::string&, std::uint16_t&, int )
+int udpRecvfrom( int fd,
+                 void* buf,
+                 std::size_t buflen,
+                 std::string& ip,
+                 std::uint16_t& port,
+                 int timeout_ms )
 {
-    return -1;
+    if ( !fdSetReadable( fd, timeout_ms ) )
+    {
+        return 0;  // 超时
+    }
+    sockaddr_in sa;
+    int sl = sizeof( sa );
+    int n  = ::recvfrom( static_cast<SOCKET>( fd ),
+                         static_cast<char*>( buf ),
+                         static_cast<int>( buflen ),
+                         0,
+                         (sockaddr*)&sa,
+                         &sl );
+    if ( n < 0 )
+    {
+        const int e = ::WSAGetLastError();
+        return ( e == WSAEWOULDBLOCK || e == WSAEINTR ) ? 0 : -1;
+    }
+    ip   = ipToStringW( sa.sin_addr );
+    port = ntohs( sa.sin_port );
+    return n;
 }
 
-int udpJoinMulticast( std::uint16_t,
-                        const std::string&,
-                        const std::string&,
-                        std::uint16_t* )
+int udpJoinMulticast( std::uint16_t port,
+                      const std::string& group,
+                      const std::string& itf_ip,
+                      std::uint16_t* actual )
 {
-    return -1;
+    int fd = udpOpen( "0.0.0.0", port, true, actual );
+    if ( fd < 0 )
+    {
+        return -1;
+    }
+    int loop = 1;
+    ::setsockopt( static_cast<SOCKET>( fd ),
+                  IPPROTO_IP,
+                  IP_MULTICAST_LOOP,
+                  (const char*)&loop,
+                  sizeof( loop ) );
+    if ( !itf_ip.empty() )
+    {
+        sockaddr_in sa;
+        if ( fillAddrW( itf_ip, 0, sa ) )
+        {
+            ::setsockopt( static_cast<SOCKET>( fd ),
+                          IPPROTO_IP,
+                          IP_MULTICAST_IF,
+                          (const char*)&sa.sin_addr,
+                          sizeof( sa.sin_addr ) );
+        }
+    }
+    ip_mreq mreq;
+    std::memset( &mreq, 0, sizeof( mreq ) );
+    if ( ::inet_pton( AF_INET, group.c_str(), &mreq.imr_multiaddr ) != 1 )
+    {
+        closeFd( fd );
+        return -1;
+    }
+    if ( !itf_ip.empty()
+         && ::inet_pton( AF_INET, itf_ip.c_str(), &mreq.imr_interface ) != 1 )
+    {
+        mreq.imr_interface.s_addr = htonl( INADDR_ANY );
+    }
+    else if ( itf_ip.empty() )
+    {
+        mreq.imr_interface.s_addr = htonl( INADDR_ANY );
+    }
+    if ( ::setsockopt( static_cast<SOCKET>( fd ),
+                       IPPROTO_IP,
+                       IP_ADD_MEMBERSHIP,
+                       (const char*)&mreq,
+                       sizeof( mreq ) )
+         != 0 )
+    {
+        closeFd( fd );
+        return -1;
+    }
+    return fd;
 }
 
-bool udpSetMulticastOut( int, const std::string&, bool )
+bool udpSetMulticastOut( int fd, const std::string& itf_ip, bool loop )
 {
-    return false;
+    int l = loop ? 1 : 0;
+    ::setsockopt( static_cast<SOCKET>( fd ),
+                  IPPROTO_IP,
+                  IP_MULTICAST_LOOP,
+                  (const char*)&l,
+                  sizeof( l ) );
+    if ( !itf_ip.empty() )
+    {
+        sockaddr_in sa;
+        if ( fillAddrW( itf_ip, 0, sa ) )
+        {
+            return ::setsockopt( static_cast<SOCKET>( fd ),
+                                 IPPROTO_IP,
+                                 IP_MULTICAST_IF,
+                                 (const char*)&sa.sin_addr,
+                                 sizeof( sa.sin_addr ) )
+                   == 0;
+        }
+    }
+    return true;
 }
 
-bool udpEnableBroadcast( int )
+bool udpEnableBroadcast( int fd )
 {
-    return false;
+    int on = 1;
+    return ::setsockopt( static_cast<SOCKET>( fd ),
+                         SOL_SOCKET,
+                         SO_BROADCAST,
+                         (const char*)&on,
+                         sizeof( on ) )
+           == 0;
 }
 
-int ipcBind( const std::string& )
+// ---- IPC：Windows 无 AF_UNIX，用 UDP 回环等价实现（DESIGN §6.2 IPC）----
+// 语义与 AF_UNIX SOCK_DGRAM 一一对应：无连接、保留消息边界、recvfrom 带来源
+// 地址。地址编码复用 path 字符串通道："127.0.0.1:<port>"。绑定端口固定回环，
+// 避免通配绑定带来的跨机可达性。
+
+namespace {
+
+bool fillIpcAddrW( const std::string& path, sockaddr_in& sa )
 {
-    return -1;
+    const auto c = path.rfind( ':' );
+    if ( c == std::string::npos || c == 0 || c + 1 >= path.size() )
+    {
+        return false;
+    }
+    const std::string ip = path.substr( 0, c );
+    long pv              = std::strtol( path.c_str() + c + 1, nullptr, 10 );
+    if ( pv <= 0 || pv > 65535 )
+    {
+        return false;
+    }
+    return fillAddrW( ip, static_cast<std::uint16_t>( pv ), sa );
 }
 
-int ipcBindAuto( std::string& )
+}  // namespace
+
+int ipcBind( const std::string& path )
 {
-    return -1;
+    if ( !ensureWinsock() )
+    {
+        return -1;
+    }
+    SOCKET s = ::socket( AF_INET, SOCK_DGRAM, 0 );
+    if ( s == INVALID_SOCKET )
+    {
+        return -1;
+    }
+    sockaddr_in sa;
+    if ( !fillIpcAddrW( path, sa )
+         || ::bind( s, (sockaddr*)&sa, sizeof( sa ) ) != 0 )
+    {
+        ::closesocket( s );
+        return -1;
+    }
+    return static_cast<int>( s );
 }
 
-bool ipcSendto( int, const std::string&, const void*, std::size_t )
+int ipcBindAuto( std::string& actual_path )
 {
-    return false;
+    // 绑 127.0.0.1:0 由内核分配临时端口，getsockname 取回实际地址。
+    if ( !ensureWinsock() )
+    {
+        return -1;
+    }
+    SOCKET s = ::socket( AF_INET, SOCK_DGRAM, 0 );
+    if ( s == INVALID_SOCKET )
+    {
+        return -1;
+    }
+    sockaddr_in sa;
+    std::memset( &sa, 0, sizeof( sa ) );
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl( INADDR_LOOPBACK );
+    sa.sin_port        = 0;
+    if ( ::bind( s, (sockaddr*)&sa, sizeof( sa ) ) != 0 )
+    {
+        ::closesocket( s );
+        return -1;
+    }
+    sockaddr_in g;
+    int sl = sizeof( g );
+    if ( ::getsockname( s, (sockaddr*)&g, &sl ) != 0 )
+    {
+        ::closesocket( s );
+        return -1;
+    }
+    actual_path =
+        ipToStringW( g.sin_addr ) + ":" + std::to_string( ntohs( g.sin_port ) );
+    return static_cast<int>( s );
 }
 
-int ipcRecvfrom( int, void*, std::size_t, std::string&, int )
+bool ipcSendto( int fd,
+                const std::string& path,
+                const void* buf,
+                std::size_t len )
 {
-    return -1;
+    sockaddr_in sa;
+    if ( !fillIpcAddrW( path, sa ) )
+    {
+        return false;
+    }
+    int n = ::sendto( static_cast<SOCKET>( fd ),
+                      static_cast<const char*>( buf ),
+                      static_cast<int>( len ),
+                      0,
+                      (sockaddr*)&sa,
+                      sizeof( sa ) );
+    return n == static_cast<int>( len );
 }
 
-bool listIfaceStates( std::vector<IfaceState>& )
+int ipcRecvfrom( int fd,
+                 void* buf,
+                 std::size_t buflen,
+                 std::string& from_path,
+                 int timeout_ms )
 {
-    return false;
+    if ( !fdSetReadable( fd, timeout_ms ) )
+    {
+        return 0;  // 超时
+    }
+    sockaddr_in sa;
+    int sl = sizeof( sa );
+    int n  = ::recvfrom( static_cast<SOCKET>( fd ),
+                         static_cast<char*>( buf ),
+                         static_cast<int>( buflen ),
+                         0,
+                         (sockaddr*)&sa,
+                         &sl );
+    if ( n < 0 )
+    {
+        const int e = ::WSAGetLastError();
+        return ( e == WSAEWOULDBLOCK || e == WSAEINTR ) ? 0 : -1;
+    }
+    from_path = ipToStringW( sa.sin_addr ) + ":"
+                + std::to_string( ntohs( sa.sin_port ) );
+    return n;
 }
 
-bool defaultRoute( std::string&, std::string& )
+// ---- 网络链路状态（DESIGN LINK_MONITOR §4.1）：GetAdaptersAddresses
+// 聚合每网卡 IfOperStatus 与首个 IPv4 地址；回环为 IfType ==
+// IF_TYPE_SOFTWARE_LOOPBACK（127.0.0.1，AdminStatus 恒 IfOperStatusUp）。----
+bool listIfaceStates( std::vector<IfaceState>& out )
 {
-    return false;
+    out.clear();
+    // 首次 16KB 不够再按 ERROR_BUFFER_OVERFLOW 返回的所需大小重试一次。
+    ULONG len = 16 * 1024;
+    std::vector<BYTE> buf;
+    PIP_ADAPTER_ADDRESSES aa = nullptr;
+    for ( int attempt = 0; attempt < 2; ++attempt )
+    {
+        buf.resize( len );
+        aa = (PIP_ADAPTER_ADDRESSES)buf.data();
+        DWORD rc = ::GetAdaptersAddresses( AF_INET,
+                                           GAA_FLAG_SKIP_ANYCAST
+                                           | GAA_FLAG_SKIP_MULTICAST
+                                           | GAA_FLAG_SKIP_DNS_SERVER,
+                                           nullptr,
+                                           aa,
+                                           &len );
+        if ( rc == ERROR_SUCCESS )
+        {
+            break;
+        }
+        if ( rc != ERROR_BUFFER_OVERFLOW )
+        {
+            return false;
+        }
+    }
+    if ( aa == nullptr )
+    {
+        return false;
+    }
+    for ( PIP_ADAPTER_ADDRESSES it = aa; it != nullptr; it = it->Next )
+    {
+        if ( it->FriendlyName == nullptr )
+        {
+            continue;
+        }
+        char name[ MAX_INTERFACE_NAME_LEN + 1 ] = { 0 };
+        WideCharToMultiByte( CP_ACP,
+                             0,
+                             it->FriendlyName,
+                             -1,
+                             name,
+                             sizeof( name ) - 1,
+                             nullptr,
+                             nullptr );
+        IfaceState st;
+        st.name     = name;
+        st.up       = ( it->OperStatus == IfOperStatusUp );
+        st.running  = st.up;
+        st.loopback = ( it->IfType == IF_TYPE_SOFTWARE_LOOPBACK );
+        // 首个单播 IPv4 地址（GetAdaptersAddresses 不返回已弃用地址）。
+        for ( IP_ADAPTER_UNICAST_ADDRESS* ua = it->FirstUnicastAddress;
+              ua != nullptr;
+              ua = ua->Next )
+        {
+            const SOCKADDR* sin =
+                (ua->Address.lpSockaddr != nullptr)
+                    ? ua->Address.lpSockaddr
+                    : nullptr;
+            if ( sin == nullptr || sin->sa_family != AF_INET )
+            {
+                continue;
+            }
+            char ip[ INET_ADDRSTRLEN ] = { 0 };
+            auto* sin4 = (sockaddr_in*)sin;
+            if ( ::inet_ntop( AF_INET,
+                              &sin4->sin_addr,
+                              ip,
+                              sizeof( ip ) ) != nullptr )
+            {
+                st.ipv4 = ip;
+            }
+            break;
+        }
+        out.push_back( st );
+    }
+    return true;
+}
+
+// 默认路由：GetBestInterfaceEx(0.0.0.0) 选路 → GetIfTable 旧版接口名 +
+// GetBestInterface 同款选路；失败返回 false（调用方按"无默认路由"降级）。
+bool defaultRoute( std::string& iface, std::string& gateway )
+{
+    iface.clear();
+    gateway.clear();
+    DWORD idx = 0;
+    sockaddr_in any4;
+    std::memset( &any4, 0, sizeof( any4 ) );
+    any4.sin_family = AF_INET;
+    if ( ::GetBestInterfaceEx( (sockaddr*)&any4, &idx ) != NO_ERROR )
+    {
+        return false;
+    }
+    // 旧版接口表查名字（Vista+ 的 GetIfTable2 不在 mingw 头内）。
+    ULONG len = 64 * sizeof( MIB_IFROW );
+    std::vector<BYTE> buf;
+    PMIB_IFTABLE tbl = nullptr;
+    for ( int attempt = 0; attempt < 2; ++attempt )
+    {
+        buf.resize( len );
+        tbl = (PMIB_IFTABLE)buf.data();
+        if ( ::GetIfTable( tbl, &len, FALSE ) == NO_ERROR )
+        {
+            break;
+        }
+        len += 64 * sizeof( MIB_IFROW );
+    }
+    if ( tbl == nullptr )
+    {
+        return false;
+    }
+    for ( DWORD i = 0; i < tbl->dwNumEntries; ++i )
+    {
+        const MIB_IFROW& r = tbl->table[ i ];
+        if ( r.dwIndex != idx )
+        {
+            continue;
+        }
+        char name[ MAX_INTERFACE_NAME_LEN + 1 ] = { 0 };
+        WideCharToMultiByte( CP_ACP,
+                             0,
+                             r.wszName,
+                             -1,
+                             name,
+                             sizeof( name ) - 1,
+                             nullptr,
+                             nullptr );
+        iface = name;
+        break;
+    }
+    // 网关：接口表无此字段，按 0.0.0.0 查路由表取下一条网关（仅诊断
+    // 展示用，允许为空）。
+    MIB_IPFORWARD_TABLE2* f2 = nullptr;
+    if ( ::GetIpForwardTable2( AF_INET, &f2 ) == NO_ERROR && f2 != nullptr )
+    {
+        for ( DWORD i = 0; i < f2->NumEntries; ++i )
+        {
+            MIB_IPFORWARD_ROW2& r = f2->Table[ i ];
+            if ( r.DestinationPrefix.PrefixLength == 0 )
+            {
+                char gw[ INET_ADDRSTRLEN ] = { 0 };
+                // mingw 的 SOCKADDR_INET 无 SDK 的 si_addr 联合别名，
+                // 用 Ipv4.sin_addr 取 IPv4 网关。
+                if ( ::inet_ntop( AF_INET,
+                                  &r.NextHop.Ipv4.sin_addr,
+                                  gw,
+                                  sizeof( gw ) ) != nullptr )
+                {
+                    gateway = gw;
+                }
+                break;
+            }
+        }
+        ::FreeMibTable( f2 );
+    }
+    return !iface.empty();
 }
 #endif
 

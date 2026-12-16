@@ -13,6 +13,12 @@
 
 #include "common.h"
 
+#if defined( _WIN32 )
+// resolveHostId 的 MachineGuid 兜底依赖（注册表）
+# include <windows.h>
+# include <winreg.h>
+#endif
+
 namespace yymw {
 namespace core {
 
@@ -60,6 +66,43 @@ std::string resolveHostId( std::string configured )
     {
         return v;
     }
+#if defined( _WIN32 )
+    // Windows：注册表 MachineGuid（系统安装时生成，同机所有进程一致且重启
+    // 不变）——语义对齐 machine-id。此前缺失导致同机多进程兜底为每进程随机
+    // host_id → system_id 互异 → router 聚合建连（onDiscoveryAnnounce 的
+    // n_router 判定）全部失效。
+    {
+        HKEY hKey = nullptr;
+        // KEY_WOW64_64KEY：32 位进程在 64 位 Windows 上默认被 WOW64 重定向到
+        // WOW6432Node 视图（该视图无 MachineGuid → ERROR_FILE_NOT_FOUND）；
+        // 强制读 64 位视图。32 位 Windows 上该标志无效果，天然兼容。
+        if ( ::RegOpenKeyExA( HKEY_LOCAL_MACHINE,
+                              "SOFTWARE\\Microsoft\\Cryptography",
+                              0,
+                              KEY_READ | KEY_WOW64_64KEY,
+                              &hKey )
+             == ERROR_SUCCESS )
+        {
+            char guid[ 128 ] = { 0 };
+            DWORD len        = sizeof( guid ) - 1;
+            DWORD type       = 0;
+            if ( ::RegQueryValueExA( hKey,
+                                     "MachineGuid",
+                                     nullptr,
+                                     &type,
+                                     (BYTE*)guid,
+                                     &len )
+                 == ERROR_SUCCESS
+                 && type == REG_SZ
+                 && len > 0 )
+            {
+                ::RegCloseKey( hKey );
+                return std::string( guid );
+            }
+            ::RegCloseKey( hKey );
+        }
+    }
+#endif
     // 兜底：随机 host_id（同机不同进程将判为不同域，保守：退化为纯网络路径）
     return "host-" + Uuid::random().hex().substr( 0, 12 );
 }

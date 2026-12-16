@@ -12,8 +12,10 @@
  ************************************************************************/
 
 #pragma once
-// Windows 本轮不实现（DESIGN §10 允许后置）；pal_socket 内 TCP 部分已提供
-// Winsock2 实现（事件循环改造配套），UDP/IPC/网卡枚举仍后置。
+// Windows：TCP（Winsock2）+ UDP/组播/广播（Winsock2）+ 网卡枚举/默认路由
+// （iphlpapi：GetAdaptersAddresses / GetBestInterfaceEx）均已实现；
+// AF_UNIX IPC 在 Windows 无对应机制，以 UDP 回环（127.0.0.1）等价实现：
+// 地址编码为 "127.0.0.1:<port>"，语义与 AF_UNIX SOCK_DGRAM 一致。
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -354,7 +356,8 @@ struct IfaceState
 };
 
 /************************************************************************
- * @brief   枚举网卡状态（Linux/Android/QNX 用 getifaddrs；Windows 返回 false）
+ * @brief   枚举网卡状态（Linux/Android/QNX 用 getifaddrs；
+ *          Windows 用 GetAdaptersAddresses）
  * @param   out 回填各网卡状态快照列表
  * @return  true 表示成功；false 表示失败
  * **********************************************************************
@@ -363,7 +366,8 @@ struct IfaceState
 bool listIfaceStates( std::vector<IfaceState>& out );
 
 /************************************************************************
- * @brief   查询 IPv4 默认路由（/proc/net/route；QNX 无该文件返回 false）
+ * @brief   查询 IPv4 默认路由（Linux/Android：/proc/net/route；
+ *          Windows：GetBestInterfaceEx(0.0.0.0)；QNX 无该文件返回 false）
  * @param   iface 回填默认路由网卡名
  * @param   gateway 回填默认网关地址
  * @return  true 表示存在默认路由；false 表示无或平台不支持
@@ -373,10 +377,13 @@ bool listIfaceStates( std::vector<IfaceState>& out );
 bool defaultRoute( std::string& iface, std::string& gateway );
 
 // ---- IPC（AF_UNIX 数据报，同机可靠小消息；DESIGN §6.2）----
+// Windows 无 AF_UNIX 机制：以下 4 个函数以 UDP 回环等价实现，path 参数
+// 编码为 "127.0.0.1:<port>"（ipcBindAuto 绑定临时端口后回填实际地址）。
 
 /************************************************************************
- * @brief   绑定 AF_UNIX 数据报 socket 到指定路径
- * @param   path socket 路径，绑定前先 unlink 清理残留
+ * @brief   绑定 IPC 数据报 socket 到指定端点
+ * @param   path Linux/Android/QNX 为 AF_UNIX 路径（绑定前先 unlink 清理
+ *          残留）；Windows 为 UDP 回环地址 "127.0.0.1:<port>"
  * @return  返回 socket fd；失败返回 -1
  * **********************************************************************
  * @remarks
@@ -384,8 +391,9 @@ bool defaultRoute( std::string& iface, std::string& gateway );
 int ipcBind( const std::string& path );
 
 /************************************************************************
- * @brief   绑定到系统自动分配的抽象/临时路径
- * @param   actual_path 回填实际绑定的路径
+ * @brief   绑定到系统自动分配的端点
+ * @param   actual_path 回填实际绑定的端点（Linux/Android/QNX 为抽象/临时
+ *          路径；Windows 为 "127.0.0.1:<临时端口>"）
  * @return  返回 socket fd；失败返回 -1
  * **********************************************************************
  * @remarks
@@ -393,9 +401,9 @@ int ipcBind( const std::string& path );
 int ipcBindAuto( std::string& actual_path );
 
 /************************************************************************
- * @brief   向指定路径的 socket 发送一个数据报
+ * @brief   向指定端点发送一个数据报
  * @param   fd socket fd
- * @param   path 目标 socket 路径
+ * @param   path 目标端点（语义同 ipcBind 的 path）
  * @param   buf 待发送数据缓冲区
  * @param   len 待发送字节数
  * @return  true 表示成功；false 表示失败
@@ -412,7 +420,7 @@ bool ipcSendto( int fd,
  * @param   fd socket fd
  * @param   buf 接收缓冲区
  * @param   buflen 接收缓冲区大小
- * @param   from_path 回填发送方路径（可能为空）
+ * @param   from_path 回填发送方端点（可能为空）
  * @param   timeout_ms 超时毫秒数
  * @return  返回接收字节数；0 表示超时；-1 表示错误
  * **********************************************************************

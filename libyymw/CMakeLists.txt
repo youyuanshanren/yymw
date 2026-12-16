@@ -116,8 +116,10 @@ if(QNX)
 endif()
 
 if(WIN32)
-    # Winsock2：pal_socket/pal_poller 的 Windows 后端依赖
-    target_link_libraries(yymw PRIVATE ws2_32)
+    # Winsock2：pal_socket/pal_poller 的 Windows 后端依赖；
+    # iphlpapi：listIfaceStates（GetAdaptersAddresses）与
+    # defaultRoute（GetBestInterfaceEx/GetIfTable/GetIpForwardTable2）依赖
+    target_link_libraries(yymw PRIVATE ws2_32 iphlpapi)
 endif()
 
 # ---- 安装 ----
