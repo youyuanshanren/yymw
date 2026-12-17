@@ -24,8 +24,7 @@
 
 using namespace std::chrono_literals;
 
-static constexpr std::uint16_t kPortA = 17610;  // A（ACL 策略节点）监听
-static constexpr std::uint16_t kPortC = 17611;  // C（被 deny 的节点）监听
+static constexpr std::string_view kSeg = "yymw-test-acl-runtime";
 
 TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
 {
@@ -33,9 +32,8 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     // Part 1：发布层 + 订阅层（本地创建、远端 SUB 拒绝登记）
     // =================================================================
     yymw::Config ca = yymw::Config::createDefault();
-    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    ca.registry.segment_name = kSeg;
     ca.node_name = "acl-A";
-    ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortA);
     ca.shm.mode = yymw::ShmMode::Disabled;
     ca.acl.deny_topics = {"secret/**"};
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
@@ -44,9 +42,8 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     CHECK(A->initialize(ca));
 
     yymw::Config cb = yymw::Config::createDefault();
-    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cb.registry.segment_name = kSeg;
     cb.node_name = "acl-B";
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPortA);
     cb.shm.mode = yymw::ShmMode::Disabled;
     auto B = std::make_unique<yymw::Middleware>();
     CHECK(B->initialize(cb));
@@ -95,10 +92,8 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     // Part 2：连接层（deny 节点名 → 拒绝即关闭）
     // =================================================================
     yymw::Config cc = yymw::Config::createDefault();
-    cc.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cc.registry.segment_name = kSeg;
     cc.node_name = "evil-1";  // 命中 A 的 deny_nodes
-    cc.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortC);
-    cc.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPortA);
     cc.shm.mode = yymw::ShmMode::Disabled;
     cc.net.peer_timeout_ms = 500;
     cc.net.keepalive_ms = 100;
@@ -116,9 +111,8 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     B->shutdown();
 
     yymw::Config cd = yymw::Config::createDefault();
-    cd.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cd.registry.segment_name = kSeg;
     cd.node_name = "acl-D";
-    cd.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortA);
     cd.shm.mode = yymw::ShmMode::Disabled;
     cd.acl.deny_nodes = {"evil-*"};  // 节点名维度
     auto D = std::make_unique<yymw::Middleware>();
@@ -138,9 +132,8 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     D->shutdown();
 
     yymw::Config ce = yymw::Config::createDefault();
-    ce.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    ce.registry.segment_name = kSeg;
     ce.node_name = "acl-E";
-    ce.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPortA);
     ce.shm.mode = yymw::ShmMode::Disabled;
     ce.acl.allow_topics = {"api/**"};  // topic 白名单：名单外全部拒绝
     auto E = std::make_unique<yymw::Middleware>();
@@ -151,9 +144,8 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     CHECK(srvE != nullptr);
 
     yymw::Config cf = yymw::Config::createDefault();
-    cf.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cf.registry.segment_name = kSeg;
     cf.node_name = "acl-F";
-    cf.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPortA);
     cf.shm.mode = yymw::ShmMode::Disabled;
     auto F = std::make_unique<yymw::Middleware>();
     CHECK(F->initialize(cf));
@@ -161,7 +153,14 @@ TEST_CASE( "acl runtime: publish/subscribe/connection/rpc ACL enforcement" )
     auto cli_bad = F->createRpcClient("rpc/out-of-allow");
     CHECK(cli != nullptr);
     CHECK(cli_bad != nullptr);
-    std::this_thread::sleep_for(500ms);
+    // 等待零配置自动发现建连 + 服务通告传播
+    bool connected = false;
+    for (int i = 0; i < 500 && !connected; ++i) {
+        connected = F->stats().peers_connected > 0;
+        std::this_thread::sleep_for(10ms);
+    }
+    CHECK(connected);
+    std::this_thread::sleep_for(200ms);
 
     yymw::RpcResult r;
     CHECK(cli->call("ping", r, 2000));

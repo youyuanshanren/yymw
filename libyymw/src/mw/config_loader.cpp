@@ -907,6 +907,32 @@ void applyHistory( const Json& root, HistoryConfig& h )
     readU32( *obj, "ttl_ms", h.ttl_ms );
 }
 
+// "inproc": { enabled, workers, queue_capacity, overflow, pool_capacity, enable_frame_pool }
+// INPROC_TYPED_DESIGN §4.1 / §6.1
+void applyInproc( const Json& root, InprocConfig& p )
+{
+    const Json* obj = root.get( "inproc" );
+    if ( obj == nullptr || obj->kind != Json::Kind::Object )
+    {
+        return;
+    }
+    readBool( *obj, "enabled", p.enabled );
+    readSize( *obj, "workers", p.workers );
+    readSize( *obj, "queue_capacity", p.queue_capacity );
+    if ( readString( *obj, "overflow", p.overflow ) )
+    {
+        if ( p.overflow != "drop_oldest" && p.overflow != "drop_newest" )
+        {
+            std::fprintf( stderr,
+                          "[yymw][config] warn: inproc.overflow 非法值，已回退 "
+                          "drop_oldest\n" );
+            p.overflow = "drop_oldest";
+        }
+    }
+    readSize( *obj, "pool_capacity", p.pool_capacity );
+    readBool( *obj, "enable_frame_pool", p.enable_frame_pool );
+}
+
 bool applyRoot( const Json& root, Config& cfg, std::string* err )
 {
     if ( root.kind != Json::Kind::Object )
@@ -1024,6 +1050,7 @@ bool applyRoot( const Json& root, Config& cfg, std::string* err )
     applyRelay( root, cfg.relay );
     applyRouter( root, cfg.router );
     applyHistory( root, cfg.history );
+    applyInproc( root, cfg.inproc );
     return true;
 }
 

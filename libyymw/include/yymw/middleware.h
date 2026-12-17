@@ -24,6 +24,8 @@
 #include "yymw/global_registry.h"
 #include "yymw/stats.h"
 #include "yymw/subscriber.h"
+#include "yymw/typed_bus.h"
+#include "yymw/typed_publisher.h"
 #include "yyshm/protocol.h"
 
 namespace yymw {
@@ -208,6 +210,126 @@ public:
         Subscriber::LegacyHandler handler,
         const std::string& connect_endpoint = {} );
 
+    // ------------------------------------------------------------------
+    // 进程内类型化消息总线（INPROC_TYPED_DESIGN）
+    // ------------------------------------------------------------------
+
+    /************************************************************************
+     * @brief   获取本 Middleware 的进程内类型化总线（可显式共享）
+     * @return  已启用时返回 LocalBus；inproc.enabled=false 时返回 nullptr
+     * **********************************************************************
+     * @remarks
+     * 不依赖网络初始化成功；首次访问时按当前 Config.inproc 懒创建。
+     ************************************************************************/
+    [[nodiscard]] std::shared_ptr<LocalBus> localBus() const;
+
+    /************************************************************************
+     * @brief   创建类型化发布者：本地共享指针发布 + 按需编码走后端
+     ************************************************************************/
+    template <class T, class Codec = NoCodec<T>>
+    [[nodiscard]] std::unique_ptr<TypedPublisher<T, Codec>>
+    createTypedPublisher( const std::string& topic, Codec codec = {} )
+    {
+        TypedPublisherContext ctx = makeTypedPublisherContext( topic, true );
+        if ( !ctx.bus )
+        {
+            return nullptr;
+        }
+        return std::unique_ptr<TypedPublisher<T, Codec>>(
+            new TypedPublisher<T, Codec>(
+                std::move( ctx ), topic, std::move( codec ) ) );
+    }
+
+    /************************************************************************
+     * @brief   创建仅本地类型化发布者（不触达后端，不要求 codec）
+     ************************************************************************/
+    template <class T>
+    [[nodiscard]] std::unique_ptr<TypedPublisher<T, NoCodec<T>>>
+    createLocalPublisher( const std::string& topic )
+    {
+        TypedPublisherContext ctx = makeTypedPublisherContext( topic, false );
+        if ( !ctx.bus )
+        {
+            return nullptr;
+        }
+        return std::unique_ptr<TypedPublisher<T, NoCodec<T>>>(
+            new TypedPublisher<T, NoCodec<T>>(
+                std::move( ctx ), topic, NoCodec<T> {} ) );
+    }
+
+    /************************************************************************
+     * @brief   类型化订阅，返回 RAII 句柄；默认仅本地源
+     ************************************************************************/
+    template <class T>
+    [[nodiscard]] TypedSubscription<T> subscribe(
+        const std::string& pattern,
+        std::function<void( std::shared_ptr<const T> )> handler )
+    {
+        auto bus = localBus();
+        if ( !bus )
+        {
+            return {};
+        }
+        return bus->subscribe<T>( pattern, std::move( handler ) );
+    }
+
+    /************************************************************************
+     * @brief   类型化订阅（回调可获取实际发布 topic）
+     ************************************************************************/
+    template <class T>
+    [[nodiscard]] TypedSubscription<T> subscribe(
+        const std::string& pattern,
+        std::function<void( std::shared_ptr<const T>, const std::string& )>
+            handler )
+    {
+        auto bus = localBus();
+        if ( !bus )
+        {
+            return {};
+        }
+        return bus->subscribe<T>( pattern, std::move( handler ) );
+    }
+
+    /************************************************************************
+     * @brief   类型化订阅（指定源与远端解码器）
+     * @remarks
+     * Local 注册 LocalBus；Remote 注册 remote-only 后端代理并 decode 后
+     * 汇入同一订阅 strand；All 为两者叠加。
+     ************************************************************************/
+    template <class T, class Codec>
+    [[nodiscard]] TypedSubscription<T> subscribe(
+        const std::string& pattern,
+        std::function<void( std::shared_ptr<const T> )> handler,
+        SourceMask sources,
+        Codec codec );
+
+    /************************************************************************
+     * @brief   从帧池取可写对象（发布后由帧池/引用计数管理归还）
+     ************************************************************************/
+    template <class T, class... Args>
+    [[nodiscard]] std::shared_ptr<T> acquire( Args&&... args )
+    {
+        auto bus = localBus();
+        if ( !bus )
+        {
+            return std::make_shared<T>( std::forward<Args>( args )... );
+        }
+        return bus->acquire<T>( std::forward<Args>( args )... );
+    }
+
+    /************************************************************************
+     * @brief   就地构造并发布（走默认 LocalBus 帧池）
+     ************************************************************************/
+    template <class T, class... Args>
+    void emplace( const std::string& topic, Args&&... args )
+    {
+        auto bus = localBus();
+        if ( bus )
+        {
+            bus->emplace<T>( topic, std::forward<Args>( args )... );
+        }
+    }
+
     /************************************************************************
      * @brief   创建并返回一个 RPC 服务端
      * @param   service 服务名
@@ -328,7 +450,91 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> pimpl_;
+
+    TypedPublisherContext makeTypedPublisherContext( const std::string& topic,
+                                                     bool allow_byte );
+    std::shared_ptr<void> startRemoteTypedBridge(
+        const std::string& pattern,
+        std::function<void( const Message& )> on_message );
 };
+
+template <class T, class Codec>
+TypedSubscription<T> Middleware::subscribe(
+    const std::string& pattern,
+    std::function<void( std::shared_ptr<const T> )> handler,
+    SourceMask sources,
+    Codec codec )
+{
+    if ( !bus_detail::isValidSubPattern( pattern ) )
+    {
+        return {};
+    }
+    auto bus = localBus();
+    if ( !bus )
+    {
+        return {};
+    }
+    const bool want_local  = hasSource( sources, SourceMask::Local );
+    const bool want_remote = hasSource( sources, SourceMask::Remote );
+
+    TypedSubscription<T> sub;
+    if ( want_local )
+    {
+        sub = bus->subscribe<T>( pattern, handler );
+    }
+    else
+    {
+        sub = bus->createSink<T>( handler );
+    }
+    if ( !sub )
+    {
+        return {};
+    }
+    if ( !want_remote )
+    {
+        return sub;
+    }
+
+    auto impl       = sub.impl_;
+    auto weak_state = sub.state_;
+    auto bridge     = startRemoteTypedBridge(
+        pattern,
+        [ impl, weak_state, bus, pattern, codec = std::move( codec ) ](
+            const Message& m ) mutable
+        {
+            T out {};
+            bool ok = false;
+            if constexpr ( typed_detail::has_decode<Codec, T>::value )
+            {
+                ok = static_cast<bool>( codec.decode( m, out ) );
+            }
+            if ( !ok )
+            {
+                bus->noteDecodeFailure();
+                return;
+            }
+            auto ptr = std::shared_ptr<const T>(
+                std::make_shared<T>( std::move( out ) ) );
+            bus_detail::feedExternal(
+                weak_state,
+                impl,
+                m.topic().empty() ? pattern : m.topic(),
+                std::type_index( typeid( T ) ),
+                std::shared_ptr<const void>( ptr ) );
+        } );
+    if ( !bridge )
+    {
+        // 网络未初始化时仅保留本地源；Remote-only 或已初始化但注册失败则失效
+        if ( !want_local || isInitialized() )
+        {
+            sub.reset();
+            return {};
+        }
+        return sub;
+    }
+    sub.auxiliary_ = std::move( bridge );
+    return sub;
+}
 
 /************************************************************************
  * @brief   按名称管理 Middleware 实例

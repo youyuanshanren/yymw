@@ -24,6 +24,7 @@
 | G11 | 大帧自动拆包 / 组包，对业务透明 | ✅ 已达成 | §5.6 |
 | G12 | 全系统唯一共享内存全局注册表：节点信息、订阅/发布主题登记、快速握手、异常清理 | ✅ 已达成 | §9.2 |
 | G13 | 白名单 / 黑名单（节点名、IP、topic 三个维度） | ✅ 已达成 | §12 |
+| G14 | 进程内类型化 pub/sub：`std::shared_ptr<const T>` 零拷贝扇出，同系统大数据 SHM 单份共享，按订阅者组合分发 | ✅ 已达成（Phase 1 + Phase 2 核心） | §5.7、`INPROC_TYPED_DESIGN.md` |
 
 ### 1.2 非目标（明确不做，避免过度设计）
 
@@ -84,16 +85,19 @@
 | `export.h` | `YYMW_API` 宏 | 导出符号，跨平台 dll/so |
 | `platform.h` | 平台宏 | `YYMW_LINUX / YYMW_ANDROID / YYMW_QNX / YYMW_WINDOWS` |
 | `types.h` | `Reliability`、`TransportKind`、`HistoryKind`、`ShmMode` 等 | 枚举与类型定义 |
-| `config.h` | `Config`、`ShmConfig`、`DiscoveryConfig`、`ChunkedConfig`、`QosConfig`、`AclConfig`、`NetConfig`、`RegistryConfig` | 集中配置结构 |
+| `config.h` | `Config`、`ShmConfig`、`DiscoveryConfig`、`ChunkedConfig`、`QosConfig`、`AclConfig`、`NetConfig`、`RegistryConfig`、`InprocConfig` | 集中配置结构 |
 | `message.h` | `Message` | 统一消息视图（拷贝/SHM 零拷贝） |
-| `shm_buffer.h` | `ShmBuffer` | 可写缓冲借出/归还 |
+| `shm_buffer.h` | `ShmBuffer`、`shmBufferView()` | 可写缓冲借出/归还；从 SHM `Message` 构造只读零拷贝视图 |
 | `publisher.h` | `Publisher` | 发布者入口 |
 | `subscriber.h` | `Subscriber` | 订阅者入口 |
+| `typed_bus.h` | `LocalBus`、`TypedSubscription<T>`、`SourceMask`、`LocalBusStats` | 进程内类型化消息总线（共享指针扇出、通配符、strand、有界队列、帧池） |
+| `typed_publisher.h` | `TypedPublisher<T, Codec>`、`NoCodec<T>`、`TrivialCodec<T>`、`DeliveryMode` | 类型化发布与按订阅者组合分发（LocalShared / RemoteOnly / ShmFanout） |
+| `frame_pool.h` | `FramePool<T>`、`PoolCore` | 按类型对象复用池（`acquire/emplace`） |
 | `rpc_client.h` | `RpcClient` | RPC 客户端 |
 | `rpc_server.h` | `RpcServer` | RPC 服务端 |
 | `rpc_result.h` | `RpcResult`、`RpcStatus` | RPC 返回值（带结构化错误码） |
-| `backend.h` | `IBackendManager`、`IPublisherBackend`、`ISubscriberBackend`、`IRpcClientBackend`、`IRpcServerBackend`、`PeerInfo` | 后端扩展接口；默认实现为自研 CoreBackend |
-| `middleware.h` | `Middleware` | 节点生命周期、pub/sub/RPC 创建入口、发现启停 |
+| `backend.h` | `IBackendManager`、`IPublisherBackend`、`ISubscriberBackend`、`IRpcClientBackend`、`IRpcServerBackend`、`PeerInfo`、`ByteInterest` | 后端扩展接口；默认实现为自研 CoreBackend；`byteInterest/createRemoteSubscriber/shareShm` 为带默认实现的可选扩展 |
+| `middleware.h` | `Middleware` | 节点生命周期、pub/sub/RPC/类型化 pub/sub 创建入口、发现启停 |
 | `config_loader.h` | JSON 加载 | 内置 JSON 解析与合并 |
 | `endpoint.h` | `Endpoint` | 端点解析：`tcp/ip:port`、`udp/...`、`mcast/group:port@if=eth0`、`shm/domain`、`ipc//tmp/xx.sock` |
 | `qos.h` | `QosConfig` | reliability、history、depth、deadline_ms、priority、lifespan_ms |
@@ -169,6 +173,14 @@
 - 保留 `data/size/is_shm/sender/descriptor/segment/msg_id/valid`。
 - 扩展：`topic()`（实际主题名，通配符订阅时尤为重要）、`transport()`（实际到达通道，诊断用）。
 - 语义：**Message 是值语义的句柄**，拷贝共享底层缓冲；shm 消息底层段/slot 在最后一个引用释放时归还（引用计数见 §7.4）。
+
+### 4.6 进程内类型化 API（INPROC_TYPED_DESIGN）
+
+- `Middleware::localBus()` 返回本 Middleware 的 `LocalBus`（懒创建，受 `Config.inproc.enabled` 控制）。
+- `Middleware::createTypedPublisher<T, Codec>(topic, codec)` / `createLocalPublisher<T>(topic)`：返回 `TypedPublisher`；后者不触达后端。
+- `Middleware::subscribe<T>(pattern, handler[, sources, codec])`：返回 RAII `TypedSubscription<T>`；支持 `SourceMask::Local/Remote/All`。
+- `Middleware::acquire<T>(args...)` / `emplace<T>(topic, args...)`：经 LocalBus 帧池取可写对象或就地发布。
+- `TypedPublisher` 回调载荷统一为 `std::shared_ptr<const T>`；SHM 主表示下 `T` 持有 `ShmBuffer` 视图，详见 §5.7 与 `docs/INPROC_TYPED_DESIGN.md`。
 
 ---
 
@@ -247,6 +259,22 @@
 - 重组：按 `(source_node, frame_id)` 聚合，位图记录已到块；收齐 → 校验 → 一次性回调。
 - **必须有的防御**：重组超时淘汰半帧；每订阅者重组内存上限；`chunk_count` 上限校验。
 - Reliable 通道（TCP）不分块：流式写大帧 + 长度前缀即可。
+
+### 5.7 进程内类型化消息总线（inproc）
+
+> 完整设计与取舍见 `docs/INPROC_TYPED_DESIGN.md`（§14 为当前落地记录）。
+
+- **层次位置**：`LocalBus` / `TypedPublisher` 位于 mw 层，独立于传输后端；默认每个 `Middleware` 懒创建一份 `LocalBus`，本地类型 API 不要求网络初始化成功；`inproc.enabled=false` 时返回空句柄/nullptr。
+- **本地类型订阅**：载荷为 `std::shared_ptr<const T>`，按 topic + yymw 通配符路由，同一对象引用计数零拷贝扇出给本进程多个线程订阅者；每订阅独立 strand（串行 FIFO）、有界队列（`drop_oldest`/`drop_newest`）、回调异常隔离；所有 API 线程安全、可重入。
+- **分发计划**：发布时查询本地类型订阅数与后端 `ByteInterest`（本机 byte / 同机 SHM 对端 / 同机拷贝对端 / 跨 host / router 下游），选择：
+  - `ShmFanout`：同系统存在 `kCapShm` 且已声明订阅的对端 + Codec `kShmCapable` + `borrow` 实际返回 SHM 时，payload 只写入一片 SHM；本进程类型订阅者收到指向同一片 SHM 的只读 `shared_ptr<const T>`（`shmBufferView` 零拷贝视图，引用计数挂 `SegmentPtr`）；远端走 SHM 描述符/UDS/TCP 回退；
+  - `LocalShared`：不需要 SHM 时默认共享智能指针；存在字节/远端兴趣时经 `Codec::encode` 只编码一次后复用 `Publisher`（保留自动分块）发送；
+  - `RemoteOnly`：无本类型订阅者时直接从输入编码一次发送，不构造本地共享对象。
+- **Codec 约定**：字节接口 `encode(const T&, std::vector<uint8_t>&)`、可选 `decode(const Message&, T&)`；SHM 能力声明 `static constexpr bool kShmCapable = true` 并提供 `shmSize(const T&)`、`encodeShm(const T&, void*, size_t)`；`TrivialCodec<T>` 仅限 trivially copyable。
+- **远端类型订阅**：`SourceMask::Remote/All` 在后端注册 remote-only 代理（跳过本机发布回环），复用 `Subscriber` 分块重组 + `Codec::decode` 后汇入同一订阅 strand，避免本机双投。
+- **ACL**：`LocalBus` 路径不接 ACL 引擎，进程内免检；既有字节路径与远端类型订阅代理仍按 `Config.acl` 校验。
+- **帧池**：`FramePool<T>`（简化 `shared_ptr<T>` 形态）支持 `acquire/emplace/poolStats`；`Frame<T>`/`FrameBox` 零分配句柄为后续项。
+- **测试**：`catch_test/test_inproc_bus.cpp` 覆盖本地类型扇出/通配符/FIFO/溢出/重入/异常/帧池、typed+byte 共存单次编码、跨 TCP 远端类型订阅、同机 SHM Fanout 本地视图共享。
 
 ---
 
@@ -613,6 +641,14 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
     "max_bytes_per_topic": 67108864,
     "depth": 64,
     "ttl_ms": 60000
+  },
+  "inproc": {
+    "enabled": true,
+    "workers": 1,
+    "queue_capacity": 1024,
+    "overflow": "drop_oldest",
+    "pool_capacity": 0,
+    "enable_frame_pool": true
   }
 }
 ```
@@ -623,6 +659,7 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
 
 - 三个维度：**节点名**（通配符）、**IP/CIDR**、**topic**（通配符），各有 allow/deny。
 - 判定顺序：**deny 优先于 allow**；allow 列表非空时默认拒绝不在名单内者，为空则默认放行。
+- 节点名来源与唯一性：取 `node.name`（`cfg.node_name`）；未配置时自动生成 `"node-" + uuid 前 8 位 hex`（`NodeContext::init`）。节点名经 HELLO/beacon **自报、无认证**，节点名维度校验防误入不防冒充；真正的连接身份是每进程唯一的 `uuid_hex`（未配置即随机生成），`by_node_` 表、去重、注册表均以其为键。节点名撞名无检测——同机多进程显式配置同名时连接管理不受影响（按 UUID 区分），但 ACL 会按名字误放行/误拒绝。因此节点名维度的白名单需**部署前静态规划**（推荐角色前缀 + 通配，如 `camera-*`），机器级隔离优先用 IP/CIDR 维度（来源地址不可伪造）。
 - 生效点：
   1. 发现层：beacon 来源节点名不匹配 allow/deny 直接忽略；
   2. 连接层：accept 后按来源 IP 校验，拒绝即关闭；
@@ -630,6 +667,7 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
   4. 发布层：本机发布前校验 topic 允许发布；
   5. RPC：service 名按 topic 规则校验。
 - 同机 SHM 路径同样过 ACL（节点名 + topic 维）。
+- 进程内类型化路径（`LocalBus`）不接 ACL 引擎（进程内免检）；远端类型订阅代理注册到后端时仍按既有订阅 ACL 校验。
 
 ---
 
@@ -705,8 +743,11 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
 
 | 类 | 头文件 | 职责 |
 |---|---|---|
-| `Middleware` | middleware.h | 节点生命周期、pub/sub/RPC 创建入口、发现启停 |
+| `Middleware` | middleware.h | 节点生命周期、pub/sub/RPC/类型化 pub/sub 创建入口、发现启停 |
 | `Publisher` / `Subscriber` | publisher.h / subscriber.h | 发布订阅入口 |
+| `LocalBus` / `TypedSubscription<T>` / `TypedPublisher<T, Codec>` | typed_bus.h / typed_publisher.h | 进程内类型化总线、订阅句柄与类型化发布者 |
+| `FramePool<T>` / `PoolCore` | frame_pool.h | 按类型对象复用池 |
+| `NoCodec<T>` / `TrivialCodec<T>` / `SourceMask` / `DeliveryMode` | typed_publisher.h / typed_bus.h | Codec 标记与分发/来源枚举 |
 | `RpcClient` / `RpcServer` / `RpcResult` | rpc_client.h / rpc_server.h / rpc_result.h | RPC |
 | `Message` | message.h | 统一消息视图（拷贝/SHM 零拷贝） |
 | `ShmBuffer` | shm_buffer.h | 可写缓冲借出/归还 |
@@ -766,6 +807,7 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
 | | QoS 丢帧与 deadline | `test_qos.cpp` |
 | | 错误码 | `test_error_code.cpp` |
 | | TopicStats | `test_topic_stats.cpp` |
+| | 进程内类型化总线（通配符/类型不匹配/FIFO/重入/溢出/异常/生命周期/帧池）、配置解析、typed+byte 共存、远端类型订阅、SHM Fanout | `test_inproc_bus.cpp` |
 | 本机 e2e | SHM 精确送达与计数归零 | `test_pubsub_shm_e2e.cpp` |
 | | IPC 同机 pub/sub | `test_pubsub_ipc_e2e.cpp` |
 | | TCP pub/sub | `test_pubsub_tcp_e2e.cpp` |
@@ -799,8 +841,9 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
 | M4 发现与注册表 | ShmGlobalRegistry + 零配置同机自动建连（registry.auto_connect） + beacon v2 + 跨机无状态主题匹配自动建连 + MSG_BYE 优雅退出 | ✅ 完成 |
 | M5 RPC | RpcDispatcher + RpcResult 错误码 + 服务目录 hasService() + MSG_SVC_ADVERTISE | ✅ 完成 |
 | M5.5 中心路由 | OPT-02 router 相关配置 section + OPT-03 固定 relay 单入口扇出 + HistoryStore 内存回看 + OPT-05 yymw-router 进程（OPT-04 选举不做，§18.2） | ✅ 完成（Linux；relay/history e2e Win10 实测通过；QNX 未实机，router 进程 Windows 不交付） |
-| M6 跨平台 | Android（NDK） + QNX（编译通过）+ Windows（mingw i686 交叉 + Win10 实机回归 25/29；SHM 数据面/全局注册表未移植） | ⚠️ 部分完成 |
+| M6 跨平台 | Android（NDK） + QNX（编译通过）+ Windows（mingw x86_64 交叉 + **Win10 实机回归 31/31 全绿**；SHM 数据面/全局注册表已移植 `CreateFileMappingA` 命名映射） | ✅ 完成 |
 | M7 硬化 | 压力/故障测试、指标完善、flush/drain 语义审计 | 🔄 进行中 |
+| M8 进程内类型化总线 | `InprocConfig` + `LocalBus` / `TypedSubscription` / `TypedPublisher` / `FramePool` / Codec 接口；`ByteInterest` / remote-only / `shareShm` 后端扩展；`ShmFanout` 本地 SHM 视图共享；`test_inproc_bus` | ✅ 完成（Phase 1 + Phase 2 核心；`Frame<T>`、`DeliveryPlan` 缓存、§13 auth key 延后） |
 
 ---
 
@@ -808,6 +851,7 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
 
 | 日期 | 内容 | 验证 |
 |---|---|---|
+| 2026-12-17 | **进程内类型化消息总线落地（INPROC_TYPED_DESIGN Phase 1 + Phase 2 核心）**：新增 `typed_bus.h`（`LocalBus`/`TypedSubscription`/`SourceMask`/`LocalBusStats`）、`typed_publisher.h`（`TypedPublisher`/`NoCodec`/`TrivialCodec`/`DeliveryMode`）、`frame_pool.h`；`InprocConfig` 与 JSON `inproc` section；`Middleware` 新增 `localBus/createTypedPublisher/createLocalPublisher/subscribe<T>/acquire/emplace`；后端新增 `ByteInterest/byteInterest/createRemoteSubscriber/shareShm` 与 `LocalSub.remote_only`；`shmBufferView` 支持 SHM 零拷贝视图；`ShmFanout` 下本进程类型订阅者与同机远端共享同一片 SHM | `test_inproc_bus` 9 用例 188 断言全绿；回归 `test_config_ext`、`test_pubsub_tcp_e2e` 通过 |
 | 2026-12-11 | **中心路由节点 yymw-router 落地（§18 全量）**：beacon/HELLO 尾字段扩展 system_id + 能力位 kCapRouter/Relay/Directory（向后兼容）；配置新增 node_role/relay/router/history section；CoreBackend 固定 relay：单入口收敛（subSuppressedFor）、聚合订阅上转、onIngestData 扇出（大帧 SHM 描述符/小帧拷贝，修复了小帧误用 SHM slot 的复用竞态）；HistoryStore 内存环形 + QueryHistory/ListBacklog 二进制 RPC；apps/yymw-router 进程 + router_video_demo。修复两处建连竞态：①业务节点对同系统 router 改为无条件拨号（原 uuid 裁决下“纯 subscriber 对端算不出兴趣”会双方都不拨号，e2e 随机死锁）；②router 首见时对已直连的异系统 publisher 补发 UNSUB 撤回（DESIGN §18.2） | ctest 31 项 ×3 轮 -j4 全绿；两个 router e2e 连续 16 轮稳定通过 |
 | 2026-12-10 | **TcpTransport 线程模型改造为单事件循环**（线程数 O(n)→O(1)）：PAL 新增统一 Poller（epoll / poll 双后端，WSAPoll 源码级补齐未编译验证）；sendFrame 改非阻塞 + 两级输出缓冲（pend_buf/out_buf + 高水位判死）；connect 改非阻塞 + EPOLLOUT 完成检测；keepalive/拨号退避/判死合并为事件循环 + 定时器小顶堆（`timer_heap.h`）；跨线程关闭/重拨请求经 LoopOp 队列串行化。修复两处缺陷：accept 出的 socket 不继承 `O_NONBLOCK`；`decodeFrame` 的 `consumed` 为覆盖语义，连续消费须逐帧 `erase`。 | PC (Linux x64) ctest 全绿；Android 板端单测全绿；跨机四场景全 PASS（comm_demo / big_frame_demo / fanout_demo / reconnect_demo）。 |
 | 2026-12-xx | **MSG_BYE 优雅退出**：进程主动退出时向已连接对端发 MSG_BYE，对端据此标记 reason="bye" 优雅清理，不计异常掉线指标 | TcpTransport 中 MSG_BYE 处理分支；reconnect_demo 正常退出对端优雅感知 |
@@ -893,7 +937,7 @@ CLI：`yymw-router --config <json>`（daemon）；`--stats --config <json>`（�
 
 ```json
 {
-  "node_name": "yymw-router",
+  "node": { "name": "yymw-router" },
   "net": { "tcp_listen": "0.0.0.0:7447" },
   "node_role": { "router": true },
   "router": { "enabled": true, "advertise": true,
@@ -910,7 +954,7 @@ CLI：`yymw-router --config <json>`（daemon）；`--stats --config <json>`（�
 
 ```json
 {
-  "node_name": "yymw-router",
+  "node": { "name": "yymw-router" },
   "net": { "tcp_listen": "0.0.0.0:7447" },
   "node_role": { "router": true, "system_id": "dev-b" },
   "discovery": { "scope": "local" },

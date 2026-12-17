@@ -13,10 +13,12 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "yymw/config.h"
 #include "yymw/error_code.h"
@@ -92,6 +94,31 @@ struct YYMW_API PeerEventInfo
 
 using PeerEventCallback =
     std::function<void( PeerEventKind, const PeerEventInfo& )>;
+
+/************************************************************************
+ * @brief   订阅/对端字节兴趣快照（按 topic 精确查询）
+ * @date    2026-12-17
+ * **********************************************************************
+ * @remarks
+ * 供 TypedPublisher 在编码/拷贝之前选择主数据表示（LocalShared /
+ * RemoteOnly / ShmFanout，INPROC_TYPED_DESIGN §3.6）。自定义后端未实现
+ * 时默认保守返回“存在本机字节兴趣”，保证既有发送路径不被跳过。
+ ************************************************************************/
+struct YYMW_API ByteInterest
+{
+    bool local_byte = false;              ///< 本机字节订阅者存在
+    std::size_t same_host_shm_peers = 0;  ///< 同机 kCapShm 且匹配订阅的对端数
+    std::size_t same_host_copy_peers = 0; ///< 同机仅需字节拷贝的匹配订阅数
+    std::size_t remote_peers = 0;         ///< 跨 host 匹配订阅对端数
+    bool relay_downstream = false;        ///< router/relay 下游聚合兴趣
+
+    [[nodiscard]] bool hasAny() const
+    {
+        return local_byte || same_host_shm_peers != 0
+               || same_host_copy_peers != 0 || remote_peers != 0
+               || relay_downstream;
+    }
+};
 
 /************************************************************************
  * @brief   后端管理器接口 — 生命周期与组件工厂
@@ -307,6 +334,53 @@ public:
     // ------------------------------------------------------------------
     // 扩展能力（DESIGN §4.1；默认不支持，自研后端实现）
     // ------------------------------------------------------------------
+
+    /************************************************************************
+     * @brief   按 topic 查询字节侧订阅/对端兴趣快照（可选能力）
+     * @param   topic 精确主题名
+     * @return  兴趣快照；默认保守返回 local_byte=true
+     * **********************************************************************
+     * @remarks
+     * 自研 core 后端按本机订阅、同机 SHM/拷贝对端与跨设备对端拆分返回。
+     ************************************************************************/
+    [[nodiscard]] virtual ByteInterest byteInterest(
+        const std::string& topic )
+    {
+        (void)topic;
+        return ByteInterest { true, 0, 0, 0, false };
+    }
+
+    /************************************************************************
+     * @brief   创建仅接收远端来源的订阅者后端（跳过本机发布回环）
+     * @param   topic 订阅主题表达式
+     * @param   handler 收到消息时的回调
+     * @return  订阅者后端；默认退化为 createSubscriber(topic, handler)
+     * **********************************************************************
+     * @remarks
+     * 供类型化订阅 SourceMask 含 Remote 时使用，避免本机类型化发布经后端
+     * 回环重复投递到同一条订阅。
+     ************************************************************************/
+    virtual std::unique_ptr<ISubscriberBackend> createRemoteSubscriber(
+        const std::string& topic,
+        Subscriber::MessageHandler handler )
+    {
+        return createSubscriber( topic, std::move( handler ) );
+    }
+
+    /************************************************************************
+     * @brief   为已分配的 SHM 缓冲区创建只读 Message 视图（可选能力）
+     * @param   buffer 已分配/已写入的 ShmBuffer
+     * @return  指向同一底层 SHM 段的 Message；默认/不支持时返回无效消息
+     * **********************************************************************
+     * @remarks
+     * 供 TypedPublisher 在 ShmFanout 模式下让本进程类型订阅者共享同一片
+     * SHM（不二次拷贝 payload）；引用计数由 Message 持有的 SegmentPtr 维系。
+     ************************************************************************/
+    virtual Message shareShm( const ShmBuffer& buffer )
+    {
+        (void)buffer;
+        return Message::makeInvalid();
+    }
 
     /************************************************************************
      * @brief   排空可靠发送队列中待发送的消息

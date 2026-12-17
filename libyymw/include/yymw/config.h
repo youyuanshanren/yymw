@@ -346,6 +346,34 @@ struct YYMW_API HistoryConfig
 };
 
 /************************************************************************
+ * @brief   进程内类型化消息总线配置（INPROC_TYPED_DESIGN §4.1）
+ * @date    2026-12-17
+ * **********************************************************************
+ * @remarks
+ * 本地类型总线（LocalBus）独立于传输后端运行，可单独使用。
+ ************************************************************************/
+struct YYMW_API InprocConfig
+{
+    /// 本地类型化总线总开关
+    bool enabled = true;
+
+    /// 回调工作线程数（0 按 1 处理）
+    std::size_t workers = 1;
+
+    /// 每订阅待处理消息上限（0 按 1 处理）
+    std::size_t queue_capacity = 1024;
+
+    /// 队列满策略："drop_oldest" | "drop_newest"（不提供 block）
+    std::string overflow = "drop_oldest";
+
+    /// 每类型帧池槽位上限；0 自动取 queue_capacity / 4
+    std::size_t pool_capacity = 0;
+
+    /// 是否启用帧池；false 时 acquire/emplace 回退 make_shared
+    bool enable_frame_pool = true;
+};
+
+/************************************************************************
  * @brief   通用配置
  * @date    2026-12-07
  * **********************************************************************
@@ -406,7 +434,10 @@ struct YYMW_API Config
     RouterConfig router;
     HistoryConfig history;
 
-    /// 本节点名称（发现通告 / ACL 节点名维度）；空 = 进程名
+    /// 进程内类型化消息总线（INPROC_TYPED_DESIGN §4.1）
+    InprocConfig inproc;
+
+    /// 本节点名称（发现通告 / ACL 节点名维度）；空 = 自动生成 "node-" + uuid 前 8 位 hex
     std::string node_name;
 
     /************************************************************************
@@ -414,7 +445,8 @@ struct YYMW_API Config
      * @return  返回默认配置的 Config 对象
      * **********************************************************************
      * @remarks
-     * node_name 为空时表示使用进程名作为节点名称
+     * node_name 为空时自动生成 "node-" + uuid 前 8 位 hex（见
+     * NodeContext::init；uuid 未配置时亦为每进程随机生成）
      ************************************************************************/
     static Config createDefault() { return {}; }
 };

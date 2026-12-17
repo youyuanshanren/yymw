@@ -23,25 +23,153 @@ target_link_libraries(my_app PRIVATE yymw::yymw)
 #include <yymw/middleware.h>
 
 int main() {
-    yymw::Config cfg = yymw::Config::create_default();
+    yymw::Config cfg = yymw::Config::createDefault();
     cfg.listen_endpoint = "tcp/0.0.0.0:7447";
 
-    auto& mw = yymw::MiddlewareFactory::get_or_create("demo");
+    auto& mw = yymw::MiddlewareFactory::getOrCreate("demo");
     if (!mw.initialize(cfg)) return 1;
 
-    auto pub = mw.create_publisher("demo/hello");
-    auto sub = mw.create_subscriber("demo/hello",
-        [](yymw::Subscriber&, const void* data, std::size_t size) {
-            std::printf("收到 %zu 字节\n", size);
+    auto pub = mw.createPublisher("demo/hello");
+    auto sub = mw.createSubscriber("demo/hello",
+        [](const void* data, std::size_t size, const std::string& sender) {
+            std::printf("收到 %zu 字节 (来自 %s)\n", size, sender.c_str());
         });
     (void)sub;
-    pub->publish("hello", 5);
+    pub->publish("hello");
 }
 ```
 
 更完整的示例见源仓库 `examples/`（`comm_demo`、`net_pubsub_demo`、`big_frame_demo`、`fanout_demo`、`acl_demo`、`rpc_demo` 等）及 `docs/DESIGN.md`。
 
-## 3. 常用配置
+## 3. 进程内类型化消息总线（inproc）
+
+> 适用：同进程多线程组件间零拷贝传递共享对象（`std::shared_ptr<const T>`）；需要时自动与同系统 SHM / 跨进程 / 跨设备订阅者共享同一份数据。详细设计与取舍见 `docs/INPROC_TYPED_DESIGN.md`，配置见 `Config::inproc` / JSON `inproc` 段。
+
+### 3.1 纯本地：共享智能指针零拷贝扇出
+
+类型化本地 API 不要求 `initialize()` 成功；每个 `Middleware` 懒创建一份 `LocalBus`（`inproc.enabled=false` 时相关 API 返回空句柄/nullptr）。
+
+```cpp
+#include <cstdio>
+#include <yymw/middleware.h>
+
+struct Detection {
+    int x = 0, y = 0, score = 0;
+    Detection() = default;
+    Detection(int x_, int y_, int s) : x(x_), y(y_), score(s) {}
+};
+
+int main() {
+    yymw::Middleware mw;
+
+    // 同一类型可被多个线程/组件订阅；lambda 参数为 std::shared_ptr<const T>
+    auto subA = mw.subscribe<Detection>("algo/*",
+        [](std::shared_ptr<const Detection> d) {
+            // 与发布者共享同一对象，零拷贝；回调按订阅独立 strand 串行 FIFO
+            std::printf("A: %d\n", d->score);
+        });
+    auto subB = mw.subscribe<Detection>("algo/det",
+        [](std::shared_ptr<const Detection> d, const std::string& topic) {
+            std::printf("B: %s -> %d\n", topic.c_str(), d->score);
+        });
+
+    // 纯本地发布者：不编码、不触达后端（不需要网络初始化）
+    auto pub = mw.createLocalPublisher<Detection>("algo/det");
+    auto d = mw.acquire<Detection>(1, 2, 95); // 走帧池（可选）
+    pub->publish(d);
+    pub->publish(Detection{3, 4, 88});        // 本地存在订阅时会物化共享对象
+    mw.emplace<Detection>("algo/det", 5, 6, 77);
+
+    // 订阅句柄 RAII，reset/析构自动退订；可安全晚于 LocalBus 析构
+    subA.reset();
+}
+```
+
+也可直接构造独立总线，不依赖 `Middleware`：
+
+```cpp
+#include <yymw/typed_bus.h>
+
+yymw::InprocConfig opts;
+opts.workers = 2;
+opts.queue_capacity = 1024;
+opts.overflow = "drop_oldest"; // 或 "drop_newest"
+yymw::LocalBus bus(opts);
+auto sub = bus.subscribe<Detection>("algo/**", [](std::shared_ptr<const Detection>) {});
+bus.emplace<Detection>("algo/det", 1, 2, 95); // 从帧池构造并发布
+auto st = bus.stats(); // published/delivered/dropped/callback_errors/...
+auto ps = bus.poolStats<Detection>(); // capacity/slots/inUse/recycled/fallback
+```
+
+### 3.2 带 Codec：本地 + 跨进程/跨设备同时发布
+
+`subscribe<T>(pattern, handler)` 默认只收本地源；需要接收其他进程/设备消息时使用 `SourceMask` + Codec：
+
+```cpp
+#include <cstdio>
+#include <cstring>
+#include <vector>
+#include <yymw/middleware.h>
+
+struct Detection {
+    int x = 0, y = 0, score = 0;
+    Detection() = default;
+    Detection(int x_, int y_, int s) : x(x_), y(y_), score(s) {}
+};
+
+struct DetectionCodec {
+    static constexpr bool kShmCapable = true; // 可选：支持 SHM 主表示
+    bool encode(const Detection& v, std::vector<std::uint8_t>& out) const {
+        // 显式序列化（不要 memcpy 含指针/容器的结构体）
+        out.resize(12);
+        std::memcpy(out.data(), &v.x, 4);
+        std::memcpy(out.data() + 4, &v.y, 4);
+        std::memcpy(out.data() + 8, &v.score, 4);
+        return true;
+    }
+    bool decode(const yymw::Message& m, Detection& out) const {
+        if (m.size() < 12) return false;
+        std::memcpy(&out.x, m.data(), 4);
+        std::memcpy(&out.y, m.data() + 4, 4);
+        std::memcpy(&out.score, m.data() + 8, 4);
+        return true;
+    }
+    std::size_t shmSize(const Detection&) const { return 12; }
+    bool encodeShm(const Detection& v, void* dst, std::size_t size) const {
+        if (!dst || size < 12) return false;
+        auto* p = static_cast<std::uint8_t*>(dst);
+        std::memcpy(p, &v.x, 4);
+        std::memcpy(p + 4, &v.y, 4);
+        std::memcpy(p + 8, &v.score, 4);
+        return true;
+    }
+};
+
+// 接前文：yymw::Middleware mw; 需要跨进程时先 mw.initialize(cfg)
+// 并确保 inproc.enabled=true
+auto pub = mw.createTypedPublisher<Detection, DetectionCodec>("algo/det", DetectionCodec{});
+// 发布：本进程类型订阅者收到 shared_ptr<const T>；有同系统 SHM 订阅者时走
+// ShmFanout（payload 只写一片 SHM，本地与其他进程共享同一片数据）；
+// 否则按需只编码一次走普通 Publisher（保留自动分块）。
+pub->publish(Detection{1, 2, 95});
+std::printf("mode=%d encoded=%llu\n", (int)pub->lastMode(),
+            (unsigned long long)pub->encodedCount());
+
+// 远端类型订阅：Remote 经 Subscriber 分块重组后 decode，并汇入同一 strand
+// SourceMask::All = 本地 + 远端都收
+auto remoteSub = mw.subscribe<Detection, DetectionCodec>(
+    "algo/det", [](std::shared_ptr<const Detection> d) { /* ... */ },
+    yymw::SourceMask::All, DetectionCodec{});
+```
+
+- 简单 POD 可直接使用 `yymw::TrivialCodec<T>`（要求 `T` trivially copyable，仅适合同 ABI/同字节序场景）；含指针、STL 容器、跨平台结构体必须自定义 Codec。
+- `TypedPublisher` 自身计数：`publishedCount()` / `encodedCount()` / `encodeFailures()` / `lastMode()`（`LocalShared`、`RemoteOnly`、`ShmFanout`）/ `lastError()`；`LocalBus::stats()` 提供 `dropped`、`type_mismatch`、`callback_errors`、`decode_failures` 等。
+- 若类型含大块 payload，`T` 内成员可用 `yymw::ShmBuffer` 承载：`ShmFanout` 下发布端 `Codec::encodeShm` 写入 SHM，本进程及远端 `Codec::decode` 通过 `shmBufferView(m, offset, length)` 得到指向同一片 SHM 的只读零拷贝视图（`m.isShm()` 为真时使用），引用计数由 `SegmentPtr` 保活。
+- `createLocalPublisher` 不触达后端、不触发本机主题登记/自动建连；`createTypedPublisher` 在网络已初始化时会创建字节 `Publisher`，存在跨进程/跨设备订阅者时才会实际编码发送。
+- `inproc` JSON 配置：`enabled`（默认 true）、`workers`（默认 1）、`queue_capacity`（默认 1024）、`overflow`（`drop_oldest`/`drop_newest`）、`pool_capacity`（0 = 自动按 `queue_capacity/4`）、`enable_frame_pool`（默认 true）。
+- 进程内类型化路径（`LocalBus`）不接 ACL；远端类型订阅代理注册到后端时仍按 `acl` 校验。
+
+## 4. 常用配置
 
 | 字段 | 说明 |
 |------|------|
@@ -57,6 +185,9 @@ int main() {
 | `router.peers` | router 静态互联对端列表（如 `"192.168.42.1:7447"`），持久重连自动恢复，不依赖 beacon 发现；建议链式/星型部署，避免成环 |
 | `discovery.host_id` | 共享内存域 ID：同 `host_id` 才走同机 SHM 零拷贝与 UDS 通道 |
 | `shm.mode` / `shm.threshold` | 共享内存模式与自动切换阈值 |
+| `inproc.enabled` / `inproc.workers` / `inproc.queue_capacity` | 进程内类型化总线开关、工作线程数、每个订阅队列容量（默认 1 线程 / 1024）；`enabled=false` 时 `localBus()` 返回空 |
+| `inproc.overflow` | 订阅队列满策略：`drop_oldest`（默认，丢最旧）或 `drop_newest`（丢弃新消息）；非法值告警并回退 `drop_oldest` |
+| `inproc.pool_capacity` / `inproc.enable_frame_pool` | 帧池容量（0 = 自动按 `queue_capacity/4`）与开关（默认开启）：`acquire<T>()` 优先复用槽位，池满回退堆分配并计数 |
 
 同机传输说明：同机大帧（≥ `shm.threshold`）数据面走共享内存零拷贝，描述符帧与小于阈值的数据帧默认走 UDS（`net.ipc_mode="uds"`）；诊断计数见 `stats().ipc_sent / ipc_recv`，收到的消息 `Message::transport()` 标注为 `"ipc"`。
 
@@ -64,7 +195,7 @@ int main() {
 
 发布早于订阅端点传播时，第一批消息可能丢失（订阅注册竞态），业务侧需按 DESIGN §13.3 处理。
 
-## 4. 预编译包目录结构
+## 5. 预编译包目录结构
 
 ```
 3rd/yymw/
@@ -80,7 +211,7 @@ int main() {
     └── qnx-aarch64/   libyymw.a / libyymw.so
 ```
 
-## 5. 更新产物
+## 6. 更新产物
 
 ```bash
 # 在 yymw 源仓库重新编译打包（可只选需要的平台）

@@ -2,6 +2,7 @@
 // rpc_demo — RpcServer / RpcClient / RpcResult（DESIGN §8）
 //   同步调用、携带错误码调用（区分 Timeout / NoService / PeerError）、
 //   异步调用、并发在飞请求。
+//   零配置自动发现：无需 IP / 端口，registry.auto_connect=true（默认）。
 //   跨机版本见 comm_demo（两端只提供自己的服务，成功即跨机 RPC）。
 // =============================================================================
 #include <atomic>
@@ -26,14 +27,12 @@ using namespace std::chrono_literals;
         }                                                                                 \
     } while (0)
 
-static constexpr std::uint16_t kPort = 17603;
-
 int main()
 {
-    // ---- 服务节点 A ----
+    // ---- 服务节点 A（零配置自动 listen + 注册表通告）----
     yymw::Config ca = yymw::Config::createDefault();
     ca.node_name = "rpc-A";
-    ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
+    ca.registry.segment_name = "yymw-rpc-demo";
     ca.shm.mode = yymw::ShmMode::Disabled;
     auto A = std::make_unique<yymw::Middleware>();
     CHECK(A->initialize(ca));
@@ -47,10 +46,10 @@ int main()
     });
     CHECK(server != nullptr);
 
-    // ---- 客户端节点 B ----
+    // ---- 客户端节点 B（零配置扫描注册表自动发现 A 并直连）----
     yymw::Config cb = yymw::Config::createDefault();
     cb.node_name = "rpc-B";
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
+    cb.registry.segment_name = "yymw-rpc-demo";
     cb.shm.mode = yymw::ShmMode::Disabled;
     auto B = std::make_unique<yymw::Middleware>();
     CHECK(B->initialize(cb));
@@ -58,7 +57,7 @@ int main()
     auto client = B->createRpcClient("echo");
     auto client_nosvc = B->createRpcClient("no-such-service");
     CHECK(client != nullptr && client_nosvc != nullptr);
-    std::this_thread::sleep_for(500ms);  // 等建连 + 服务通告传播
+    std::this_thread::sleep_for(500ms);  // 等自动建连 + 服务通告传播
 
     // ---- 同步调用 + 错误码结果 ----
     {

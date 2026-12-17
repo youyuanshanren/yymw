@@ -35,6 +35,7 @@ Therefore yymw chose a fully self-developed `core` backend, absorbing the streng
 - **Data plane**: same-machine large frames use self-developed shared memory (`ShmPool` / `ShmRing` / `RefCount` + `FdChannel`), same-machine small frames or SHM-less subscribers use UDS; remote follows QoS over TCP / UDP / multicast. A single message can simultaneously hit local SHM and remote network subscribers (same-machine zero-copy + remote single-send, verified by `fanout_demo`).
 - **Discovery**: local global registry segment (zero-config same-machine topic auto-connect) + UDP beacon v2 / static unicast peer (cross-machine topic-match connect, auto-reconnect after process crash); with `discovery.scope=local` no beacon is started — same-machine discovery uses the registry, and all cross-device traffic goes through the router chain (DESIGN §9.5/§18.7).
 - **Engineering**: built-in mini JSON parser (zero-dependency global config), ACL three-dimension five-enforcement-point, per-topic `TopicStats`, self-developed `FrameCodec` (explicit little-endian serialization) + large-frame auto-chunking.
+- **In-process typed bus**: `LocalBus` / `TypedPublisher<T, Codec>` provide zero-copy `std::shared_ptr<const T>` fanout within a process (wildcards, per-subscription strand ordering, bounded queues, frame pool). For large data when same-system SHM subscribers exist, it automatically uses `ShmFanout`: local typed subscribers receive a zero-copy view into the same SHM payload as remote peers; small data defaults to shared smart pointers, and cross-process/cross-device subscribers encode only once.
 - **Error codes**: global `ErrorCode` (stable numeric ID, segmented by module) + name/text description mapping, `ErrorInfo` carrier and direct log-stream output; `RpcStatus` / `FdStatus` bridgeable to unified error codes.
 
 > The mainline is this implementation. The final state of third-party zenoh / nng backends is preserved in the `backend-thirdparty` branch as historical archive, no longer evolving with the mainline.
@@ -46,7 +47,7 @@ Therefore yymw chose a fully self-developed `core` backend, absorbing the streng
 | Linux x86_64      | Verified (POSIX shm + fd channel, pooling, crash reclaim)      | Verified (TCP / UDP / UDS / multicast beacon)                         | 32/32 ctest + 12 self-checking demos all green              |
 | Android arm64     | Verified (ashmem/memfd + fd passing, UDS abstract namespace)   | Verified (PC ↔ board RNDIS cross-machine send/receive and reconnect) | 20/20 tests + 11/11 demos all PASS; ctest must run on board |
 | QNX 7.1 aarch64le | Code ready (GCC 8.3 downgraded to C++17 + dedicated toolchain) | Code ready                                                            | Target-machine dual-process joint debugging not completed   |
-| Windows i686 (mingw cross) | Not enabled (`ShmGlobalRegistry::open` returns false on Windows; SHM data plane / same-machine registry unavailable) | Verified (TCP / UDP / multicast / discovery / UDP-loopback IPC / router relay / history) | Win10 on-device regression 25/29; the 4 failures are all SHM-mechanism gaps or router-chain investigation |
+| Windows x86_64 (mingw cross) | Verified (CreateFileMappingA named mapping + PooledProvider/Attacher, zero-config auto-discovery + SHM fanout zero-copy) | Verified (TCP / UDP / multicast / discovery / UDP-loopback IPC / router relay / history) | **Win10 on-device regression 31/31 all green** |
 
 > This directory only contains design and implementation; does not modify `../middleware` or `../yytools`. The POSIX/SysV implementation in `yytools/libyytools/src/share_memory.cpp` serves as platform-layer reference; its "create/open + mmap + crash signal cleanup" semantics are absorbed into `yyshm`'s POSIX provider.
 
@@ -75,14 +76,16 @@ yymw/
 ├── CMakeLists.txt                # Top-level build entry; YYMW_TRANSPORT=core compile-time single choice
 ├── LICENSE
 ├── docs/
-│   ├── DESIGN.md                 # Self-developed middleware detailed design: goals/architecture/API/transport/SHM/RPC/discovery/ACL/pitfalls/class list/central router (§18)
-│   ├── IMPLEMENTED_FEATURES.md   # Currently implemented feature list (incl. yymw-router / fixed relay / history replay)
+│   ├── DESIGN.md                 # Middleware design: goals/architecture/API/transport/SHM/RPC/discovery/ACL/pitfalls/class list/central router (§18)/in-process typed bus (§5.7)
+│   ├── INPROC_TYPED_DESIGN.md    # In-process typed message bus design and implementation record (§14)
+│   ├── IMPLEMENTED_FEATURES.md   # Implemented feature list (incl. yymw-router / fixed relay / history replay / in-process typed bus)
 │   └── FEATURES_ROADMAP.md       # Future roadmap: OPT-02~05 status (relay/router/history landed, election deferred) and milestones
 ├── libyymw/                      # Library core (source + public headers)
 │   ├── include/
 │   │   ├── yymw/                 # Unified communication layer (public API, compatible with existing yymw headers)
 │   │   │   ├── middleware.h      #   Middleware / MiddlewareFactory
 │   │   │   ├── publisher.h / subscriber.h
+│   │   │   ├── typed_bus.h / typed_publisher.h / frame_pool.h # In-process typed bus and frame pool
 │   │   │   ├── message.h / shm_buffer.h
 │   │   │   ├── rpc_client.h / rpc_server.h / rpc_result.h
 │   │   │   ├── error_code.h      #   Global error codes, text descriptions, RpcStatus/FdStatus bridging
@@ -96,7 +99,7 @@ yymw/
 │   │                             # refcount / allocator / fd_channel / event_notifier / cache_ops
 │   └── src/
 │       ├── mw/                   # Application layer implementation: middleware / error_code / config_loader / endpoint /
-│       │                         # publisher / subscriber / message / shm_buffer / rpc_*
+│       │                         # publisher / subscriber / typed_bus / message / shm_buffer / rpc_*
 │       ├── backend/core/         # Self-developed backend (mainline)
 │       │   ├── core_backend.cpp/.h   #   Backend assembly: routing, networking, ACL, RPC, stats
 │       │   ├── node_context.*        #   uuid / host_id / lifecycle
@@ -131,7 +134,7 @@ yymw/
 │   └── reconnect_demo.cpp        #   Cross-machine zero-config connect by key + crash-restart reconnect
 ├── apps/
 │   └── yymw-router/              # Central router daemon process (DESIGN §18; YYMW_BUILD_ROUTER default ON)
-├── catch_test/                   # 31 Catch2 test targets (unit + local/cross-machine e2e)
+├── catch_test/                   # Catch2 test targets (unit + local/cross-machine e2e, incl. test_inproc_bus)
 ├── scripts/
 │   ├── package.sh                #   Three-platform prebuilt package packaging entry
 │   ├── test.sh                   #   Test build/run entry (supports building a single test target)
@@ -148,25 +151,37 @@ yymw/
 ```cpp
 #include "yymw/middleware.h"
 
-yymw::Config cfg = yymw::Config::create_default();
+yymw::Config cfg = yymw::Config::createDefault();
 cfg.node_name = "camera-front";
 cfg.net.interfaces = {"192.168.42.1"};              // Dual NIC must explicitly specify
 cfg.discovery.unicast_peers = {"192.168.42.129:7400"}; // Fallback when multicast unavailable
 
 auto mw = std::make_unique<yymw::Middleware>();
-if (!mw->initialize(cfg)) { return 1; }             // backend_name() == "core"
+if (!mw->initialize(cfg)) { return 1; }             // backendName() == "core"
 
 // Subscriptions support zenoh-style wildcards: * one level, **/# any level (including zero)
-auto sub = mw->create_subscriber("vehicle/camera/#", [](const yymw::Message& m) {
+auto sub = mw->createSubscriber("vehicle/camera/#", [](const yymw::Message& m) {
     // m.topic() / m.seq() / m.transport() / m.data() / m.size()
 });
-auto pub = mw->create_publisher("vehicle/camera/front/yuv");
+auto pub = mw->createPublisher("vehicle/camera/front/yuv");
 pub->publish("hello");
 
 // Zero-copy send: borrow shared memory block when threshold reached and SHM available, else heap buffer fallback
 auto buf = pub->borrow(1920 * 1080 * 3);
 // ... fill buf.data() ...
 pub->publish(std::move(buf));
+
+// In-process typed bus: zero-copy shared_ptr fanout; does not require successful initialize
+struct Detection { int x, y; int score; };
+auto typedSub = mw->subscribe<Detection>("algo/det", [](const std::shared_ptr<const Detection>& d) {
+    // Shares the same object with the publisher; wildcard algo/* matches actual topics
+});
+auto typedPub = mw->createLocalPublisher<Detection>("algo/det"); // Local only: no encoding, no backend
+typedPub->publish(std::make_shared<Detection>(Detection{1, 2, 95}));
+
+// For cross-process/cross-device: supply a Codec (e.g. TrivialCodec<Detection> or custom encode/decode/SHM codec)
+// With same-system SHM subscribers it automatically selects ShmFanout: local typed subscribers share the SHM view
+// Remote typed subscription: mw->subscribe<T, Codec>(pattern, handler, yymw::SourceMask::All, codec)
 
 mw->flush(1000);
 auto st = mw->stats();                              // NodeStats, includes st.topics per-topic metrics
@@ -213,6 +228,8 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 7. **ACL and metrics built-in**Node name / IP-CIDR / topic three dimensions, deny first; enforced at discovery, connection, subscription, publication, RPC five points, same-machine SHM path also passes ACL. `TopicStats` per-topic stats published / received / dropped / dedup_dropped.
 8. **Ordered shutdown**
    Stop components and data plane first, then callback pool and discovery; `flush(timeout_ms)` drains reliable queue, `shutdown()` is idempotent and `Middleware` destructor retains backend before destruction, avoiding callbacks accessing destroyed objects.
+9. **Typed in-process bus and per-subscriber delivery plan**
+   `LocalBus` is independent of transport backends and lazily created per `Middleware`. Payloads default to `std::shared_ptr<const T>`, zero-copy fanned out to multiple local thread subscribers. On publish it combines local typed subscriber counts with backend `ByteInterest` to select `ShmFanout` (when same-system SHM peers exist, local typed subscribers also receive a zero-copy view into the same SHM payload), `LocalShared` (shared smart pointer + single encode on byte side), or `RemoteOnly` (no local typed subscribers: encode once and send). See `docs/INPROC_TYPED_DESIGN.md` for details and trade-offs.
 
 ---
 
@@ -230,6 +247,7 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 - Pooling: `ShmPool` resident large segment + fixed slot free stack, fd passed once; `generation` prevents late readers from reading reused slots, `retire_grace_ms` gives attach a window.
 - Crash fallback: registry heartbeat + `pid` liveness probe (including startup time to prevent pid reuse) + timeout reclaim; pure RAII cannot cover process crashes, this trio is mandatory not optional.
 - Cross-uid scenario (root service ↔ APK): `FdChannel` uses `SO_PEERCRED` to verify uid, requires explicit `allow_any_peer_uid`; Android uses abstract namespace UDS (`"@"` prefix) to avoid directory permission issues.
+- The in-process typed bus reuses the existing SHM segment pool: under `ShmFanout`, `shmBufferView()` builds a read-only `ShmBuffer` view from `Message`, kept alive by the `SegmentPtr` refcount; local typed subscribers and same-machine remote peers share the same payload without a second copy.
 
 ---
 
@@ -298,7 +316,11 @@ Built-in mini JSON parser (object/array/string/number/bool/null, supports commen
     "deny_nodes": [], "allow_cidrs": ["192.168.42.0/24"],
     "deny_topics": ["secret/**"], "allow_topics": []
   },
-  "rpc": { "default_timeout_ms": 10000 }
+  "rpc": { "default_timeout_ms": 10000 },
+  "inproc": {
+    "enabled": true, "workers": 1, "queue_capacity": 1024,
+    "overflow": "drop_oldest", "pool_capacity": 0, "enable_frame_pool": true
+  }
 }
 ```
 
@@ -306,7 +328,7 @@ Minimal deployment for cross-device all-through-router (device B router; device 
 
 ```jsonc
 {
-  "node_name": "yymw-router",
+  "node": { "name": "yymw-router", "uuid": "", "host_id": "" },
   "net": { "tcp_listen": "0.0.0.0:7447" },
   "node_role": { "router": true, "system_id": "dev-b" },
   "discovery": { "scope": "local" },
@@ -323,8 +345,9 @@ Endpoint format: `tcp/192.168.42.1:7447`, `udp/...`, `mcast/239.255.0.1:7400@if=
 
 | Document                                                                    | Content                                                                                                                                                                                                        |
 | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`docs/DESIGN.md`](docs/DESIGN.md)                                         | Design baseline and hard constraints: goals/non-goals, overall architecture, public headers, pub-sub, transport, SHM, RPC, discovery, PAL, global config, ACL, pitfall list, class list, test plan, milestones, central router yymw-router (§18) |
-| [`docs/IMPLEMENTED_FEATURES.md`](docs/IMPLEMENTED_FEATURES.md)             | Currently implemented feature list (incl. yymw-router / fixed relay single-entry fanout / HistoryStore history replay) |
+| [`docs/DESIGN.md`](docs/DESIGN.md)                                         | Design baseline and hard constraints: goals/non-goals, overall architecture, public headers, pub-sub, transport, SHM, RPC, discovery, PAL, global config, ACL, pitfall list, class list, test plan, milestones, central router yymw-router (§18), in-process typed bus (§5.7) |
+| [`docs/INPROC_TYPED_DESIGN.md`](docs/INPROC_TYPED_DESIGN.md)               | In-process typed message bus design: LocalBus / TypedPublisher / Codec / ShmFanout / APIs and implementation record (§14) |
+| [`docs/IMPLEMENTED_FEATURES.md`](docs/IMPLEMENTED_FEATURES.md)             | Currently implemented feature list (incl. yymw-router / fixed relay single-entry fanout / HistoryStore history replay / in-process typed bus) |
 | [`docs/FEATURES_ROADMAP.md`](docs/FEATURES_ROADMAP.md)                     | OPT-02~05 roadmap and status: zero-config connect / relay aggregation & fanout / central router daemon landed; auto-election (OPT-04) downgraded to a supplement for the no-dedicated-router form |
 | [`scripts/pkg/USAGE.md`](scripts/pkg/USAGE.md)                             | `scripts/package.sh` produced `dist/yymw` integration package usage guide (headers, static/dynamic libs, `find_package(yymw)`)                                                                           |
 
@@ -392,15 +415,16 @@ Environment: Linux x86_64 / GCC 13 / CMake 3.20+; Android arm64-v8a (NDK r27d, d
 | Same-machine zero-config topic auto-connect | Registry slot v2 (pub/sub topic inline) + periodic scan match connect, auto-rebuild after node restart                                                                                                  |
 | ACL runtime                                 | Discovery / connection / subscription / publication / RPC five points all hooked; covered by `test_acl_runtime` and `acl_demo`                                                                      |
 | Per-topic stats                             | `mw.stats().topics` fills published / received / dropped / dedup_dropped                                                                                                                              |
-| Windows on-device                           | Win10 regression 25/29 PASS (TCP/UDP/multicast/discovery/UDS-loopback IPC/router relay/history); 4 failures: shm/registry/fanout (SHM registry not enabled on Windows) + router_chain (under investigation) |
+| In-process typed bus                        | `test_inproc_bus` 9 cases / 188 assertions all green: config parse / LocalBus fanout & wildcard / FIFO & reentrancy / overflow & exception / lifetime & frame pool / local typed zero-encode / typed+byte single encode / cross-TCP remote typed subscription / SHM Fanout local view sharing |
+| Windows on-device                           | **Win10 regression 31/31 all pass**. SHM data plane ported (CreateFileMappingA named mapping + PooledProvider/Attacher); zero-config auto-discovery + SHM fanout zero-copy fully functional; network plane (TCP/UDP/multicast/discovery/UDS-loopback IPC/router relay/history) also verified |
 
-> QNX code adapted for GCC 8.3 / C++17 and compiles ready, target-machine dual-process joint debugging pending; Windows network plane verified on real machine (Win10 25/29), SHM data plane / global registry not ported (`ShmGlobalRegistry::open` returns false on Windows).
+> QNX code adapted for GCC 8.3 / C++17 and compiles ready, target-machine dual-process joint debugging pending; Windows SHM data plane and global registry now ported (CreateFileMappingA named mapping, cross-process attach by name — no fd passing needed), Win10 on-device 31/31 tests all green.
 
 ---
 
 ## 11. Known Boundaries and Follow-ups
 
-- **Not implemented**: WebSocket transport (config field retained), forwarder auto-election and failover (OPT-04, on-demand once fixed router form exists), disk-persistent history backend (`IHistoryBackend` reserved). Landed: relay aggregation subscription / single TCP entry fanout, central `yymw-router` daemon, in-memory history replay query (`docs/DESIGN.md` §18, `docs/FEATURES_ROADMAP.md`).
+- **Not implemented**: WebSocket transport (config field retained), forwarder auto-election and failover (OPT-04, on-demand once fixed router form exists), disk-persistent history backend (`IHistoryBackend` reserved). Landed: relay aggregation subscription / single TCP entry fanout, central `yymw-router` daemon, in-memory history replay query (`docs/DESIGN.md` §18, `docs/FEATURES_ROADMAP.md`); in-process typed bus Phase 1 + Phase 2 core (`docs/INPROC_TYPED_DESIGN.md` §14; `publishErased/subscribeErased`, `DeliveryPlan` cache, `Frame<T>` zero-allocation handles, §13 auth key deferred).
 - **Not promised**: cross-internet NAT traversal, TLS/encryption, disk persistence, exactly-once; reliable semantics is "connection-internal reliable + receiver dedup".
-- **Platforms**: QNX real machine pending verification; Windows network plane verified but SHM data plane / global registry not ported (same-machine zero-copy and same-machine auto-connect unavailable, data falls back to TCP); Android SHM and registry compiled per `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` switches.
+- **Platforms**: QNX real machine pending verification; Windows SHM data plane and global registry fully ported (CreateFileMappingA, cross-process attach by name, Win10 31/31 all pass); Android SHM and registry compiled per `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` switches.
 - **Concurrency tests**: cases involving same-machine registry must isolate `segment_name` and topic prefix, and explicitly disable `registry.auto_connect`.

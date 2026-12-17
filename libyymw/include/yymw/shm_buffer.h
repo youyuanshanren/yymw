@@ -29,6 +29,8 @@ struct Descriptor;
 
 namespace yymw {
 
+class Message;
+
 namespace detail {
 struct ShmBufferAccess;
 }  // namespace detail
@@ -205,8 +207,32 @@ struct YYMW_API ShmBufferAccess
                          yyshm::Descriptor* out_desc,
                          void** out_data,
                          std::size_t* out_len );
+
+    /************************************************************************
+     * @brief   将 SHM Message 包装为只读 ShmBuffer 视图
+     * @param   m 共享内存消息
+     * @return  指向同一片 SHM 的只读视图；非 SHM 消息返回无效对象
+     * **********************************************************************
+     * @remarks
+     * 视图持有底层 SegmentPtr 的引用计数，不释放/不复制 payload。
+     ************************************************************************/
+    static ShmBuffer makeView( const Message& m,
+                               std::size_t offset,
+                               std::size_t length );
 };
 
 }  // namespace detail
+
+/************************************************************************
+ * @brief   将 SHM Message 包装为只读 ShmBuffer 视图（含零拷贝持有引用）
+ * @date    2026-12-17
+ * **********************************************************************
+ * @remarks
+ * 供 Codec::decode 从 SHM 消息还原“header + ShmBuffer payload”类型的 T，
+ * 本地/远端类型化订阅共享同一片 SHM，引用计数由视图维系。
+ ************************************************************************/
+YYMW_API ShmBuffer shmBufferView( const Message& m,
+                                  std::size_t offset = 0,
+                                  std::size_t length = 0 );
 
 }  // namespace yymw

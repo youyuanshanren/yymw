@@ -1,6 +1,6 @@
 # yymw 未来规划 — 待实现功能清单
 
-> 文档生成日期：2026-12-11  
+> 文档生成日期：2026-12-11（2026-12-17 补充进程内类型化总线已落地）
 > 来源：`DESIGN_OPTIMIZATION_DETAIL.md`（已实现部分已拆分至 `IMPLEMENTED_FEATURES.md`）  
 > 详细设计：见 `DESIGN.md` 各章节 + 本文件中各 OPT 项
 
@@ -8,7 +8,7 @@
 
 ## 总体思路
 
-当前 yymw 已完成：**零配置按 key 自动建连**（同机注册表扫描 + 跨机 beacon v2 无状态主题匹配）、**单事件循环 TCP**、**SHM 同机零拷贝**、**MSG_BYE 优雅退出**、**中心路由节点 yymw-router（固定 relay 单入口扇出 + 内存历史回看，DESIGN §18）**。
+当前 yymw 已完成：**零配置按 key 自动建连**（同机注册表扫描 + 跨机 beacon v2 无 状态主题匹配）、**单事件循环 TCP**、**SHM 同机零拷贝**、**MSG_BYE 优雅退出**、**中心路由节点 yymw-router（固定 relay 单入口扇出 + 内存历史回看，DESIGN §18）**，以及 **进程内类型化消息总线 Phase 1 + Phase 2 核心**（`LocalBus` / `TypedPublisher` / `ShmFanout` / `FramePool`，见 `INPROC_TYPED_DESIGN.md` §14、`IMPLEMENTED_FEATURES.md` §15；`publishErased`、`DeliveryPlan` 缓存、`Frame<T>`、§13 auth key 仍待后续）。
 
 待实现的核心增量可以概括为三个独立概念：
 
@@ -470,4 +470,4 @@ yymw-router --once --config /etc/yymw/router.json   # 前台单实例调试
 | relay 切换窗口重复/丢帧 | 语义复杂 | `(src,seq)` 去重；failover_grace；不承诺断连缓存 |
 | beacon 伪造/恶意节点 | 错误建连/错误 relay 选举 | ACL + `directory.hmac_key` 验签；router 控制面 allowlist |
 | beacon 验签引入 SHA256 后 CPU 开销 | 弱 CPU 节点发现吞吐下降 | 纯软件 HMAC-SHA256 约 250ns/字节；beacon 小（<1KB），影响可忽略；保留可关闭选项 |
-| Windows SHM 数据面未移植 | 同机零拷贝/同机自动建连不可用（数据回退 TCP） | `ShmGlobalRegistry` 用文件映射移植；网络面已实机验证（Win10 25/29） |
+| ~~Windows SHM 数据面未移植~~ | ~~同机零拷贝/同机自动建连不可用（数据回退 TCP）~~ | ✅ **已完成**：`CreateFileMappingA` 命名映射 + `PooledProvider/Attacher`，Win10 31/31 全通过 |

@@ -33,6 +33,7 @@ struct Middleware::Impl
     std::unique_ptr<IBackendManager> custom_backend;
     Config config;
     std::unique_ptr<IBackendManager> backend;
+    std::shared_ptr<LocalBus> local_bus;
     bool initialized = false;
     mutable std::mutex mutex;
 };
@@ -64,31 +65,46 @@ Middleware& Middleware::operator=( Middleware&& ) noexcept = default;
 
 bool Middleware::initialize( const Config& config )
 {
-    std::lock_guard<std::mutex> lk( pimpl_->mutex );
-    if ( pimpl_->initialized )
+    std::shared_ptr<LocalBus> stale_bus;
+    bool ok = false;
     {
-        return true;
-    }
+        std::lock_guard<std::mutex> lk( pimpl_->mutex );
+        if ( pimpl_->initialized )
+        {
+            return true;
+        }
 
-    pimpl_->config = config;
-    if ( pimpl_->custom_backend )
-    {
-        // 注入的自定义传输后端：外部构造时已自带配置，这里只负责启停
-        pimpl_->backend = std::move( pimpl_->custom_backend );
+        pimpl_->config = config;
+        if ( pimpl_->local_bus && !config.inproc.enabled )
+        {
+            stale_bus = std::move( pimpl_->local_bus );
+        }
+        if ( pimpl_->custom_backend )
+        {
+            // 注入的自定义传输后端：外部构造时已自带配置，这里只负责启停
+            pimpl_->backend = std::move( pimpl_->custom_backend );
+        }
+        else
+        {
+            // 默认后端：自研网络层（DESIGN §4）。
+            pimpl_->backend = createCoreBackend( config );
+        }
+        if ( !pimpl_->backend || !pimpl_->backend->initialize() )
+        {
+            pimpl_->backend.reset();
+            ok = false;
+        }
+        else
+        {
+            pimpl_->initialized = true;
+            ok = true;
+        }
     }
-    else
+    if ( stale_bus )
     {
-        // 默认后端：自研网络层（DESIGN §4）。
-        pimpl_->backend = createCoreBackend( config );
+        stale_bus->close();
     }
-    if ( !pimpl_->backend || !pimpl_->backend->initialize() )
-    {
-        pimpl_->backend.reset();
-        return false;
-    }
-
-    pimpl_->initialized = true;
-    return true;
+    return ok;
 }
 
 bool Middleware::initialize( const std::string& config_file )
@@ -105,15 +121,23 @@ bool Middleware::initialize( const std::string& config_file )
 
 void Middleware::shutdown()
 {
-    std::lock_guard<std::mutex> lk( pimpl_->mutex );
-    if ( pimpl_->backend )
+    std::shared_ptr<LocalBus> bus;
     {
-        // 幂等 shutdown；backend 对象保留到 Middleware 析构时释放。
-        // 不在此处 reset：组件（Publisher/Subscriber/Rpc*）持有后端裸指针，
-        // 若用户在 mw shutdown 后才 shutdown 组件，悬空指针会 UAF（实测教训）。
-        pimpl_->backend->shutdown();
+        std::lock_guard<std::mutex> lk( pimpl_->mutex );
+        if ( pimpl_->backend )
+        {
+            // 幂等 shutdown；backend 对象保留到 Middleware 析构时释放。
+            // 不在此处 reset：组件（Publisher/Subscriber/Rpc*）持有后端裸指针，
+            // 若用户在 mw shutdown 后才 shutdown 组件，悬空指针会 UAF（实测教训）。
+            pimpl_->backend->shutdown();
+        }
+        pimpl_->initialized = false;
+        bus = std::move( pimpl_->local_bus );
     }
-    pimpl_->initialized = false;
+    if ( bus )
+    {
+        bus->close();
+    }
 }
 
 bool Middleware::isInitialized() const
@@ -126,6 +150,69 @@ bool Middleware::isInitialized() const
 const Config& Middleware::getConfig() const
 {
     return pimpl_->config;
+}
+
+std::shared_ptr<LocalBus> Middleware::localBus() const
+{
+    std::lock_guard<std::mutex> lk( pimpl_->mutex );
+    if ( !pimpl_->config.inproc.enabled )
+    {
+        return nullptr;
+    }
+    if ( !pimpl_->local_bus )
+    {
+        pimpl_->local_bus =
+            std::make_shared<LocalBus>( pimpl_->config.inproc );
+    }
+    return pimpl_->local_bus;
+}
+
+TypedPublisherContext Middleware::makeTypedPublisherContext(
+    const std::string& topic,
+    bool allow_byte )
+{
+    TypedPublisherContext ctx;
+    ctx.bus = localBus();
+    if ( !ctx.bus )
+    {
+        return ctx;
+    }
+    ctx.local_only = true;
+    if ( allow_byte && isInitialized() )
+    {
+        ctx.byte_publisher = createPublisher( topic );
+        if ( ctx.byte_publisher )
+        {
+            ctx.backend    = pimpl_->backend.get();
+            ctx.local_only = false;
+        }
+    }
+    return ctx;
+}
+
+std::shared_ptr<void> Middleware::startRemoteTypedBridge(
+    const std::string& pattern,
+    std::function<void( const Message& )> on_message )
+{
+    if ( !isInitialized() || !pimpl_->backend )
+    {
+        return nullptr;
+    }
+    // 先构造 Subscriber（持有分块重组机与类型化解码回调），再让后端
+    // remote-only 订阅回调路由到 Subscriber::onBackendMessage。
+    auto sub = std::unique_ptr<Subscriber>(
+        new Subscriber( pimpl_->config.chunked, std::move( on_message ) ) );
+    auto backend = pimpl_->backend->createRemoteSubscriber(
+        pattern,
+        [ raw = sub.get() ]( const Message& m )
+        { raw->onBackendMessage( m ); } );
+    if ( !backend )
+    {
+        return nullptr;
+    }
+    sub->setBackend( std::move( backend ) );
+    std::shared_ptr<Subscriber> shared( std::move( sub ) );
+    return shared;
 }
 
 ShmMode Middleware::effectiveShmMode() const

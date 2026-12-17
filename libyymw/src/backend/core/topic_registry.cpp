@@ -24,16 +24,18 @@ std::uint64_t TopicRegistry::addLocal(
     const std::string& pattern,
     const SubInfo& qos,
     std::function<void( const Message& )> handler,
-    std::shared_ptr<Lane> lane )
+    std::shared_ptr<Lane> lane,
+    bool remote_only )
 {
     std::lock_guard<std::mutex> lk( m_ );
-    auto s     = std::make_shared<LocalSub>();
-    s->id      = next_id_++;
-    s->pattern = pattern;
+    auto s          = std::make_shared<LocalSub>();
+    s->id           = next_id_++;
+    s->pattern      = pattern;
     s->matcher.compile( pattern );
-    s->qos     = qos;
-    s->handler = std::move( handler );
-    s->lane    = std::move( lane );
+    s->qos          = qos;
+    s->handler      = std::move( handler );
+    s->lane         = std::move( lane );
+    s->remote_only  = remote_only;
     locals_.push_back( s );
     return s->id;
 }

@@ -1,9 +1,10 @@
 // =============================================================================
-// net_pubsub_demo — 跨节点 TCP 发布订阅（listen/connect 显式组网）
-// 验证：两 Middleware 经 TCP 建连后数据有序送达、同机数据面走 UDS
+// net_pubsub_demo — 跨节点 TCP 发布订阅（零配置自动发现）
+// 验证：两 Middleware 经注册表自动发现建连后数据有序送达、同机数据面走 UDS
 // （Message::transport()=="ipc"）、
 // NodeStats 计数（peers_connected / tcp_sent / tcp_recv）。
-// 对应旧工程 video_pub / video_sub 的单机版；跨机部署见 comm_demo / big_frame_demo。
+// 无需任何 IP / 端口配置：registry.auto_connect=true（默认）+ 无显式
+// listen/connect endpoint → pub 自动 listen，sub 扫描注册表自动直连。
 // =============================================================================
 #include <atomic>
 #include <chrono>
@@ -30,22 +31,20 @@ using namespace std::chrono_literals;
         }                                                                                 \
     } while (0)
 
-static constexpr std::uint16_t kPort = 17601;  // 固定端口，避免与其他 demo 冲突
-
 int main()
 {
-    // ---- A：监听端（发布者）----
+    // ---- A：发布端（零配置自动 listen + 注册表通告）----
     yymw::Config ca = yymw::Config::createDefault();
     ca.node_name = "net-A";
-    ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
+    ca.registry.segment_name = "yymw-net-pubsub-demo";
     ca.shm.mode = yymw::ShmMode::Disabled;  // 强制走网络面
     auto A = std::make_unique<yymw::Middleware>();
     CHECK(A->initialize(ca));
 
-    // ---- B：连接端（订阅者）----
+    // ---- B：订阅端（零配置扫描注册表自动发现 A 并直连）----
     yymw::Config cb = yymw::Config::createDefault();
     cb.node_name = "net-B";
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
+    cb.registry.segment_name = "yymw-net-pubsub-demo";
     cb.shm.mode = yymw::ShmMode::Disabled;
     auto B = std::make_unique<yymw::Middleware>();
     CHECK(B->initialize(cb));

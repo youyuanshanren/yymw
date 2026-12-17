@@ -30,7 +30,7 @@
 # 本文件位于 3rd/yymw/cmake/yymw/
 get_filename_component(_YYMW_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 
-set(YYMW_VERSION "1.0.0")
+set(YYMW_VERSION "1.1.0")
 set(YYMW_INCLUDE_DIR "${_YYMW_ROOT}/include")
 
 option(YYMW_USE_SHARED "Link yymw as a shared library (default: static)" OFF)

@@ -67,24 +67,19 @@ bool wait_until(const std::function<bool()>& pred, int timeout_ms)
 
 TEST_CASE( "pubsub ipc e2e: same-host data frames go via UDS by default" )
 {
-    // A：监听端（发布者）
+    // A：发布端（零配置自动 listen + 注册表通告）
     yymw::Config ca = yymw::Config::createDefault();
-    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    ca.registry.segment_name = "yymw-test-ipc-e2e";
     ca.node_name = "ipc-node-A";
-    ca.listen_endpoint = "tcp/127.0.0.1:0";
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    CHECK(wait_until([&] { return ra->listenPort() != 0; }, 2000));
-    const std::uint16_t portA = ra->listenPort();
-    CHECK(portA != 0);
 
-    // B：连接端（订阅者）
+    // B：订阅端（零配置扫描注册表自动发现 A 并直连）
     yymw::Config cb = yymw::Config::createDefault();
-    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cb.registry.segment_name = "yymw-test-ipc-e2e";
     cb.node_name = "ipc-node-B";
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA);
     auto beB = std::make_unique<yymw::CoreBackend>(cb);
     yymw::CoreBackend* rb = beB.get();
     yymw::Middleware B(std::move(beB));
@@ -133,24 +128,21 @@ TEST_CASE( "pubsub ipc e2e: same-host data frames go via UDS by default" )
 
 TEST_CASE( "pubsub ipc e2e: ipc_mode=tcp disables UDS and falls back to TCP" )
 {
+    // A：发布端（零配置自动 listen + 注册表通告）
     yymw::Config ca2 = yymw::Config::createDefault();
-    ca2.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    ca2.registry.segment_name = "yymw-test-ipc-e2e-tcp";
     ca2.node_name = "noipc-node-A";
     ca2.net.ipc_mode = "tcp";
-    ca2.listen_endpoint = "tcp/127.0.0.1:0";
     auto beA2 = std::make_unique<yymw::CoreBackend>(ca2);
     yymw::CoreBackend* ra2 = beA2.get();
     yymw::Middleware A2(std::move(beA2));
     CHECK(A2.initialize(ca2));
-    CHECK(wait_until([&] { return ra2->listenPort() != 0; }, 2000));
-    const std::uint16_t portA2 = ra2->listenPort();
-    CHECK(portA2 != 0);
 
+    // B：订阅端（零配置扫描注册表自动发现 A 并直连）
     yymw::Config cb2 = yymw::Config::createDefault();
-    cb2.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cb2.registry.segment_name = "yymw-test-ipc-e2e-tcp";
     cb2.node_name = "noipc-node-B";
     cb2.net.ipc_mode = "tcp";
-    cb2.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA2);
     auto beB2 = std::make_unique<yymw::CoreBackend>(cb2);
     yymw::Middleware B2(std::move(beB2));
     CHECK(B2.initialize(cb2));

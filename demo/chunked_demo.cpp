@@ -2,6 +2,7 @@
 // chunked_demo — 大帧自动拆包 / 组包（DESIGN §5.6）：拷贝消息超过
 // chunked.threshold 时发布端自动切块，订阅端按 frame_id 重组，业务透明。
 // 验证：100KB 消息跨节点内容一致 + 双端 chunked 统计（帧数 / 块数）。
+// 零配置自动发现：无需 IP / 端口，registry.auto_connect=true（默认）。
 // =============================================================================
 #include <atomic>
 #include <chrono>
@@ -26,8 +27,6 @@ using namespace std::chrono_literals;
         }                                                                                 \
     } while (0)
 
-static constexpr std::uint16_t kPort = 17605;
-
 static std::string makePayload(std::size_t n, std::uint8_t seed)
 {
     std::string s(n, '\0');
@@ -41,7 +40,7 @@ int main()
 {
     yymw::Config ca = yymw::Config::createDefault();
     ca.node_name = "chunk-A";
-    ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
+    ca.registry.segment_name = "yymw-chunked-demo";
     ca.shm.mode = yymw::ShmMode::Disabled;
     ca.chunked.enabled = true;
     ca.chunked.threshold = 1024;  // 故意调低：小消息也走分块路径
@@ -51,8 +50,7 @@ int main()
 
     yymw::Config cb = ca;
     cb.node_name = "chunk-B";
-    cb.listen_endpoint.clear();
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
+    cb.registry.segment_name = "yymw-chunked-demo";
     auto B = std::make_unique<yymw::Middleware>();
     CHECK(B->initialize(cb));
 
@@ -71,7 +69,15 @@ int main()
     CHECK(sub != nullptr);
     auto pub = A->createPublisher("chunk/topic");
     CHECK(pub != nullptr);
-    std::this_thread::sleep_for(500ms);
+
+    // 等待零配置自动发现建连 + 订阅通告传播
+    bool connected = false;
+    for (int i = 0; i < 200 && !connected; ++i) {
+        connected = A->stats().peers_connected >= 1;
+        std::this_thread::sleep_for(10ms);
+    }
+    CHECK(connected);
+    std::this_thread::sleep_for(200ms);  // SUB 重放余量
 
     for (int i = 0; i < N; ++i) {
         CHECK(pub->publish(makePayload(kSize, static_cast<std::uint8_t>(i))));

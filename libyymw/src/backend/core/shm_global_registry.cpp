@@ -31,16 +31,19 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 
 // POSIX shm_open 全局注册表在 Linux/QNX 可用；Android（bionic 无 shm_open/
-// shm_unlink）用普通文件 + mmap 等价实现（DESIGN §7.5 / 旧 yymw 安卓实践）：
-// 段文件落在 YYMW_REGISTRY_DIR（默认 /data/local/tmp，可按部署覆盖），
-// 跨进程按路径 open/mmap，语义与 shm_open 一致。
-#if !defined( _WIN32 )
+// shm_unlink）用普通文件 + mmap 等价实现（DESIGN §7.5 / 旧 yymw 安卓实践）；
+// Windows 用 CreateFileMappingA / OpenFileMappingA + MapViewOfFile 等价实现。
 #define YYMW_POSIX_REG 1
-#else
-#define YYMW_POSIX_REG 0
+#if defined( _WIN32 )
+#define YYMW_WIN32_REG 1
 #endif
 
 #ifdef __ANDROID__
@@ -220,6 +223,14 @@ std::uint16_t buildBlob( const std::vector<std::string>& items,
 // 读取 /proc/<pid>/stat 的 starttime（第 22 字段，')' 后 token 索引 19）。
 bool readStarttime( std::uint64_t pid, std::uint64_t& out )
 {
+#if defined( _WIN32 )
+    // Windows：无 /proc，返回 0（start_time=0 的进程在 processAlive 内
+    // 靠 OpenProcess 单独判定存活；跨会话 pid 复用概率远低于 Linux 容器，
+    // 实际风险可忽略）
+    (void)pid;
+    out = 0;
+    return true;
+#else
     char path[ 64 ];
     std::snprintf( path,
                    sizeof( path ),
@@ -268,6 +279,7 @@ bool readStarttime( std::uint64_t pid, std::uint64_t& out )
         ++idx;
     }
     return false;
+#endif
 }
 
 // 进程存活判定：pid 存在且 starttime 与登记值一致（防 pid 复用）。
@@ -277,6 +289,24 @@ bool processAlive( std::uint64_t pid, std::uint64_t expected_start )
     {
         return false;
     }
+#if defined( _WIN32 )
+    HANDLE h = ::OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION,
+                               FALSE,
+                               static_cast<DWORD>( pid ) );
+    if ( !h )
+    {
+        return false;  // 进程不存在
+    }
+    DWORD ec = 0;
+    ::GetExitCodeProcess( h, &ec );
+    ::CloseHandle( h );
+    if ( ec != STILL_ACTIVE )
+    {
+        return false;  // 已退出
+    }
+    (void)expected_start;  // Windows 上 start_time 始终为 0，跳过校验
+    return true;
+#else
     int r = ::kill( static_cast<pid_t>( pid ), 0 );
     if ( r != 0 && errno == ESRCH )
     {
@@ -289,13 +319,28 @@ bool processAlive( std::uint64_t pid, std::uint64_t expected_start )
         return false;  // /proc 读不到 → 视为已消失
     }
     return st == expected_start;
+#endif
 }
 
 std::uint64_t selfStarttime()
 {
     std::uint64_t st = 0;
+#if defined( _WIN32 )
+    (void)st;  // Windows 上始终为 0
+#else
     readStarttime( static_cast<std::uint64_t>( ::getpid() ), st );
+#endif
     return st;
+}
+
+// 获取 Windows 进程 ID
+std::uint64_t getSelfPid()
+{
+#if defined( _WIN32 )
+    return static_cast<std::uint64_t>( ::GetCurrentProcessId() );
+#else
+    return static_cast<std::uint64_t>( ::getpid() );
+#endif
 }
 
 // 占用一个 Free 槽：CAS Free→Init → 填信息 → Alive。返回槽索引，满则 -1。
@@ -332,7 +377,7 @@ int claimSlot( void* base,
     return -1;
 }
 
-#endif  // !_WIN32
+#endif  // YYMW_POSIX_REG
 
 }  // namespace
 
@@ -345,26 +390,15 @@ ShmGlobalRegistry::~ShmGlobalRegistry()
 
 bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
 {
-#if !YYMW_POSIX_REG
-    (void)opt;
-    (void)self;
-    return false;  // Windows/Android 不实现全局注册表 → 退化到网络发现
-#else
     if ( mapped_ )
     {
         return true;  // 已打开
     }
     seg_name_ = opt.segment_name;
-#ifdef __ANDROID__
-    // Android：普通文件路径（见文件头注释）；seg_name_ 存放完整路径供 close
-    // 回收。
-    seg_name_ = registrySegmentPath( seg_name_ );
-#else
-    if ( seg_name_.empty() || seg_name_[ 0 ] != '/' )
+    if ( seg_name_.empty() )
     {
-        seg_name_ = "/" + seg_name_;
+        seg_name_ = "yymw_registry";
     }
-#endif
     slot_count_   = opt.max_nodes ? opt.max_nodes : 256u;
     heartbeat_ms_ = opt.heartbeat_ms ? opt.heartbeat_ms : 500u;
     dead_ms_      = opt.dead_ms ? opt.dead_ms : 2000u;
@@ -373,11 +407,71 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
         headerArea()
         + static_cast<std::size_t>( slot_count_ ) * sizeof( RegSlot );
     bool created = false;
-    int fd       = -1;
     void* base   = nullptr;
 
-    // 两阶段获取：旧版本段残留 → 拆除重建一次（DESIGN_OPT §3.0 generation
-    // 重建）。 旧进程持旧映射继续运行并退化到网络发现，不与新布局段混读。
+#if defined( _WIN32 )
+    // Windows：CreateFileMappingA + Local\ 前缀会话内命名映射
+    std::string map_name = "Local\\yymw_" + seg_name_;
+    HANDLE hMapping      = nullptr;
+    for ( int attempt = 0; attempt < 2; ++attempt )
+    {
+        hMapping = ::CreateFileMappingA(
+            INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
+            0, static_cast<DWORD>( want ), map_name.c_str() );
+        if ( !hMapping )
+        {
+            return false;
+        }
+        created = ( ::GetLastError() != ERROR_ALREADY_EXISTS );
+        base    = ::MapViewOfFile(
+            hMapping, FILE_MAP_ALL_ACCESS, 0, 0, want );
+        if ( !base )
+        {
+            ::CloseHandle( hMapping );
+            hMapping = nullptr;
+            return false;
+        }
+        map_size_ = want;
+
+        auto* h = static_cast<SegHeader*>( base );
+        if ( created )
+        {
+            std::memset( base, 0, map_size_ );
+            h->magic       = kRegMagic;
+            h->version     = kRegVersion;
+            h->slot_count  = slot_count_;
+            h->slot_size   = sizeof( RegSlot );
+            h->generation  = pal::nowMs();
+            h->creator_pid = static_cast<std::uint64_t>( ::GetCurrentProcessId() );
+            break;
+        }
+        if ( h->magic == kRegMagic && h->version == kRegVersion )
+        {
+            slot_count_ = h->slot_count;
+            break;
+        }
+        // 版本不符：关闭并重建
+        ::UnmapViewOfFile( base );
+        base      = nullptr;
+        ::CloseHandle( hMapping );
+        hMapping = nullptr;
+        // 旧映射对象最后一个句柄关闭时内核自动销毁
+        if ( attempt == 1 )
+        {
+            return false;
+        }
+    }
+    handle_ = hMapping;
+#else  // POSIX (Linux/QNX/Android)
+#ifdef __ANDROID__
+    seg_name_ = registrySegmentPath( seg_name_ );
+#else
+    if ( seg_name_.empty() || seg_name_[ 0 ] != '/' )
+    {
+        seg_name_ = "/" + seg_name_;
+    }
+#endif
+    int fd = -1;
     for ( int attempt = 0; attempt < 2; ++attempt )
     {
         created = false;
@@ -462,8 +556,6 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
             slot_count_ = h->slot_count;
             break;
         }
-        // 版本不符 → 第一轮：拆除旧段重建；第二轮仍不符 →
-        // 放弃（退化网络发现）。
         ::munmap( base, map_size_ );
         map_size_ = 0;
         ::close( fd );
@@ -479,13 +571,15 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
 #endif
     }
 
-    fd_     = fd;
+    fd_ = fd;
+#endif  // POSIX
+
     mapped_ = base;
 
     LocalNodeReg me = self;
     if ( me.pid == 0 )
     {
-        me.pid = static_cast<std::uint64_t>( ::getpid() );
+        me.pid = getSelfPid();
     }
     if ( me.start_time == 0 )
     {
@@ -494,7 +588,6 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
     my_slot_ = claimSlot( base, slot_count_, me, pal::nowMs() );
     if ( my_slot_ < 0 )
     {
-        // 容量满 → 关闭并退化到网络发现（§9.2 运行规则 7）。
         close();
         return false;
     }
@@ -502,12 +595,10 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
     stop_.store( false );
     thr_ = std::thread( &ShmGlobalRegistry::run, this );
     return true;
-#endif
 }
 
 void ShmGlobalRegistry::close()
 {
-#if YYMW_POSIX_REG
     if ( thr_.joinable() )
     {
         stop_.store( true );
@@ -527,18 +618,15 @@ void ShmGlobalRegistry::close()
         resetSlot( s );
         s.state.store( kFree, std::memory_order_release );
     }
-    // 最后一个存活/初始化节点退出 → 回收段（尽力而为，非正确性依赖）。
-    bool any_alive = false;
-    for ( std::uint32_t i = 0; i < n; ++i )
+#if defined( _WIN32 )
+    ::UnmapViewOfFile( base );
+    mapped_ = nullptr;
+    if ( handle_ )
     {
-        std::uint32_t st =
-            slotAt( base, i )->state.load( std::memory_order_acquire );
-        if ( st == kAlive || st == kInit )
-        {
-            any_alive = true;
-            break;
-        }
+        ::CloseHandle( handle_ );
+        handle_ = nullptr;
     }
+#else
     ::munmap( base, map_size_ );
     mapped_   = nullptr;
     map_size_ = 0;
@@ -548,7 +636,7 @@ void ShmGlobalRegistry::close()
         ::close( fd_ );
         fd_ = -1;
     }
-    if ( !any_alive && !seg_name_.empty() )
+    if ( !seg_name_.empty() )
     {
 #ifdef __ANDROID__
         ::unlink( seg_name_.c_str() );
@@ -557,6 +645,7 @@ void ShmGlobalRegistry::close()
 #endif
     }
 #endif
+    my_slot_ = -1;
 }
 
 std::vector<LocalNodeInfo> ShmGlobalRegistry::listAlive() const

@@ -17,7 +17,9 @@
 #include <memory>
 #include <vector>
 
+#include "yymw/message.h"
 #include "yyshm/provider.h"
+#include "yyshm/segment.h"
 
 namespace yymw {
 
@@ -27,6 +29,7 @@ struct ShmBuffer::Impl
     std::vector<std::uint8_t> heap;
 
     yyshm::Provider* provider = nullptr;
+    yyshm::SegmentPtr seg;
     yyshm::Descriptor desc {};
     void* data       = nullptr;
     std::size_t size = 0;
@@ -89,6 +92,7 @@ void ShmBuffer::release()
     {
         impl_->provider->deallocate( impl_->desc );
     }
+    impl_->seg.reset();
     impl_->data = nullptr;
     impl_->size = 0;
 }
@@ -151,6 +155,45 @@ bool ShmBufferAccess::inspect( const ShmBuffer& buf,
     return true;
 }
 
+ShmBuffer ShmBufferAccess::makeView( const Message& m,
+                                      std::size_t offset,
+                                      std::size_t length )
+{
+    if ( !m.isShm() || m.data() == nullptr || offset > m.size() )
+    {
+        return ShmBuffer {};
+    }
+    const std::size_t avail = m.size() - offset;
+    if ( length == 0 )
+    {
+        length = avail;
+    }
+    if ( length > avail )
+    {
+        return ShmBuffer {};
+    }
+    auto seg = m.segment();
+    if ( !seg )
+    {
+        return ShmBuffer {};
+    }
+    auto impl      = std::make_unique<ShmBuffer::Impl>();
+    impl->shm      = true;
+    impl->provider = nullptr;
+    impl->seg      = std::move( seg );
+    impl->data = static_cast<std::uint8_t*>( const_cast<void*>( m.data() ) )
+                 + offset;
+    impl->size = length;
+    return ShmBuffer( std::move( impl ) );
+}
+
 }  // namespace detail
+
+ShmBuffer shmBufferView( const Message& m,
+                         std::size_t offset,
+                         std::size_t length )
+{
+    return detail::ShmBufferAccess::makeView( m, offset, length );
+}
 
 }  // namespace yymw

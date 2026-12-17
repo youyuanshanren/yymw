@@ -96,28 +96,23 @@ TEST_CASE( "pubsub tcp e2e: same-process pub/sub exact delivery" )
     mw.shutdown();
 }
 
-TEST_CASE( "pubsub tcp e2e: cross-node TCP loopback pub/sub" )
+TEST_CASE( "pubsub tcp e2e: cross-node zero-config auto-discovery pub/sub" )
 {
-    // A：监听端（发布者）
+    // A：发布端（零配置自动 listen + 注册表通告）
     yymw::Config ca = yymw::Config::createDefault();
-    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    ca.registry.segment_name = "yymw-test-tcp-e2e";
     ca.node_name = "node-A";
     ca.net.ipc_mode = "tcp";  // 本用例专测 TCP 回环路径，关闭同机 UDS 通道
-    ca.listen_endpoint = "tcp/127.0.0.1:0";  // 内核分配临时端口
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    CHECK(wait_until([&] { return ra->listenPort() != 0; }, 2000));
-    const std::uint16_t portA = ra->listenPort();
-    CHECK(portA != 0);
 
-    // B：连接端（订阅者）
+    // B：订阅端（零配置扫描注册表自动发现 A 并直连）
     yymw::Config cb = yymw::Config::createDefault();
-    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cb.registry.segment_name = "yymw-test-tcp-e2e";
     cb.node_name = "node-B";
     cb.net.ipc_mode = "tcp";  // 与 A 一致，关闭同机 UDS 通道
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA);
     auto beB = std::make_unique<yymw::CoreBackend>(cb);
     yymw::CoreBackend* rb = beB.get();
     yymw::Middleware B(std::move(beB));

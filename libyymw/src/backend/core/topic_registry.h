@@ -44,6 +44,8 @@ struct LocalSub
     std::string pattern;
     std::function<void( const Message& )> handler;
     std::shared_ptr<Lane> lane;
+    /// 仅接收远端来源（跳过本机发布回环），供类型化订阅 SourceMask::Remote 用
+    bool remote_only = false;
 };
 
 /************************************************************************
@@ -69,7 +71,8 @@ public:
     std::uint64_t addLocal( const std::string& pattern,
                              const SubInfo& qos,
                              std::function<void( const Message& )> handler,
-                             std::shared_ptr<Lane> lane );
+                             std::shared_ptr<Lane> lane,
+                             bool remote_only = false );
 
     /************************************************************************
      * @brief   按 ID 注销本机订阅

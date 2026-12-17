@@ -36,6 +36,7 @@ yymw 的诞生源于对现有通信中间件的全面审视——对标 zenoh，
 - **数据面**：同机大帧走自研共享内存（`ShmPool` / `ShmRing` / `RefCount` + `FdChannel`），同机小帧或无 SHM 能力订阅者走 UDS；远端按 QoS 走 TCP / UDP / 组播。同一条消息可同时命中本地 SHM 与远端网络订阅者（同机零拷贝 + 远端单发，`fanout_demo` 已验证）。
 - **发现**：本机全局注册表段（零配置同机 topic 自动建连）+ UDP beacon v2 / 静态单播 peer（跨机按 topic 匹配建连、进程崩溃后自动重连）；`discovery.scope=local` 形态下不启动 beacon，同机走注册表、跨设备只经 router 链（DESIGN §9.5/§18.7）。
 - **工程化**：内置迷你 JSON 解析器（零依赖全局配置）、ACL 三维度五生效点、逐主题 `TopicStats`、自研 `FrameCodec`（显式小端序列化）+ 大帧自动拆组包。
+- **进程内类型化总线**：`LocalBus` / `TypedPublisher<T, Codec>` 支持同进程以 `std::shared_ptr<const T>` 零拷贝扇出（通配符、每订阅 strand 保序、有界队列、帧池）；大数据且同系统存在 SHM 订阅者时自动走 `ShmFanout`，本进程类型订阅者与远端共享同一片 SHM 的零拷贝视图，避免拷贝；小数据默认共享智能指针，跨进程/跨设备只编码一次发送。
 - **错误码**：全局 `ErrorCode`（稳定数值 ID，按模块分段）+ 名称/文字描述映射、`ErrorInfo` 载体与日志流直打；`RpcStatus` / `FdStatus` 可桥接为统一错误码。
 
 > 主线即本实现。第三方 zenoh / nng 后端的最后状态保留在 `backend-thirdparty` 分支作历史存档，不再随主线演进。
@@ -47,7 +48,7 @@ yymw 的诞生源于对现有通信中间件的全面审视——对标 zenoh，
 | Linux x86_64 | 已验证（POSIX shm + fd 通道、池化、崩溃强收） | 已验证（TCP / UDP / UDS / 组播 beacon） | 32/32 ctest + 12 个自校验 demo 全绿 |
 | Android arm64 | 已验证（ashmem/memfd + fd 传递、UDS 抽象命名空间） | 已验证（PC ↔ 板 RNDIS 跨机收发与重连） | 20/20 测试 + 11/11 demo 全 PASS；ctest 须上板跑 |
 | QNX 7.1 aarch64le | 代码就绪（GCC 8.3 降为 C++17 + 专用 toolchain） | 代码就绪 | 未完成目标机双进程联调 |
-| Windows i686（mingw 交叉） | 未启用（`ShmGlobalRegistry` Windows 下 `open` 返回 false，SHM 数据面/同机注册表不可用） | 已验证（TCP / UDP / 组播 / 发现 / UDP 回环 IPC / router relay / history） | Win10 实机回归 25/29；4 项失败均为 SHM 机制缺失或路由链待查 |
+| Windows x86_64（mingw 交叉） | 已验证（CreateFileMappingA 命名映射 + PooledProvider/Attacher，零配置 auto-discovery + SHM fanout 零拷贝） | 已验证（TCP / UDP / 组播 / 发现 / UDP 回环 IPC / router relay / history） | Win10 实机回归 **31/31** 全绿 |
 
 > 本目录只放方案与实现，不改动 `../middleware` 与 `../yytools`。`yytools/libyytools/src/share_memory.cpp` 中的 POSIX/SysV 实现作为平台层参考，其“创建/打开 + mmap + 崩溃信号清理”的语义被吸收进 `yyshm` 的 POSIX provider。
 
@@ -76,14 +77,16 @@ yymw/
 ├── CMakeLists.txt                # 顶层构建入口；YYMW_TRANSPORT=core 编译期单选
 ├── LICENSE
 ├── docs/
-│   ├── DESIGN.md                 # 自研中间件详细设计：目标/架构/API/传输/SHM/RPC/发现/ACL/坑/类清单/中心 router（§18）
-│   ├── IMPLEMENTED_FEATURES.md   # 当前已具备功能清单（含 yymw-router / 固定 relay / 历史回看）
+│   ├── DESIGN.md                 # 自研中间件详细设计：目标/架构/API/传输/SHM/RPC/发现/ACL/坑/类清单/中心 router（§18）/进程内类型化总线（§5.7）
+│   ├── INPROC_TYPED_DESIGN.md    # 进程内类型化消息总线设计与实现落地记录（§14）
+│   ├── IMPLEMENTED_FEATURES.md   # 当前已具备功能清单（含 yymw-router / 固定 relay / 历史回看 / 进程内类型化总线）
 │   └── FEATURES_ROADMAP.md       # 未来规划：OPT-02~05 实施状态（relay/router/历史已落地，选举延后）与里程碑
 ├── libyymw/                      # 库本体（源码 + 公开头）
 │   ├── include/
 │   │   ├── yymw/                 # 统一通信层（对外 API，与既有 yymw 头文件兼容）
 │   │   │   ├── middleware.h      #   Middleware / MiddlewareFactory
 │   │   │   ├── publisher.h / subscriber.h
+│   │   │   ├── typed_bus.h / typed_publisher.h / frame_pool.h # 进程内类型化总线与帧池
 │   │   │   ├── message.h / shm_buffer.h
 │   │   │   ├── rpc_client.h / rpc_server.h / rpc_result.h
 │   │   │   ├── error_code.h      #   全局错误码、文字描述、RpcStatus/FdStatus 桥接
@@ -97,7 +100,7 @@ yymw/
 │   │                             # refcount / allocator / fd_channel / event_notifier / cache_ops
 │   └── src/
 │       ├── mw/                   # 应用层实现：middleware / error_code / config_loader / endpoint /
-│       │                         # publisher / subscriber / message / shm_buffer / rpc_*
+│       │                         # publisher / subscriber / typed_bus / message / shm_buffer / rpc_*
 │       ├── backend/core/         # 自研后端（主线）
 │       │   ├── core_backend.cpp/.h   #   后端总装：选路、组网、ACL、RPC、统计
 │       │   ├── node_context.*        #   uuid / host_id / 生命周期
@@ -132,7 +135,7 @@ yymw/
 │   └── reconnect_demo.cpp        #   跨机零配置按 key 建连 + 崩溃重启重连
 ├── apps/
 │   └── yymw-router/              # 中心路由节点常驻进程（DESIGN §18；YYMW_BUILD_ROUTER 默认 ON）
-├── catch_test/                   # 31 个 Catch2 测试目标（单测 + 本机/跨机 e2e）
+├── catch_test/                   # Catch2 测试目标（单测 + 本机/跨机 e2e，含 test_inproc_bus）
 ├── scripts/
 │   ├── package.sh                #   三平台预编译包打包入口
 │   ├── test.sh                   #   测试构建/运行入口（支持只编单个测试目标）
@@ -149,25 +152,37 @@ yymw/
 ```cpp
 #include "yymw/middleware.h"
 
-yymw::Config cfg = yymw::Config::create_default();
+yymw::Config cfg = yymw::Config::createDefault();
 cfg.node_name = "camera-front";
 cfg.net.interfaces = {"192.168.42.1"};              // 双网卡必须显式指定
 cfg.discovery.unicast_peers = {"192.168.42.129:7400"}; // 组播不可用时兜底
 
 auto mw = std::make_unique<yymw::Middleware>();
-if (!mw->initialize(cfg)) { return 1; }             // backend_name() == "core"
+if (!mw->initialize(cfg)) { return 1; }             // backendName() == "core"
 
 // 订阅支持 zenoh 风格通配符：* 一层，**/# 任意层（含零层）
-auto sub = mw->create_subscriber("vehicle/camera/#", [](const yymw::Message& m) {
+auto sub = mw->createSubscriber("vehicle/camera/#", [](const yymw::Message& m) {
     // m.topic() / m.seq() / m.transport() / m.data() / m.size()
 });
-auto pub = mw->create_publisher("vehicle/camera/front/yuv");
+auto pub = mw->createPublisher("vehicle/camera/front/yuv");
 pub->publish("hello");
 
 // 零拷贝发送：达到阈值且 SHM 可用时借出共享内存块，否则堆缓冲兜底
 auto buf = pub->borrow(1920 * 1080 * 3);
 // ... 填充 buf.data() ...
 pub->publish(std::move(buf));
+
+// 进程内类型化总线：同一进程内共享智能指针零拷贝扇出；不要求 initialize 成功
+struct Detection { int x, y; int score; };
+auto typedSub = mw->subscribe<Detection>("algo/det", [](const std::shared_ptr<const Detection>& d) {
+    // 与发布者共享同一对象；通配符 algo/* 可匹配实际 topic
+});
+auto typedPub = mw->createLocalPublisher<Detection>("algo/det"); // 纯本地：不编码、不触达后端
+typedPub->publish(std::make_shared<Detection>(Detection{1, 2, 95}));
+
+// 需要跨进程/跨设备时：提供 Codec（如 TrivialCodec<Detection> 或自定义 encode/decode/SHM codec）
+// 存在同系统 SHM 订阅者时自动走 ShmFanout：本地类型订阅者与远端共享同一片 SHM 视图
+// 远端类型订阅：mw->subscribe<T, Codec>(pattern, handler, yymw::SourceMask::All, codec)
 
 mw->flush(1000);
 auto st = mw->stats();                              // NodeStats，含 st.topics 逐主题指标
@@ -229,6 +244,9 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 8. **有序关停**  
    先停组件与数据面，再停回调池与发现；`flush(timeout_ms)` 排空可靠队列，`shutdown()` 幂等且 `Middleware` 析构前保留 backend，避免回调访问已销毁对象。
 
+9. **类型化进程内总线与按订阅者分发**
+   `LocalBus` 独立于传输后端，每个 `Middleware` 懒创建一份；默认载荷为 `std::shared_ptr<const T>`，共享对象零拷贝扇出到本进程多个线程订阅者。发布时综合本机类型订阅与后端 `ByteInterest` 选择 `ShmFanout`（同系统 SHM 对端存在时，本进程类型订阅者也拿到指向同一片 SHM 的只读视图）、`LocalShared`（共享智能指针 + 字节侧只编码一次）或 `RemoteOnly`（无本地类型订阅者时直接编码发送）。完整设计与取舍见 `docs/INPROC_TYPED_DESIGN.md`。
+
 ---
 
 ## 5. 共享内存与同机多发
@@ -245,6 +263,7 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 - 池化：`ShmPool` 常驻大段 + 固定 slot 空闲栈，fd 只传一次；`generation` 防止迟到读者读到已复用 slot，`retire_grace_ms` 给 attach 留窗口。
 - 崩溃兜底：注册表心跳 + `pid` 存活探测（含启动时间防 pid 复用）+ 超时强收；纯 RAII 无法覆盖进程崩溃，这三件套是必备而非可选。
 - 跨 uid 场景（root 服务 ↔ APK）：`FdChannel` 用 `SO_PEERCRED` 校验 uid，需显式放开 `allow_any_peer_uid`；Android 用抽象命名空间 UDS（`"@"` 前缀）避开目录权限问题。
+- 进程内类型化总线复用已有 SHM 段池：`ShmFanout` 下 `shmBufferView()` 从 `Message` 构造只读 `ShmBuffer` 视图，由 `SegmentPtr` 引用计数保活；本进程类型订阅者与同机远端共享同一片 payload，不再二次拷贝。
 
 ---
 
@@ -313,7 +332,11 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
     "deny_nodes": [], "allow_cidrs": ["192.168.42.0/24"],
     "deny_topics": ["secret/**"], "allow_topics": []
   },
-  "rpc": { "default_timeout_ms": 10000 }
+  "rpc": { "default_timeout_ms": 10000 },
+  "inproc": {
+    "enabled": true, "workers": 1, "queue_capacity": 1024,
+    "overflow": "drop_oldest", "pool_capacity": 0, "enable_frame_pool": true
+  }
 }
 ```
 
@@ -321,7 +344,7 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 
 ```jsonc
 {
-  "node_name": "yymw-router",
+  "node": { "name": "yymw-router", "uuid": "", "host_id": "" },
   "net": { "tcp_listen": "0.0.0.0:7447" },
   "node_role": { "router": true, "system_id": "dev-b" },
   "discovery": { "scope": "local" },
@@ -338,8 +361,9 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/DESIGN.md`](docs/DESIGN.md) | 设计基线与强约束：目标/非目标、总体架构、公开头文件、pub-sub、传输、SHM、RPC、发现、PAL、全局配置、ACL、坑位清单、类清单、测试计划、里程碑、中心路由节点 yymw-router（§18） |
-| [`docs/IMPLEMENTED_FEATURES.md`](docs/IMPLEMENTED_FEATURES.md) | 当前已具备功能清单（含 yymw-router / 固定 relay 单入口扇出 / HistoryStore 历史回看） |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | 设计基线与强约束：目标/非目标、总体架构、公开头文件、pub-sub、传输、SHM、RPC、发现、PAL、全局配置、ACL、坑位清单、类清单 、测试计划、里程碑、中心路由节点 yymw-router（§18）、进程内类型化总线（§5.7） |
+| [`docs/INPROC_TYPED_DESIGN.md`](docs/INPROC_TYPED_DESIGN.md) | 进程内类型化消息总线设计：LocalBus / TypedPublisher / Codec / ShmFanout / 接口与实现落地记录（§14） |
+| [`docs/IMPLEMENTED_FEATURES.md`](docs/IMPLEMENTED_FEATURES.md) | 当前已具备功能清单（含 yymw-router / 固定 relay 单入口扇出 / HistoryStore 历史回看 / 进程内类型化总线） |
 | [`docs/FEATURES_ROADMAP.md`](docs/FEATURES_ROADMAP.md) | OPT-02~05 规划与实施状态：零配置建连 / relay 聚合与扇出 / 中心 router daemon 已落地；自动选举（OPT-04）降级为无专用 router 形态的补充项 |
 | [`scripts/pkg/USAGE.md`](scripts/pkg/USAGE.md) | `scripts/package.sh` 产出的 `dist/yymw` 集成包使用指南（头文件、静态/动态库、`find_package(yymw)`） |
 
@@ -426,17 +450,18 @@ Android 需 `ANDROID_NDK`，QNX 需 `HQX_TOOLCHAIN_PATH`；Android 上 `ctest` �
 | 同机零配置 topic 自动建连 | 注册表槽 v2（pub/sub 主题内联）+ 周期扫描匹配建连，节点重启后自动重建 |
 | ACL 运行时 | 发现 / 连接 / 订阅 / 发布 / RPC 五点全部挂接；`test_acl_runtime` 与 `acl_demo` 覆盖 |
 | 逐主题统计 | `mw.stats().topics` 填充 published / received / dropped / dedup_dropped |
-| Windows 实机 | Win10 回归 25/29 通过（TCP/UDP/组播/发现/UDS 回环 IPC/router relay/history）；4 项失败：shm/registry/fanout（SHM 注册表 Windows 未启用）+ router_chain（待查） |
+| 进程内类型化总线 | `test_inproc_bus` 9 用例 188 断言全绿：配置解析 / LocalBus 扇出与通配符 / FIFO 与重入 / 溢出与异常 / 生命周期与帧池 / 本地 typed 零编码 / typed+byte 单次编码 / 跨 TCP 远端类型订阅 / SHM Fanout 本地视图共享 |
+| Windows 实机 | **Win10 回归 31/31 全通过**。SHM 数据面已移植（CreateFileMappingA 命名映射 + PooledProvider/Attacher），零配置 auto-discovery + SHM fanout 零拷贝全部就绪；网络面（TCP/UDP/组播/发现/UDS 回环 IPC/router relay/history）同步实测通过 |
 
-> QNX 代码已按 GCC 8.3 / C++17 适配并编译就绪，目标机双进程联调待做；Windows 网络面已实机验证（Win10 25/29），SHM 数据面/全局注册表未移植（`ShmGlobalRegistry::open` Windows 返回 false）。
+> QNX 代码已按 GCC 8.3 / C++17 适配并编译就绪，目标机双进程联调待做；Windows 已完成 SHM 数据面与全局注册表移植（CreateFileMappingA 命名映射，跨进程按名 attach，无需 fd 传递），Win10 实机 31/31 测试全绿。
 
 ---
 
 ## 11. 已知边界与后续
 
-- **未实现**：WebSocket 传输（配置字段保留）、转发者自动选举与故障切换（OPT-04，有固定 router 形态后按需）、磁盘持久化历史后端（`IHistoryBackend` 预留）。已实现：relay 聚合订阅 / 单 TCP 入口扇出、中心 `yymw-router` daemon、内存历史回看查询（`docs/DESIGN.md` §18、`docs/FEATURES_ROADMAP.md`）。
+- **未实现**：WebSocket 传输（配置字段保留）、转发者自动选举与故障切换（OPT-04，有固定 router 形态后按需）、磁盘持久化历史后端（`IHistoryBackend` 预留）。已实现：relay 聚合订阅 / 单 TCP 入口扇出、中心 `yymw-router` daemon、内存历史回看查询（`docs/DESIGN.md` §18、`docs/FEATURES_ROADMAP.md`）；进程内类型化总线 Phase 1 + Phase 2 核心（`docs/INPROC_TYPED_DESIGN.md` §14，`publishErased/subscribeErased`、`DeliveryPlan` 缓存、`Frame<T>` 零分配句柄、§13 auth key 延后）。
 - **不承诺**：跨互联网 NAT 穿透、TLS/加密、磁盘持久化、exactly-once；可靠语义为“连接内可靠 + 接收端去重”。
-- **平台**：QNX 实机待验证；Windows 网络面已验证但 SHM 数据面/全局注册表未移植（同机零拷贝与同机自动建连不可用，数据回退 TCP）；Android 上 SHM 与注册表按 `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` 开关编译。
+- **平台**：QNX 实机待验证；Windows 已完整实现 SHM 数据面与全局注册表（CreateFileMappingA，跨进程按名 attach，Win10 31/31 全通过）；Android 上 SHM 与注册表按 `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` 开关编译。
 - **并发测试**：涉及同机注册表的用例必须隔离 `segment_name` 与 topic 前缀，并显式关闭 `registry.auto_connect`。
 
 ---

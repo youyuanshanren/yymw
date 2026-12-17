@@ -18,10 +18,7 @@
 #include "common.h"
 
 #include "yyshm/pool.h"
-
-#if !defined( _WIN32 )
 #include "common/platform_factories.h"
-#endif
 
 namespace yymw {
 namespace core {
@@ -36,10 +33,6 @@ ShmPlane::~ShmPlane()
 bool ShmPlane::init( const ShmConfig& cfg )
 {
     threshold_ = cfg.threshold;
-#if defined( _WIN32 )
-    // Windows 本轮不实现共享内存数据面：退回拷贝/TCP 路径。
-    return false;
-#else
     using namespace yyshm;
     if ( cfg.mode == ShmMode::Disabled )
     {
@@ -60,10 +53,12 @@ bool ShmPlane::init( const ShmConfig& cfg )
 
     // 内层 one-shot Provider：段需容纳整个池 + 段头。
     //   Linux/QNX：shm_open 按名 attach；Android：memfd + FdChannel 传 fd
-    //   （bionic 无 shm_open，与旧 yymw 在安卓设备上已验证的实现一致）。
+    //   （bionic 无 shm_open，与旧 yymw 在安卓设备上已验证的实现一致）；
+    //   Windows：CreateFileMappingA 命名映射（按名 attach，无需 fd 传递）。
     ProviderConfig icfg;
-#if YYMW_PLATFORM_QNX
-    // QNX：/dev/shmem 匿名 shm，协议号 QnxPosix（与 Linux 端 Posix 区分）。
+#if defined( _WIN32 )
+    icfg.protocol = Protocol::Win32;
+#elif YYMW_PLATFORM_QNX
     icfg.protocol = Protocol::QnxPosix;
 #elif defined( __ANDROID__ )
     icfg.protocol = Protocol::Ashmem;
@@ -79,12 +74,15 @@ bool ShmPlane::init( const ShmConfig& cfg )
     // 帧到达订阅端。
     icfg.enable_fd_channel = true;
 #else
-    icfg.enable_fd_channel = false;  // 同机按名 attach，无需 fd 通道
+    // 同机按名 attach，无需 fd 通道（Win32 命名映射 / POSIX shm_open 均支持）。
+    icfg.enable_fd_channel = false;
 #endif
     icfg.allow_any_peer_uid = cfg.allow_any_peer_uid;
     icfg.name_prefix        = cfg.name_prefix;
     icfg.pooled             = false;
-#if YYMW_PLATFORM_QNX
+#if defined( _WIN32 )
+    inner_ = makeWin32Provider();
+#elif YYMW_PLATFORM_QNX
     inner_ = makeQnxPosixProvider();
 #elif defined( __ANDROID__ )
     inner_ = makeAshmemProvider();
@@ -113,7 +111,9 @@ bool ShmPlane::init( const ShmConfig& cfg )
     pooled_ = std::move( pooled );
 
     inner_att_ =
-#if YYMW_PLATFORM_QNX
+#if defined( _WIN32 )
+        makeWin32Attacher();
+#elif YYMW_PLATFORM_QNX
         makeQnxPosixAttacher();
 #elif defined( __ANDROID__ )
         makeAshmemAttacher();
@@ -122,7 +122,6 @@ bool ShmPlane::init( const ShmConfig& cfg )
 #endif
     pooled_att_ = std::make_shared<PooledAttacher>( inner_att_ );
     return true;
-#endif
 }
 
 void ShmPlane::shutdown()

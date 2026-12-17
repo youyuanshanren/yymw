@@ -499,7 +499,17 @@ struct CoreBackend::Impl
         auto nodes = registry->listAlive();
         auto subs  = reg.allLocal();
         auto pubs  = reg.allLocalPubs();
-        if ( nodes.empty() || ( subs.empty() && pubs.empty() ) )
+        // RPC 服务/客户端也算兴趣话题（零配置同机自动建连）
+        std::vector<std::string> rpc_pubs, rpc_subs;
+        {
+            std::lock_guard<std::mutex> lk( rpc_m );
+            for ( auto& kv : rpc_services )
+                rpc_pubs.push_back( kv.first );
+            for ( auto& s : rpc_client_svcs_ )
+                rpc_subs.push_back( s );
+        }
+        bool has_rpc = !rpc_pubs.empty() || !rpc_subs.empty();
+        if ( nodes.empty() || ( subs.empty() && pubs.empty() && !has_rpc ) )
         {
             return;
         }
@@ -520,7 +530,7 @@ struct CoreBackend::Impl
             // HELLO 握手（onPeerUp）按 caps+system_id 复核。
             const bool n_router = ( n.caps & core::kCapRouter ) != 0;
             // 兴趣匹配：我的 sub pattern × 对端 pub topic；我的 pub topic ×
-            // 对端 sub pattern
+            // 对端 sub pattern；RPC 服务名精确匹配
             bool interest = n_router && !is_router && !subs.empty();
             for ( auto& s : subs )
             {
@@ -553,6 +563,37 @@ struct CoreBackend::Impl
                     {
                         break;
                     }
+                }
+            }
+            // RPC 服务名精确匹配：我的 RPC 服务 × 对端 RPC client sub；我的 RPC client sub × 对端 RPC 服务
+            if ( !interest )
+            {
+                for ( auto& rp : rpc_pubs )
+                {
+                    for ( auto& ns : n.subscribe_topics )
+                    {
+                        if ( ns == rp )
+                        {
+                            interest = true;
+                            break;
+                        }
+                    }
+                    if ( interest ) break;
+                }
+            }
+            if ( !interest )
+            {
+                for ( auto& rs : rpc_subs )
+                {
+                    for ( auto& np : n.publish_topics )
+                    {
+                        if ( np == rs )
+                        {
+                            interest = true;
+                            break;
+                        }
+                    }
+                    if ( interest ) break;
                 }
             }
             if ( !interest )
@@ -1986,6 +2027,7 @@ struct CoreBackend::Impl
             std::lock_guard<std::mutex> lk( rpc_m );
             rpc_services[ service ] = std::move( fn );
         }
+        syncRegistryTopics();  // 零配置同机自动建连：RPC 服务名注册到注册表
         if ( tcp )
         {
             for ( auto& node : tcp->connectedNodes() )
@@ -2000,8 +2042,11 @@ struct CoreBackend::Impl
 
     void unregisterService( const std::string& service )
     {
-        std::lock_guard<std::mutex> lk( rpc_m );
-        rpc_services.erase( service );
+        {
+            std::lock_guard<std::mutex> lk( rpc_m );
+            rpc_services.erase( service );
+        }
+        syncRegistryTopics();  // 零配置同机自动建连：RPC 服务名注销
     }
 
     // RPC 客户端服务名登记（通告为 sub pattern，跨机 RPC 按 key 建连）
@@ -3032,6 +3077,119 @@ std::unique_ptr<ISubscriberBackend> CoreBackend::createSubscriber(
     return std::make_unique<CoreSubscriberBackend>( this, id, topic, recv );
 }
 
+std::unique_ptr<ISubscriberBackend> CoreBackend::createRemoteSubscriber(
+    const std::string& topic,
+    Subscriber::MessageHandler handler )
+{
+    // 订阅层 ACL 与普通订阅一致；免检仅针对本进程 LocalBus 路径。
+    if ( !pimpl_->acl.allowTopic( topic ) )
+    {
+        YYMW_CORE_LOG( 1,
+                       "acl: local remote-subscribe '%s' denied",
+                       topic.c_str() );
+        return nullptr;
+    }
+    auto recv        = std::make_shared<std::atomic<std::uint64_t>>( 0 );
+    auto user        = std::move( handler );
+    std::uint64_t id = registerSubscriber(
+        topic,
+        1,
+        core::kTransTcp,
+        5,
+        0,
+        [ recv, user ]( const Message& m )
+        {
+            recv->fetch_add( 1, std::memory_order_relaxed );
+            if ( user )
+            {
+                user( m );
+            }
+        },
+        true );
+    return std::make_unique<CoreSubscriberBackend>( this, id, topic, recv );
+}
+
+ByteInterest CoreBackend::byteInterest( const std::string& topic )
+{
+    ByteInterest out;
+    // 1) 本机字节订阅（排除 remote-only 代理）
+    auto locals = pimpl_->reg.matchLocal( topic );
+    for ( const auto& sub : locals )
+    {
+        if ( sub && !sub->remote_only )
+        {
+            out.local_byte = true;
+            break;
+        }
+    }
+    // 2) 远端订阅者按对端能力拆分：同机 SHM / 同机拷贝 / 跨 host
+    auto peers = pimpl_->reg.peersMatching( topic );
+    if ( !peers.empty() )
+    {
+        std::lock_guard<std::mutex> lk( pimpl_->peers_m );
+        for ( const auto& node_id : peers )
+        {
+            auto it = pimpl_->peers.find( node_id );
+            if ( it == pimpl_->peers.end() )
+            {
+                ++out.remote_peers;
+                continue;
+            }
+            const auto& pr = it->second;
+            if ( ( pr.caps & core::kCapRouter ) != 0 )
+            {
+                out.relay_downstream = true;
+            }
+            if ( pr.host_id == pimpl_->ctx.host_id )
+            {
+                if ( ( pr.caps & core::kCapShm ) != 0 )
+                {
+                    ++out.same_host_shm_peers;
+                }
+                else
+                {
+                    ++out.same_host_copy_peers;
+                }
+            }
+            else
+            {
+                ++out.remote_peers;
+            }
+        }
+    }
+    return out;
+}
+
+Message CoreBackend::shareShm( const ShmBuffer& buffer )
+{
+    if ( !pimpl_->shm || !pimpl_->shm->enabled() )
+    {
+        return Message::makeInvalid();
+    }
+    yyshm::Descriptor desc {};
+    void* data         = nullptr;
+    std::size_t length = 0;
+    if ( !detail::ShmBufferAccess::inspect( buffer, &desc, &data, &length )
+         || length == 0 )
+    {
+        return Message::makeInvalid();
+    }
+    auto seg = pimpl_->shm->attach( desc );
+    if ( !seg )
+    {
+        return Message::makeInvalid();
+    }
+    return Message::makeShm( std::move( seg ),
+                             0,
+                             length,
+                             std::string(),
+                             0,
+                             std::string(),
+                             std::string(),
+                             "shm",
+                             0 );
+}
+
 std::unique_ptr<IRpcServerBackend> CoreBackend::createRpcServer(
     const std::string& service,
     std::function<std::string( const std::string& )> handler )
@@ -3445,7 +3603,8 @@ std::uint64_t CoreBackend::registerSubscriber(
     std::uint8_t transports,
     std::uint8_t priority,
     std::uint16_t deadline_ms,
-    std::function<void( const Message& )> handler )
+    std::function<void( const Message& )> handler,
+    bool remote_only )
 {
     SubInfo q;
     q.pattern     = pattern;
@@ -3454,8 +3613,8 @@ std::uint64_t CoreBackend::registerSubscriber(
     q.priority    = priority;
     q.deadline_ms = deadline_ms;
     auto lane     = pimpl_->exec.makeLane();
-    std::uint64_t id =
-        pimpl_->reg.addLocal( pattern, q, std::move( handler ), lane );
+    std::uint64_t id = pimpl_->reg.addLocal(
+        pattern, q, std::move( handler ), lane, remote_only );
     pimpl_->broadcastSub( pattern, q );
     pimpl_->syncRegistryTopics();  // 同机零配置自动建连数据源（DESIGN_OPT
                                      // §3.0）

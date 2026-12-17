@@ -25,7 +25,6 @@
 
 using namespace std::chrono_literals;
 
-static constexpr std::uint16_t kPort = 17620;
 static constexpr std::size_t kFrame = 1ull << 20;  // 1MB 视频帧
 
 static std::string makeFrame(std::size_t n, std::uint8_t seq)
@@ -60,11 +59,14 @@ struct Collector
 
 TEST_CASE( "pubsub fanout: same-host SHM + cross-host TCP per-subscriber routing" )
 {
-    // ---- P：发布者（同机 SHM 数据面开启）----
+    // ---- P：发布者（固定端口供 R 显式连接；L 经 auto-discovery 自动发现）----
     yymw::Config cp = yymw::Config::createDefault();
-    cp.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cp.registry.segment_name = "yymw-test-fanout-uid-" +
+                               std::to_string(
+                                   reinterpret_cast<std::uintptr_t>( &cp ) );
+    cp.registry.heartbeat_ms = 200;
+    cp.registry.dead_ms = 600;
     cp.node_name = "fan-P";
-    cp.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
     cp.shm.mode = yymw::ShmMode::External;
     cp.shm.alloc_mode = yymw::ShmAllocMode::Pooled;
     cp.shm.threshold = 4096;
@@ -73,27 +75,28 @@ TEST_CASE( "pubsub fanout: same-host SHM + cross-host TCP per-subscriber routing
     cp.shm.pool_wait_ms = 2000;
     cp.shm.pool_retire_grace_ms = 150;
     cp.shm.name_prefix = "yymw-fanout";
+    constexpr auto kPort = 18765;
+    cp.listen_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
     auto beP = std::make_unique<yymw::CoreBackend>(cp);
     yymw::CoreBackend* rp = beP.get();
     auto P = std::make_unique<yymw::Middleware>(std::move(beP));
     CHECK(P->initialize(cp));
     CHECK(rp->effectiveShmMode() == yymw::ShmMode::External);
 
-    // ---- L：同机订阅者（host_id 相同、SHM 能力开启 → 应走 SHM 描述符）----
+    // ---- L：同机订阅者（零配置扫描注册表自动发现 P 并直连；不设监听端口）----
     yymw::Config cl = cp;
     cl.node_name = "fan-L";
-    cl.listen_endpoint.clear();
-    cl.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
+    cl.listen_endpoint.clear();  // L 是零配置订阅端，auto-discovery 拨号 P
     auto L = std::make_unique<yymw::Middleware>();
     CHECK(L->initialize(cl));
 
-    // ---- R：异机模拟（host_id 显式不同、SHM 关 → 应走网络拷贝）----
+    // ---- R：异机模拟（host_id 不同 → 走网络拷贝；需显式 connect_endpoint）----
     yymw::Config cr = yymw::Config::createDefault();
-    cr.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cr.registry.segment_name = "yymw-test-fanout";
     cr.node_name = "fan-R";
-    cr.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
     cr.shm.mode = yymw::ShmMode::Disabled;
     cr.discovery.host_id = "other-device";  // 与本机不同 → 发布端按异机选路
+    cr.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
     auto R = std::make_unique<yymw::Middleware>();
     CHECK(R->initialize(cr));
 
@@ -104,6 +107,14 @@ TEST_CASE( "pubsub fanout: same-host SHM + cross-host TCP per-subscriber routing
     CHECK(subR != nullptr);
     auto pub = P->createPublisher("cam/yuv");
     CHECK(pub != nullptr);
+
+    // 等待零配置自动发现建连（两个订阅者都连上）
+    bool connected = false;
+    for (int i = 0; i < 500 && !connected; ++i) {
+        connected = P->stats().peers_connected >= 2;
+        std::this_thread::sleep_for(10ms);
+    }
+    CHECK(connected);
 
     // 等两个订阅者的 SUB 都传播到发布端
     bool both = false;

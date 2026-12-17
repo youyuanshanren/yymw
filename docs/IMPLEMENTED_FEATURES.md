@@ -1,8 +1,8 @@
 # yymw 当前已具备功能清单
 
-> 文档生成日期：2026-12-11  
+> 文档生成日期：2026-12-17（进程内类型化总线落地更新）
 > 依据：`libyymw/` 源码实现 + `catch_test/` 测试验证  
-> 详细设计：见 `DESIGN.md`
+> 详细设计：见 `DESIGN.md`、`INPROC_TYPED_DESIGN.md`
 
 ---
 
@@ -55,6 +55,8 @@
 | 远端 UDP 不可靠投递 | `Router` + `DatagramTransport` | ✅ | |
 | 去重（防止网络路径重复） | `DedupWindow` | ✅ | `(source_node, msg_id)` 环形位图窗口去重 |
 | 多发语义 | `Router` | ✅ | 同一条消息：本机 SHM 写一次 + 每个远端各发一次 |
+| 进程内类型化发布/订阅 | `LocalBus` / `TypedPublisher` | ✅ | `std::shared_ptr<const T>` 零拷贝扇出、通配符、每订阅 strand FIFO、有界队列与溢出策略、异常隔离、帧池；详见 §15 |
+| 按订阅者组合分发 | `TypedPublisher` + `ByteInterest` | ✅ | `ShmFanout`（同系统 SHM 对端 + 本进程共享同一片 SHM 视图）/ `LocalShared` / `RemoteOnly`；字节侧只编码一次并复用分块 |
 
 ---
 
@@ -91,7 +93,7 @@
 
 | 功能 | 实现类 | 状态 | 说明 |
 |---|---|---|---|
-| 全局注册表段 | `ShmGlobalRegistry` | ✅ | 全系统唯一 POSIX 共享内存段，定长节点槽数组 + 心跳扫描；Windows 未启用（`open` 返回 false），同机自动建连/SHM 数据面在 Windows 不可用 |
+| 全局注册表段 | `ShmGlobalRegistry` | ✅ | POSIX: `shm_open/mmap`；Windows: `CreateFileMappingA` 命名映射，按名跨进程 attach 无需 fd 传递；定长节点槽数组 + 心跳扫描 + 进程存活检测 |
 | 注册表槽 v2 内联 pub/sub 主题 | `ShmGlobalRegistry` | ✅ | 主题变更即时 bump `topics_version`，无需版本号协商 |
 | 零配置同机自动建连 | `CoreBackend::autoconnectScan()` | ✅ | 默认开启（`registry.auto_connect=true`）；周期扫描注册表存活节点主题集合 → TopicMatcher 匹配 → 自动建连；uuid 小者发起防互拨 |
 | 同机节点心跳与异常清理 | `ShmGlobalRegistry` | ✅ | 心跳超时（默认 3s）+ pid 存活探测 → 标记 Dead → 回收槽位 |
@@ -140,6 +142,7 @@
 | Descriptor 显式序列化 | `ShmPlane::serializeDesc/deserializeDesc` | ✅ | 显式小端，禁止裸结构体上线 |
 | POSIX 抽象套接字命名 | `IpcTransport` | ✅ | Android 支持 `@` 前缀 |
 | 同机数据面启用/回退 | `ShmPlane::init()` | ✅ | 不支持 POSIX SHM 的平台 init() 返回 false，上层自动退回拷贝路径 |
+| SHM 只读零拷贝视图 | `shmBufferView(Message, offset, length)` | ✅ | 返回持有 `SegmentPtr` 引用的只读 `ShmBuffer`；类型化 `ShmFanout` 下本地订阅者共享同一片 SHM payload |
 
 ---
 
@@ -156,6 +159,7 @@
 | 订阅层 ACL | `CoreBackend` + `AclEngine` | ✅ | SUB pattern 命中 deny_topics → 拒绝 |
 | 发布层 ACL | `Router` + `AclEngine` | ✅ | 本机发布前校验 |
 | 同机 SHM 路径 ACL 不绕过 | `ShmPlane` 投递前过 ACL | ✅ | |
+| 进程内类型化路径免检 | `LocalBus` | ✅ | 进程内不接 ACL 引擎；远端类型订阅代理注册到后端时仍按订阅 ACL 校验 |
 
 ---
 
@@ -195,6 +199,7 @@
 | relay 段（enabled/fanout/direct_fallback/backpressure/max_queue_depth） | ✅ | 固定 relay 数据面（DESIGN §18.3） |
 | router 段（enabled/priority/advertise/control_services/peers） | ✅ | 中心节点能力开关 + `peers` 静态互联对端列表（DESIGN §18.5-§18.7） |
 | history 段（patterns/max_bytes_per_topic/depth/ttl_ms） | ✅ | 内存环形回看三重上限（DESIGN §18.4） |
+| inproc 段（enabled/workers/queue_capacity/overflow/pool_capacity/enable_frame_pool） | ✅ | 进程内类型化总线配置；`overflow` 非法值告警并回退 `drop_oldest`（DESIGN §5.7） |
 
 ---
 
@@ -215,7 +220,7 @@
 - **Linux x86_64**：完整编译 + 单测全绿 + 跨机实机验证通过
 - **Android arm64**：完整编译 + 单测全绿 + 板端实机验证通过
 - **QNX aarch64**：编译通过（qnx710 工具链），无可用设备运行时测试
-- **Windows i686（mingw 交叉）**：编译 0 错 0 警 + Win10 实机回归 25/29 通过。未过的 4 项：`test_pubsub_shm_e2e` / `test_pubsub_registry_e2e` / `test_pubsub_fanout`（`ShmGlobalRegistry::open` 在 Windows 返回 false，注册表/SHM 数据面未启用，数据回退 TCP 后收 0 条）+ `test_router_chain_e2e`（路由链场景待查）。网络面（TCP/UDP/组播/发现/IPC/relay/history）全部实测通过
+- **Windows x86_64（mingw 交叉）**：编译 0 错 0 警 + Win10 实机回归 **31/31 全绿**。SHM 数据面已移植（CreateFileMappingA 命名映射 + PooledProvider/Attacher），零配置 auto-discovery + SHM fanout 零拷贝全部就绪；网络面（TCP/UDP/组播/发现/IPC/relay/history）同步实测通过
 
 ---
 
@@ -283,12 +288,31 @@
 
 ---
 
-## 15. 项目结构
+## 15. 进程内类型化消息总线（INPROC_TYPED_DESIGN Phase 1 + Phase 2 核心）
+
+| 功能 | 实现类 | 状态 | 说明 |
+|---|---|---|---|
+| 本地类型总线 | `LocalBus`（typed_bus.h/.cpp） | ✅ | 按 topic + `* / ** / #` 通配符匹配；每订阅独立 strand 串行 FIFO；有界队列 `drop_oldest`/`drop_newest`；回调异常隔离与计数；`stats()`/`subscriberCount()`/`close()`；回调内可重入发布/订阅/退订 |
+| 类型化订阅句柄 | `TypedSubscription<T>` | ✅ | RAII move-only，reset/析构自动退订；句柄可晚于 `LocalBus` 析构 |
+| 类型化发布者 | `TypedPublisher<T, Codec>`（typed_publisher.h） | ✅ | `publish(shared_ptr<const T>)` / `publish(const T&)` / `emplace` / `acquire` / 统计；`NoCodec<T>` 本地零编码、`TrivialCodec<T>` 字节/SHM codec |
+| 分发模式 | `DeliveryMode` | ✅ | `ShmFanout` / `LocalShared` / `RemoteOnly`；发布时按本地类型订阅数与后端兴趣实时决策 |
+| SHM 共享主表示 | `ShmFanout` + `shmBufferView` | ✅ | 同系统存在 `kCapShm` 对端且 Codec `kShmCapable`、`borrow` 实际返回 SHM 时，payload 只写一片 SHM；本进程类型订阅者收到指向同一片 SHM 的零拷贝 `shared_ptr<const T>`（引用计数挂 `SegmentPtr`），远端走 SHM 描述符/UDS/TCP 回退 |
+| 帧池 | `FramePool<T>`（frame_pool.h） | ✅ | 按类型复用槽位，`acquire/emplace/poolStats`；池满堆分配回退并计数；`enable_frame_pool=false` 关闭 |
+| 远端类型订阅 | `Middleware::subscribe<T, Codec>` + `SourceMask` | ✅ | `Local`/`Remote`/`All`；`Remote/All` 经 remote-only 后端代理（跳过本机发布回环）复用 `Subscriber` 重组后解码，再汇入同一 strand |
+| 后端兴趣与视图扩展 | `IBackendManager::byteInterest` / `createRemoteSubscriber` / `shareShm` | ✅ | 默认保守实现兼容自定义后端；`CoreBackend` 按本机非 remote-only 订阅、同机 `kCapShm` 对端、跨 host 与 router 下游统计 |
+| 配置 | `Config::inproc` + JSON `inproc` 段 | ✅ | `enabled/workers/queue_capacity/overflow/pool_capacity/enable_frame_pool`，缺省向后兼容 |
+| 测试 | `test_inproc_bus` | ✅ | 9 用例 188 断言：配置、LocalBus 基础/通配符/类型不匹配/FIFO/重入/溢出/异常/生命周期/帧池、本地 typed 零编码、typed+byte 共存单次编码、跨 TCP 远端类型订阅、SHM Fanout 本地视图共享 |
+
+> 暂缓项：`publishErased/subscribeErased`、`DeliveryPlan` 缓存与失效通知、`Frame<T>/FrameBox` 零分配句柄、§13 auth key 握手；详见 `docs/INPROC_TYPED_DESIGN.md` §14.3。
+
+---
+
+## 16. 项目结构
 
 ```
 libyymw/
   include/
-    yymw/         # 公开头文件（稳定 API）
+    yymw/         # 公开头文件（稳定 API）：含 typed_bus.h / typed_publisher.h / frame_pool.h
     yyshm/        # 共享内存子库公开头文件
   src/
     backend/core/
@@ -298,7 +322,7 @@ libyymw/
                   # ShmPlane / ShmGlobalRegistry / Chunker / FrameCodec
                   # CallbackExecutor / NodeContext / TimerHeap / PeerSendQueue
                   # DedupWindow / HistoryStore
-    mw/           # 公共 API 层实现（Middleware / Publisher / Subscriber 等）
+    mw/           # 公共 API 层实现（Middleware / Publisher / Subscriber / typed_bus 等）
     pal/          # 平台适配层（epoll / poll / WSAPoll / socket / time）
     shm/          # 共享内存 Provider/Attacher 平台实现
       linux/      # PosixProvider / DmabufProvider
@@ -311,4 +335,6 @@ libyymw/
 
 ```
 apps/yymw-router/ # 中心路由节点常驻进程（DESIGN §18.6）
+
+catch_test/test_inproc_bus.cpp # 进程内类型化总线单测/e2e（9 用例）
 ```

@@ -176,6 +176,9 @@ private:
     void* mapped_         = nullptr;
     std::size_t map_size_ = 0;
     int fd_               = -1;
+#if defined( _WIN32 )
+    void* handle_ = nullptr;  // Windows HANDLE (CreateFileMappingA)
+#endif
     std::string seg_name_;
     int my_slot_                = -1;
     std::uint32_t slot_count_   = 0;

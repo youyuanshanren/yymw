@@ -45,7 +45,6 @@ TEST_CASE( "rpc e2e: local service sync/async/RpcResult" )
     // Part 1：本节点服务（本机直调，不经网络）
     // =================================================================
     yymw::Config cfg = yymw::Config::createDefault();
-    cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cfg.node_name = "rpc-self";
     auto be = std::make_unique<yymw::CoreBackend>(cfg);
     yymw::Middleware mw(std::move(be));
@@ -84,19 +83,17 @@ TEST_CASE( "rpc e2e: local service sync/async/RpcResult" )
 TEST_CASE( "rpc e2e: cross-node TCP sync/async/RpcResult" )
 {
     // =================================================================
-    // Part 2：跨节点 TCP（A 提供服务，B 连接并调用）
+    // Part 2：跨节点（A 提供服务，B 零配置自动发现并调用）
     // =================================================================
     yymw::Config ca = yymw::Config::createDefault();
-    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    ca.registry.segment_name = "yymw-test-rpc-e2e";
+    ca.registry.heartbeat_ms = 200;
+    ca.registry.dead_ms = 600;
     ca.node_name = "rpc-A";
-    ca.listen_endpoint = "tcp/127.0.0.1:0";
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    CHECK(wait_until([&] { return ra->listenPort() != 0; }, 2000));
-    const std::uint16_t portA = ra->listenPort();
-    CHECK(portA != 0);
 
     auto server = A.createRpcServer(
         "sum", [](const std::string& req) {
@@ -109,19 +106,24 @@ TEST_CASE( "rpc e2e: cross-node TCP sync/async/RpcResult" )
     CHECK(server != nullptr);
 
     yymw::Config cb = yymw::Config::createDefault();
-    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cb.registry.segment_name = "yymw-test-rpc-e2e";
+    cb.registry.heartbeat_ms = 200;
+    cb.registry.dead_ms = 600;
     cb.node_name = "rpc-B";
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA);
     auto beB = std::make_unique<yymw::CoreBackend>(cb);
     yymw::CoreBackend* rb = beB.get();
     yymw::Middleware B(std::move(beB));
     CHECK(B.initialize(cb));
 
-    // 等待服务通告（MSG_SVC_ADVERTISE）传播到 B
-    CHECK(wait_until([&] { return rb->hasRemoteService("sum"); }, 3000));
-
+    // 先创建 RPC client（注册 "sum" 为 sub pattern，让 auto-discovery 能匹配）
     auto client = B.createRpcClient("sum");
     CHECK(client != nullptr);
+
+    // 零配置自动发现建连 + 服务通告传播
+    CHECK(wait_until([&] { return B.stats().peers_connected > 0; }, 5000));
+    // 等待服务通告（MSG_SVC_ADVERTISE）传播到 B
+    CHECK(wait_until([&] { return rb->hasRemoteService("sum"); }, 5000));
+
     CHECK(client->call("2,3", 3000) == "5");
 
     yymw::RpcResult r;
@@ -149,7 +151,6 @@ TEST_CASE( "rpc e2e: cross-node TCP sync/async/RpcResult" )
 TEST_CASE( "rpc e2e: no service returns NoService" )
 {
     yymw::Config cfg = yymw::Config::createDefault();
-    cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cfg.node_name = "rpc-nosvc";
     auto be = std::make_unique<yymw::CoreBackend>(cfg);
     yymw::Middleware mw(std::move(be));
@@ -169,14 +170,12 @@ TEST_CASE( "rpc e2e: slow handler returns Timeout" )
     // Part 4：超时 → Timeout（跨节点，handler 慢于客户端超时）
     // =================================================================
     yymw::Config ca = yymw::Config::createDefault();
-    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    ca.registry.segment_name = "yymw-test-rpc-slow";
     ca.node_name = "rpc-slow-A";
-    ca.listen_endpoint = "tcp/127.0.0.1:0";
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    CHECK(wait_until([&] { return ra->listenPort() != 0; }, 2000));
 
     auto server = A.createRpcServer("slow", [](const std::string& req) {
         std::this_thread::sleep_for(600ms);
@@ -185,17 +184,19 @@ TEST_CASE( "rpc e2e: slow handler returns Timeout" )
     CHECK(server != nullptr);
 
     yymw::Config cb = yymw::Config::createDefault();
-    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cb.registry.segment_name = "yymw-test-rpc-slow";
     cb.node_name = "rpc-slow-B";
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(ra->listenPort());
     auto beB = std::make_unique<yymw::CoreBackend>(cb);
     yymw::CoreBackend* rb = beB.get();
     yymw::Middleware B(std::move(beB));
     CHECK(B.initialize(cb));
-    CHECK(wait_until([&] { return rb->hasRemoteService("slow"); }, 3000));
 
     auto client = B.createRpcClient("slow");
     CHECK(client != nullptr);
+
+    CHECK(wait_until([&] { return B.stats().peers_connected > 0; }, 5000));
+    CHECK(wait_until([&] { return rb->hasRemoteService("slow"); }, 5000));
+
     yymw::RpcResult r;
     auto t0 = std::chrono::steady_clock::now();
     CHECK(!client->call("go", r, 150));  // 150ms 超时 < 600ms handler
@@ -217,7 +218,6 @@ TEST_CASE( "rpc e2e: concurrent calls all correct" )
     // Part 5：并发调用（本节点服务，多线程同时发起）
     // =================================================================
     yymw::Config cfg = yymw::Config::createDefault();
-    cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     cfg.node_name = "rpc-conc";
     auto be = std::make_unique<yymw::CoreBackend>(cfg);
     yymw::Middleware mw(std::move(be));
@@ -258,14 +258,12 @@ TEST_CASE( "rpc e2e: large payload round-trip over TCP" )
     // Part 6：大载荷（≥1MB 请求/响应经 TCP 原样往返）
     // =================================================================
     yymw::Config ca = yymw::Config::createDefault();
-    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    ca.registry.segment_name = "yymw-test-rpc-big";
     ca.node_name = "rpc-big-A";
-    ca.listen_endpoint = "tcp/127.0.0.1:0";
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    CHECK(wait_until([&] { return ra->listenPort() != 0; }, 2000));
 
     // 服务端回显并附加前缀（响应同样为大载荷）
     auto server = A.createRpcServer("big", [](const std::string& req) {
@@ -274,17 +272,18 @@ TEST_CASE( "rpc e2e: large payload round-trip over TCP" )
     CHECK(server != nullptr);
 
     yymw::Config cb = yymw::Config::createDefault();
-    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cb.registry.segment_name = "yymw-test-rpc-big";
     cb.node_name = "rpc-big-B";
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(ra->listenPort());
     auto beB = std::make_unique<yymw::CoreBackend>(cb);
     yymw::CoreBackend* rb = beB.get();
     yymw::Middleware B(std::move(beB));
     CHECK(B.initialize(cb));
-    CHECK(wait_until([&] { return rb->hasRemoteService("big"); }, 3000));
 
     auto client = B.createRpcClient("big");
     CHECK(client != nullptr);
+
+    CHECK(wait_until([&] { return B.stats().peers_connected > 0; }, 5000));
+    CHECK(wait_until([&] { return rb->hasRemoteService("big"); }, 5000));
 
     std::string big(1u << 20, 'x');  // 1 MiB
     for (std::size_t i = 0; i < big.size(); ++i) {
@@ -310,7 +309,6 @@ TEST_CASE( "rpc e2e: waitForService readiness" )
 {
     // ---- 本机：服务未注册 → 立即查询与短等待均为 false；注册后立即可见 ----
     yymw::Config cfg = yymw::Config::createDefault();
-    cfg.registry.auto_connect = false;
     auto mw = std::make_unique<yymw::Middleware>();
     CHECK(mw->initialize(cfg));
 
@@ -335,9 +333,8 @@ TEST_CASE( "rpc e2e: waitForService readiness" )
 
     // ---- 跨节点：等服务通告到达后再调用，首个跨机调用不再返回 NoService ----
     yymw::Config ca = yymw::Config::createDefault();
-    ca.registry.auto_connect = false;
+    ca.registry.segment_name = "yymw-test-rpc-wait";
     ca.node_name = "wait-A";
-    ca.listen_endpoint = "tcp/127.0.0.1:0";
     ca.shm.mode = yymw::ShmMode::Disabled;
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
     yymw::CoreBackend* ra = beA.get();
@@ -346,13 +343,10 @@ TEST_CASE( "rpc e2e: waitForService readiness" )
     auto srv = A.createRpcServer(
         "svc-remote", [](const std::string& q) { return "pong:" + q; });
     CHECK(srv != nullptr);
-    const std::uint16_t port = ra->listenPort();  // 临时端口由内核分配
-    CHECK(port != 0);
 
     yymw::Config cb = yymw::Config::createDefault();
-    cb.registry.auto_connect = false;
+    cb.registry.segment_name = "yymw-test-rpc-wait";
     cb.node_name = "wait-B";
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(port);
     cb.shm.mode = yymw::ShmMode::Disabled;
     auto beB = std::make_unique<yymw::CoreBackend>(cb);
     yymw::Middleware B(std::move(beB));

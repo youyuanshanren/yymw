@@ -19,8 +19,6 @@
 
 using namespace std::chrono_literals;
 
-static constexpr std::uint16_t kPort = 17612;
-
 using yymw::TopicStats;
 
 static const TopicStats* findTopic(const std::vector<TopicStats>& v, const std::string& t)
@@ -36,17 +34,15 @@ static const TopicStats* findTopic(const std::vector<TopicStats>& v, const std::
 TEST_CASE( "topic stats: per-topic published/received counters" )
 {
     yymw::Config ca = yymw::Config::createDefault();
-    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    ca.registry.segment_name = "yymw-test-topic-stats";
     ca.node_name = "ts-A";
-    ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
     ca.shm.mode = yymw::ShmMode::Disabled;
     auto A = std::make_unique<yymw::Middleware>();
     CHECK(A->initialize(ca));
 
     yymw::Config cb = yymw::Config::createDefault();
-    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cb.registry.segment_name = "yymw-test-topic-stats";
     cb.node_name = "ts-B";
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
     cb.shm.mode = yymw::ShmMode::Disabled;
     auto B = std::make_unique<yymw::Middleware>();
     CHECK(B->initialize(cb));

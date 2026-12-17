@@ -43,6 +43,7 @@ set(YYMW_TEST_LIST
     test_chunker
     test_qos
     test_config_ext
+    test_inproc_bus
     test_pubsub_datagram_e2e
     test_pubsub_be_e2e
     test_pubsub_ipc_e2e
@@ -63,7 +64,8 @@ set(YYMW_TEST_LIST
     test_history_store
     test_router_relay_e2e
     test_router_history_e2e
-    test_router_chain_e2e)
+    test_router_chain_e2e
+    test_typed_mixed_e2e)
 
 if(WIN32)
     # 这三个 e2e 依赖 fork() / waitpid() / SIGKILL 构造崩溃场景，

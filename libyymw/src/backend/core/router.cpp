@@ -94,7 +94,7 @@ bool Router::routePublish( const std::string& topic,
     auto locals = reg_.matchLocal( topic );
     for ( auto& sub : locals )
     {
-        if ( !sub || !sub->handler )
+        if ( !sub || !sub->handler || sub->remote_only )
         {
             continue;
         }
@@ -272,7 +272,7 @@ void Router::deliverShmLocal( const std::string& topic,
     const std::size_t len = seg->size();
     for ( auto& sub : locals )
     {
-        if ( !sub || !sub->handler )
+        if ( !sub || !sub->handler || sub->remote_only )
         {
             continue;
         }

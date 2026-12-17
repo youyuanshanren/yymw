@@ -5,6 +5,7 @@
 //   随 Message 生命周期），transport=="shm"。
 //   Linux：POSIX shm 按名 attach；Android：memfd + FdChannel 传 fd
 //   （与旧 yymw 安卓已验证路径一致）。
+//   零配置自动发现：无需 IP / 端口，registry.auto_connect=true（默认）。
 // =============================================================================
 #include <atomic>
 #include <chrono>
@@ -30,8 +31,6 @@ using namespace std::chrono_literals;
         }                                                                                 \
     } while (0)
 
-static constexpr std::uint16_t kPort = 17602;
-
 int main()
 {
     const bool kExpectShm = true;  // Linux/Android 均支持 External 零拷贝
@@ -48,19 +47,19 @@ int main()
         c.shm.name_prefix = "yymw-shm-demo";
     };
 
-    // A：监听端（发布者）
+    // A：发布端（零配置自动 listen + 注册表通告）
     yymw::Config ca = yymw::Config::createDefault();
     setup(ca, "shm-A");
-    ca.listen_endpoint = "tcp/0.0.0.0:" + std::to_string(kPort);
+    ca.registry.segment_name = "yymw-shm-demo";
     auto A = std::make_unique<yymw::Middleware>();
     CHECK(A->initialize(ca));
     CHECK(A->effectiveShmMode() ==
           (kExpectShm ? yymw::ShmMode::External : yymw::ShmMode::Disabled));
 
-    // B：连接端（订阅者）
+    // B：订阅端（零配置扫描注册表自动发现 A 并直连）
     yymw::Config cb = yymw::Config::createDefault();
     setup(cb, "shm-B");
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(kPort);
+    cb.registry.segment_name = "yymw-shm-demo";
     auto B = std::make_unique<yymw::Middleware>();
     CHECK(B->initialize(cb));
 

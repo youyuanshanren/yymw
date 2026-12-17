@@ -157,6 +157,33 @@ public:
         const std::string& connect_endpoint ) override;
 
     /************************************************************************
+     * @brief   创建仅接收远端来源的订阅器后端（跳过本机回环）
+     * **********************************************************************
+     * @remarks
+     * 供 TypedSubscription SourceMask::Remote/All 代理使用。
+     ************************************************************************/
+    std::unique_ptr<ISubscriberBackend> createRemoteSubscriber(
+        const std::string& topic,
+        Subscriber::MessageHandler handler ) override;
+
+    /************************************************************************
+     * @brief   按 topic 查询字节侧订阅/对端兴趣快照
+     * **********************************************************************
+     * @remarks
+     * 按本机订阅（排除 remote-only 代理）、同机 kCapShm/拷贝对端与异机构建。
+     ************************************************************************/
+    [[nodiscard]] ByteInterest byteInterest(
+        const std::string& topic ) override;
+
+    /************************************************************************
+     * @brief   为已分配 SHM 缓冲区创建只读 Message 视图
+     **********************************************************************
+     * @remarks
+     * 供 TypedPublisher ShmFanout 本进程类型订阅共享同一片 SHM。
+     ************************************************************************/
+    Message shareShm( const ShmBuffer& buffer ) override;
+
+    /************************************************************************
      * @brief   创建 RPC 服务端后端
      * @param   service 服务名
      * @param   handler 请求处理函数
@@ -303,7 +330,8 @@ public:
         std::uint8_t transports,
         std::uint8_t priority,
         std::uint16_t deadline_ms,
-        std::function<void( const Message& )> handler );
+        std::function<void( const Message& )> handler,
+        bool remote_only = false );
 
     /************************************************************************
      * @brief   注销本机订阅

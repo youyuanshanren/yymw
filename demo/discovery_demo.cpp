@@ -36,7 +36,6 @@ int main()
     // ---- A：发布者，beacon 单播口 47801，通告给 B ----
     yymw::Config ca = yymw::Config::createDefault();
     ca.node_name = "disc-A";
-    ca.listen_endpoint = "tcp/127.0.0.1:0";
     ca.shm.mode = yymw::ShmMode::Disabled;
     ca.registry.enabled = false;
     ca.discovery.enabled = true;

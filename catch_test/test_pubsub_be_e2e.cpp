@@ -68,25 +68,20 @@ bool wait_until(const std::function<bool()>& pred, int timeout_ms)
 
 TEST_CASE( "pubsub be e2e: best-effort topic routes via datagram channel" )
 {
-    // A：监听端（发布者），全局默认 QoS 置 BestEffort → DATA 走 UDP
+    // A：发布端（零配置自动 listen + 注册表通告），全局默认 QoS 置 BestEffort → DATA 走 UDP
     yymw::Config ca = yymw::Config::createDefault();
-    ca.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    ca.registry.segment_name = "yymw-test-be-e2e";
     ca.node_name = "be-node-A";
-    ca.listen_endpoint = "tcp/127.0.0.1:0";
     ca.qos_default.reliability = yymw::Reliability::BestEffort;
     auto beA = std::make_unique<yymw::CoreBackend>(ca);
     yymw::CoreBackend* ra = beA.get();
     yymw::Middleware A(std::move(beA));
     CHECK(A.initialize(ca));
-    CHECK(wait_until([&] { return ra->listenPort() != 0; }, 2000));
-    const std::uint16_t portA = ra->listenPort();
-    CHECK(portA != 0);
 
-    // B：连接端（订阅者）
+    // B：订阅端（零配置扫描注册表自动发现 A 并直连）
     yymw::Config cb = yymw::Config::createDefault();
-    cb.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
+    cb.registry.segment_name = "yymw-test-be-e2e";
     cb.node_name = "be-node-B";
-    cb.connect_endpoint = "tcp/127.0.0.1:" + std::to_string(portA);
     auto beB = std::make_unique<yymw::CoreBackend>(cb);
     yymw::CoreBackend* rb = beB.get();
     yymw::Middleware B(std::move(beB));
