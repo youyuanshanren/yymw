@@ -432,5 +432,15 @@ int ipcRecvfrom( int fd,
                   std::string& from_path,
                   int timeout_ms );
 
+/************************************************************************
+ * @brief   清理上一次进程非正常退出残留的 AF_UNIX socket 文件
+ * @remarks
+ * 扫描 YYMW_IPC_DIR → /tmp → cwd → YYMW_REGISTRY_DIR 四个目录，匹配
+ * yymw_ipc_<pid>_<seq> / yymw-fd-*.sock 命名模式；kill(pid, 0) 判定
+ * 进程存活，不存活则 unlink。std::call_once 保证每个进程只执行一次；
+ * Windows 平台无 AF_UNIX 机制，空实现。
+ ************************************************************************/
+void cleanupOrphanSockFiles();
+
 }  // namespace pal
 }  // namespace yymw

@@ -219,9 +219,22 @@ struct YYMW_API NetConfig
     ///   回环（旧行为）。
     std::string ipc_mode = "uds";
 
-    /// UDS 绑定路径；空 = 自动生成。自动路径目录优先级：YYMW_IPC_DIR 环境变量 →
-    /// Android 默认抽象命名空间套接字（"@" 前缀，无目录权限问题）→ 桌面 /tmp。
-    /// 显式路径以 '@' 开头 = Linux 抽象命名空间套接字。
+    /// UDS 绑定路径；空 = 自动生成。
+    ///
+    /// 默认行为（Linux / Android）：
+    ///   ipcBindAuto 强制使用抽象命名空间套接字（@ 前缀，内核中不创建任何文件），
+    ///   无视 YYMW_IPC_DIR 环境变量。进程正常退出或崩溃后内核自动回收，
+    ///   不会在文件系统残留 socket 文件。
+    ///
+    /// 默认行为（QNX / 其它 POSIX）：
+    ///   不支持抽象套接字，走文件路径。目录优先级：YYMW_IPC_DIR → /tmp。
+    ///   启动时会自动扫描清理上一次进程非正常退出残留的孤儿 socket 文件
+    ///   （kill(pid, 0) 判定存活）。
+    ///
+    /// 显式路径规则：
+    ///   - 以 '@' 开头 → Linux/Android 抽象命名空间套接字
+    ///   - 以 '/' 开头 → 绝对文件路径（QNX / 用户强制场景）
+    ///   - 其它（相对路径）→ Linux/Android 自动转换为抽象套接字；QNX 走 cwd
     std::string ipc_path;
 
     /// UDS 数据通道接收缓冲字节数（SO_RCVBUF，默认 4MB）；0 = 用系统默认。

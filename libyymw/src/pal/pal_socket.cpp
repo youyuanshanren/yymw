@@ -18,6 +18,8 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -32,13 +34,17 @@
 #include <iphlpapi.h>
 #else
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <signal.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
+#include <sys/types.h>
 #include <sys/un.h>
 #include <unistd.h>
 #endif
@@ -539,7 +545,10 @@ bool fillUn( sockaddr_un& sa,
     sa.sun_family = AF_UNIX;
     if ( path[ 0 ] == '@' )
     {
-        std::memcpy( sa.sun_path, path.c_str() + 1, path.size() - 1 );
+        // Linux 抽象套接字：sun_path[ 0 ] 必须为 '\0' 前缀，
+        // 名字从 sun_path[ 1 ] 开始放。
+        sa.sun_path[ 0 ] = '\0';
+        std::memcpy( sa.sun_path + 1, path.c_str() + 1, path.size() - 1 );
         if ( out_len )
         {
             *out_len = static_cast<socklen_t>( offsetof( sockaddr_un, sun_path )
@@ -556,8 +565,112 @@ bool fillUn( sockaddr_un& sa,
 }
 }  // namespace
 
+// cleanupOrphanSockFiles: 公开接口，供 ipcBind / FdChannel::start 等多处调用
+// （内部用 std::call_once 保证每个进程只执行一次实际清理）
+void cleanupOrphanSockFiles()
+{
+    static std::once_flag once;
+    std::call_once( once, []
+    {
+#if defined( _WIN32 )
+        return;
+#else
+        const char* dirs[ 4 ] = { nullptr, "/tmp", nullptr, nullptr };
+
+        // 目录候选：YYMW_IPC_DIR → /tmp → cwd → YYMW_REGISTRY_DIR
+        const char* env_dir = ::getenv( "YYMW_IPC_DIR" );
+        if ( env_dir && *env_dir )
+        {
+            dirs[ 0 ] = env_dir;
+        }
+        char cwd[ 4096 ] = {};
+        if ( ::getcwd( cwd, sizeof( cwd ) ) != nullptr )
+        {
+            dirs[ 2 ] = cwd;
+        }
+        const char* reg_dir = ::getenv( "YYMW_REGISTRY_DIR" );
+        if ( reg_dir && *reg_dir )
+        {
+            dirs[ 3 ] = reg_dir;
+        }
+
+        for ( const char* dir : dirs )
+        {
+            if ( !dir || !*dir )
+            {
+                continue;
+            }
+            DIR* d = ::opendir( dir );
+            if ( !d )
+            {
+                continue;
+            }
+            struct dirent* ent;
+            while ( ( ent = ::readdir( d ) ) != nullptr )
+            {
+                const std::string name = ent->d_name;
+
+                std::int64_t pid = -1;
+
+                // 模式 1: yymw_ipc_<pid>_<seq>（ipcBindAuto 产物）
+                if ( name.size() > 9
+                     && name.compare( 0, 9, "yymw_ipc_" ) == 0 )
+                {
+                    auto p = name.find( '_', 9 );
+                    if ( p != std::string::npos )
+                    {
+                        pid = std::strtoll(
+                            name.substr( 9, p - 9 ).c_str(), nullptr, 10 );
+                    }
+                }
+                // 模式 2: yymw-fd-<uuid>.sock — uuid 无 pid 信息，跳过
+                else if ( name.size() > 14
+                          && name.compare( 0, 9, "yymw-fd-" ) == 0
+                          && name.compare(
+                                 name.size() - 5, 5, ".sock" ) == 0 )
+                {
+                    continue;
+                }
+                else
+                {
+                    continue;
+                }
+
+                if ( pid <= 0 )
+                {
+                    continue;
+                }
+
+                // kill(pid, 0) 不发送信号，仅检查进程是否存在
+                if ( ::kill( static_cast<pid_t>( pid ), 0 ) != 0
+                     && errno == ESRCH )
+                {
+                    std::string path = std::string( dir ) + "/" + name;
+                    ::unlink( path.c_str() );
+                }
+            }
+            ::closedir( d );
+        }
+#endif
+    } );
+}
+
 int ipcBind( const std::string& path )
 {
+    // 首次调用时清理上一次进程非正常退出残留的 socket 文件
+    cleanupOrphanSockFiles();
+
+    // 路径兜底：Linux/Android 上，用户传入相对路径（既不以 @ 也不以 / 开头）
+    // 自动转换为抽象命名空间套接字，避免在 cwd 创建 socket 文件残留
+    std::string resolved = path;
+#if defined( __ANDROID__ ) || defined( __linux__ )
+    if ( !resolved.empty() && resolved[ 0 ] != '@' && resolved[ 0 ] != '/' )
+    {
+        resolved = "@yymw_ipc_" + std::to_string( static_cast<int>( ::getpid() ) )
+                   + "_" + resolved;
+    }
+#endif
+
     int fd = ::socket( AF_UNIX, SOCK_DGRAM, 0 );
     if ( fd < 0 )
     {
@@ -565,14 +678,14 @@ int ipcBind( const std::string& path )
     }
     sockaddr_un sa;
     socklen_t sl = 0;
-    if ( !fillUn( sa, path, &sl ) )
+    if ( !fillUn( sa, resolved, &sl ) )
     {
         closeFd( fd );
         return -1;
     }
-    if ( path[ 0 ] != '@' )
+    if ( resolved[ 0 ] != '@' )
     {
-        ::unlink( path.c_str() );  // 清理残留套接字文件（抽象套接字无需）
+        ::unlink( resolved.c_str() );  // 清理残留套接字文件（抽象套接字无需）
     }
     if ( ::bind( fd, (sockaddr*)&sa, sl ) < 0 )
     {
@@ -584,22 +697,17 @@ int ipcBind( const std::string& path )
 
 int ipcBindAuto( std::string& actual_path )
 {
-    // 目录优先级：YYMW_IPC_DIR 环境变量 → Android 默认抽象套接字（无 /tmp
-    // 可写， 且规避跨 uid 目录权限）→ 桌面 /tmp。
+    // Android/Linux 强制使用抽象命名空间套接字（@前缀），根本不创建文件，
+    // 进程退出时内核自动清理。无视 YYMW_IPC_DIR 环境变量。
     static std::uint32_t seq = 0;
     std::string path;
-    const char* env = ::getenv( "YYMW_IPC_DIR" );
-#if defined( __ANDROID__ )
-    const bool use_abstract = !env || !*env;
+#if defined( __ANDROID__ ) || defined( __linux__ )
+    path = "@yymw_ipc_" + std::to_string( static_cast<int>( ::getpid() ) )
+           + "_" + std::to_string( seq++ );
 #else
-    const bool use_abstract = false;
-#endif
-    if ( use_abstract )
-    {
-        path = "@yymw_ipc_" + std::to_string( static_cast<int>( ::getpid() ) )
-               + "_" + std::to_string( seq++ );
-    }
-    else if ( env && *env )
+    // QNX/其他 POSIX：不支持抽象套接字，走文件路径。支持 YYMW_IPC_DIR 覆盖
+    const char* env = ::getenv( "YYMW_IPC_DIR" );
+    if ( env && *env )
     {
         path = std::string( env ) + "/yymw_ipc_"
                + std::to_string( static_cast<int>( ::getpid() ) ) + "_"
@@ -615,6 +723,7 @@ int ipcBindAuto( std::string& actual_path )
                        seq++ );
         path = tmpl;
     }
+#endif
     int fd = ipcBind( path );
     if ( fd >= 0 )
     {

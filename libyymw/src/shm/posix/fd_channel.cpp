@@ -38,6 +38,8 @@
 #include <tuple>
 #include <unistd.h>
 
+#include "../../pal/pal_socket.h"
+
 namespace yyshm {
 namespace {
 
@@ -143,9 +145,27 @@ public:
 
     bool start( const FdChannelOptions& opts, std::string* err )
     {
+        // 首次启动时清理上一次进程非正常退出残留的 socket 文件
+        yymw::pal::cleanupOrphanSockFiles();
+
         opts_    = opts;
         address_ = opts.address.empty() ? autoAddress( opts.uuid )
                                         : opts.address;
+
+        // 显式地址兜底：Linux/Android 上，非抽象（首字节非 NUL）且非绝对（非
+        // / 开头）路径自动转换为抽象命名空间套接字，避免在 cwd 产生 socket
+        // 文件残留
+#if defined( __ANDROID__ ) || defined( __linux__ )
+        if ( !address_.empty()
+             && address_[ 0 ] != '\0'
+             && address_[ 0 ] != '/' )
+        {
+            std::string abs( 1, '\0' );
+            abs += "yymw-fd-";
+            abs += address_;
+            address_ = std::move( abs );
+        }
+#endif
 
         listen_fd_ = ::socket( AF_UNIX, SOCK_SEQPACKET, 0 );
         if ( listen_fd_ < 0 )
