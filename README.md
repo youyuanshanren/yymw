@@ -124,7 +124,7 @@ yymw/
 │       │   ├── windows/win_shm.cpp
 │       │   └── custom/           #   厂商定制 Provider/Attacher 插槽
 │       └── pal/                  # 平台适配：pal_socket / pal_time（其余原语按平台条件编译）
-├── demo/                         # 16 个自校验 demo，均打印 PASS/FAIL 并返回退出码
+├── demo/                         # 17 个自校验 demo，均打印 PASS/FAIL 并返回退出码
 │   ├── hello_pubsub.cpp          #   基础 API、通配符、Message 元数据、stats
 │   ├── net_pubsub_demo.cpp / comm_demo.cpp / big_frame_demo.cpp
 │   ├── qos_demo.cpp / chunked_demo.cpp / shm_demo.cpp / yyshm_pool_demo.cpp
@@ -132,9 +132,11 @@ yymw/
 │   ├── discovery_demo.cpp / registry_demo.cpp
 │   ├── fanout_demo.cpp           #   同机 SHM + 远端 TCP 多发
 │   ├── router_video_demo.cpp     #   router 单入口扇出 / 历史回看价值演示（router|pub|sub|joiner）
+│   ├── bridge_demo.cpp           #   跨子网桥接：Linux router 桥接 Android 与 Windows（router|pub|sub）
 │   └── reconnect_demo.cpp        #   跨机零配置按 key 建连 + 崩溃重启重连
 ├── apps/
 │   └── yymw-router/              # 中心路由节点常驻进程（DESIGN §18；YYMW_BUILD_ROUTER 默认 ON）
+├── bridge/                       # 跨子网桥接配置与说明（Linux 单机桥接 Android 与 Windows）
 ├── catch_test/                   # Catch2 测试目标（单测 + 本机/跨机 e2e，含 test_inproc_bus）
 ├── scripts/
 │   ├── package.sh                #   三平台预编译包打包入口
@@ -427,6 +429,46 @@ cmake --build build --target docs
 ./reconnect_demo pc dev 47001 192.168.42.129:47002 45   # 跨机零配置建连 + 崩溃重连
 ```
 
+### 跨子网桥接（Linux 单机桥接 Android 与 Windows）
+
+场景：Linux 主机双网卡——USB RNDIS（`192.168.42.1`）↔ Android、局域网（`10.75.50.193`）↔
+Windows。Android 与 Windows 不在同一子网、无法直接互通。在 Linux 上跑一个
+`yymw-router`（router 角色 + 固定 relay），Android / Windows 各跑一个业务节点，
+经静态 `connect_endpoint` 连到 Linux router，router 按 `system_id` 差异做跨系统中继：
+Android pub → router → Windows sub，Windows pub → router → Android sub。
+
+三个角色（Linux / Android / Windows 上各运行其一）：
+
+```bash
+# 1) Linux：启动 router（常驻，监听 0.0.0.0 双网卡均可连）
+./build/output/bin/bridge_demo router --listen tcp/0.0.0.0:7447
+
+# 2) Windows：订阅端（经局域网连 Linux）
+ssh win10 "bridge_demo.exe sub --connect tcp/10.75.50.193:7447 --expect 10 --tag win"
+
+# 3) Android：发布端（经 RNDIS 连 Linux）
+adb shell "/data/local/tmp/bridge_demo pub --connect tcp/192.168.42.1:7447 --count 10 --tag android"
+```
+
+反向（Windows 发布、Android 订阅）把 `pub` / `sub` 对调、`--tag` 对调即可。
+也可直接用 `bridge/*.json` 配置 + `yymw-router --config` 跑（`router_linux.json` /
+`node_android.json` / `node_win.json`，三端均关闭 SHM / 注册表 / 发现，纯走 TCP 静态连接）。
+
+特例与约束：
+
+- **拓扑为星型**（Android / Windows 都直连 Linux router），非 router 链；route 深 = 1，
+  跨子网时延仅一跳。router 监听 `0.0.0.0` 时双网卡均可连入。
+- **业务节点零跨设备配置**：只需各自一条 `connect_endpoint` 指向 Linux router，
+  关闭发现/注册表/SHM（`discovery.enabled=false`、`registry.enabled=false`、
+  `shm.mode=disabled`），确定性强、无组播依赖。
+- **跨系统必然走拷贝转发**：`relay.fanout="copy"`（跨 host 无 SHM），大帧走 TCP 流式
+  + 长度前缀，不分块；如需同机段零拷贝可在同系统段内开 SHM，跨子网段仍走 TCP 拷贝。
+- **可用性绑定 Linux router**：router 挂掉则跨子网数据中断（同机不受影响），恢复依赖
+  `connect_endpoint` 持久重连自动收敛。
+- **system_id 必须显式区分两侧**：Android / Windows 节点各自设 `system_id`（如
+  `android` / `win`），router 据此判定跨系统中继；缺省取 host_id，两侧 host_id 不同
+  亦可，但显式更清晰。
+
 ### 预编译包
 
 ```bash
@@ -443,9 +485,10 @@ Android 需 `ANDROID_NDK`，QNX 需 `HQX_TOOLCHAIN_PATH`；Android 上 `ctest` �
 | 验证项 | 结果 |
 | --- | --- |
 | Linux ctest | 32/32 全绿（连续多轮），含 fanout / RPC / ACL / 注册表崩溃清理 / 主题目录 e2e / router relay / 路由链（scope=local + peers） |
-| Linux demo | 12 个自校验 demo 全 PASS |
+| Linux demo | 13 个自校验 demo 全 PASS（含 `bridge_demo` 跨子网桥接真机双向验证） |
 | Android | 20/20 测试 + 11/11 demo 全 PASS |
 | 跨机综合 | `comm_demo`、4 MB `big_frame_demo`、`fanout_demo` 三节点真机全 PASS（板 pub 零拷贝 → 板 local `via=shm` + PC remote `via=tcp`，逐字节校验） |
+| 跨子网桥接 | `bridge_demo` Linux router 桥接 Android（`192.168.42.129`）与 Windows（`10.75.50.208`）：Android pub → Windows sub 10/10、Windows pub → Android sub 10/10，双向 PASS |
 | 零配置 + 崩溃重连 | 无 `connect_endpoint`，仅 beacon 按 key 建连；`kill -9` 板端后约 5 s 判掉线，重启（新 uuid）后首拍 beacon 自动重建，PC `recv_peer=34`、板 `recv_peer=25`，均 PASS |
 | 同机零配置 topic 自动建连 | 注册表槽 v2（pub/sub 主题内联）+ 周期扫描匹配建连，节点重启后自动重建 |
 | ACL 运行时 | 发现 / 连接 / 订阅 / 发布 / RPC 五点全部挂接；`test_acl_runtime` 与 `acl_demo` 覆盖 |

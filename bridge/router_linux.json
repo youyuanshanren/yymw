@@ -1,0 +1,10 @@
+{
+  "node": { "name": "bridge-router" },
+  "net": { "tcp_listen": "0.0.0.0:7447" },
+  "node_role": { "router": true, "system_id": "linux" },
+  "router": { "enabled": true, "advertise": true, "control_services": false },
+  "relay": { "enabled": true, "fanout": "copy", "direct_fallback": true },
+  "shm": { "mode": "disabled" },
+  "registry": { "enabled": false },
+  "discovery": { "enabled": false }
+}

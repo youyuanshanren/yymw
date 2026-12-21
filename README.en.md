@@ -123,7 +123,7 @@ yymw/
 │       │   ├── windows/win_shm.cpp
 │       │   └── custom/           #   Vendor custom Provider/Attacher slots
 │       └── pal/                  # Platform adaptation: pal_socket / pal_time (other primitives conditionally compiled per platform)
-├── demo/                         # 16 self-checking demos, each prints PASS/FAIL and returns exit code
+├── demo/                         # 17 self-checking demos, each prints PASS/FAIL and returns exit code
 │   ├── hello_pubsub.cpp          #   Basic API, wildcards, Message metadata, stats
 │   ├── net_pubsub_demo.cpp / comm_demo.cpp / big_frame_demo.cpp
 │   ├── qos_demo.cpp / chunked_demo.cpp / shm_demo.cpp / yyshm_pool_demo.cpp
@@ -131,9 +131,11 @@ yymw/
 │   ├── discovery_demo.cpp / registry_demo.cpp
 │   ├── fanout_demo.cpp           #   Same-machine SHM + remote TCP multi-send
 │   ├── router_video_demo.cpp     #   router single-entry fanout / history replay value demo (router|pub|sub|joiner)
+│   ├── bridge_demo.cpp           #   Cross-subnet bridging: Linux router bridges Android and Windows (router|pub|sub)
 │   └── reconnect_demo.cpp        #   Cross-machine zero-config connect by key + crash-restart reconnect
 ├── apps/
 │   └── yymw-router/              # Central router daemon process (DESIGN §18; YYMW_BUILD_ROUTER default ON)
+├── bridge/                       # Cross-subnet bridging configs and notes (Linux bridges Android and Windows)
 ├── catch_test/                   # Catch2 test targets (unit + local/cross-machine e2e, incl. test_inproc_bus)
 ├── scripts/
 │   ├── package.sh                #   Three-platform prebuilt package packaging entry
@@ -392,6 +394,49 @@ Self-checking demos (located in `build/output/bin` after build):
 ./reconnect_demo pc dev 47001 192.168.42.129:47002 45   # Cross-machine zero-config connect + crash reconnect
 ```
 
+### Cross-subnet Bridging (Linux bridges Android and Windows)
+
+Scenario: a Linux host with two NICs — USB RNDIS (`192.168.42.1`) ↔ Android, LAN (`10.75.50.193`) ↔
+Windows. Android and Windows are on different subnets and cannot talk directly. Run a
+`yymw-router` (router role + fixed relay) on Linux; Android / Windows each run one business node,
+connecting to the Linux router via a static `connect_endpoint`. The router relays across systems
+by `system_id` difference: Android pub → router → Windows sub, Windows pub → router → Android sub.
+
+Three roles (one per host):
+
+```bash
+# 1) Linux: start the router (daemon, listens on 0.0.0.0 reachable from both NICs)
+./build/output/bin/bridge_demo router --listen tcp/0.0.0.0:7447
+
+# 2) Windows: subscriber (via LAN to Linux)
+ssh win10 "bridge_demo.exe sub --connect tcp/10.75.50.193:7447 --expect 10 --tag win"
+
+# 3) Android: publisher (via RNDIS to Linux)
+adb shell "/data/local/tmp/bridge_demo pub --connect tcp/192.168.42.1:7447 --count 10 --tag android"
+```
+
+Reverse direction (Windows publishes, Android subscribes) just swaps `pub`/`sub` and `--tag`.
+You can also use `bridge/*.json` configs + `yymw-router --config` (`router_linux.json` /
+`node_android.json` / `node_win.json`); all three sides disable SHM / registry / discovery and
+use pure TCP static connections.
+
+Special cases and constraints:
+
+- **Star topology** (Android / Windows both connect directly to the Linux router), not a router
+  chain; route depth = 1, cross-subnet latency is a single hop. Listening on `0.0.0.0` lets both
+  NICs connect in.
+- **Business nodes need zero cross-device config**: each only needs one `connect_endpoint` to the
+  Linux router, with discovery / registry / SHM disabled (`discovery.enabled=false`,
+  `registry.enabled=false`, `shm.mode=disabled`) — deterministic, no multicast dependency.
+- **Cross-system always copies**: `relay.fanout="copy"` (no SHM across hosts); large frames go
+  over TCP streaming + length prefix, no chunking. Same-machine segments can enable SHM
+  zero-copy; cross-subnet segments still copy over TCP.
+- **Availability depends on the Linux router**: if the router dies, cross-subnet data stops
+  (same-machine is unaffected); recovery relies on persistent reconnect of `connect_endpoint`.
+- **`system_id` must explicitly differ on the two sides**: Android / Windows nodes each set
+  `system_id` (e.g. `android` / `win`); the router judges cross-system relay by it. Defaults to
+  `host_id`, which also differs across hosts, but explicit is clearer.
+
 ### Prebuilt Packages
 
 ```bash
@@ -408,9 +453,10 @@ Environment: Linux x86_64 / GCC 13 / CMake 3.20+; Android arm64-v8a (NDK r27d, d
 | Verification Item                           | Result                                                                                                                                                                                                  |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Linux ctest                                 | 32/32 all green (multiple consecutive rounds), including fanout / RPC / ACL / registry crash cleanup / topic directory e2e / router relay / router chain (scope=local + peers)                                                                                          |
-| Linux demo                                  | 12 self-checking demos all PASS                                                                                                                                                                         |
+| Linux demo                                  | 13 self-checking demos all PASS (incl. real-machine bidirectional verification of `bridge_demo` cross-subnet bridging)                                                                                       |
 | Android                                     | 20/20 tests + 11/11 demos all PASS                                                                                                                                                                      |
 | Cross-machine comprehensive                 | `comm_demo`, 4 MB `big_frame_demo`, `fanout_demo` three-node real-machine all PASS (board pub zero-copy → board local `via=shm` + PC remote `via=tcp`, byte-by-byte verified)                |
+| Cross-subnet bridging                       | `bridge_demo` Linux router bridges Android (`192.168.42.129`) and Windows (`10.75.50.208`): Android pub → Windows sub 10/10, Windows pub → Android sub 10/10, bidirectional PASS |
 | Zero-config + crash reconnect               | No `connect_endpoint`, only beacon connects by key; `kill -9` board then ~5 s judged offline, restart (new uuid) first beacon auto-rebuilds, PC `recv_peer=34`, board `recv_peer=25`, both PASS |
 | Same-machine zero-config topic auto-connect | Registry slot v2 (pub/sub topic inline) + periodic scan match connect, auto-rebuild after node restart                                                                                                  |
 | ACL runtime                                 | Discovery / connection / subscription / publication / RPC five points all hooked; covered by `test_acl_runtime` and `acl_demo`                                                                      |

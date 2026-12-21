@@ -1,0 +1,8 @@
+{
+  "node": { "name": "win-bridge" },
+  "node_role": { "system_id": "win" },
+  "connect_endpoint": "tcp/10.75.50.193:7447",
+  "shm": { "mode": "disabled" },
+  "registry": { "enabled": false },
+  "discovery": { "enabled": false }
+}

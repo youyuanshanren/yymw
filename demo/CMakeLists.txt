@@ -20,6 +20,7 @@ set(YYMW_DEMO_LIST
     comm_demo           # 跨机综合验证（pub/sub + RPC 双向）
     reconnect_demo      # 零配置跨机按 key 自动建连 + 掉线重启重连验证
     router_video_demo   # yymw-router 中心节点：单入口扇出 + 迟加入历史回放（DESIGN §18）
+    bridge_demo         # 跨子网桥接：Linux router 桥接 Android 与 Windows（pub/sub）
     network_demo        # 链路监控 + 对端上下线事件 + last_error 查询（LINK_MONITOR）
     inproc_typed_demo)  # 同进程 LocalBus typed sub + 跨进程 Remote typed sub（INPROC_TYPED_DESIGN）
 

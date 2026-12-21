@@ -284,6 +284,7 @@
 | 控制面 RPC | `CoreBackend::registerRouterServices()` | ✅ | `yymw.ctrl.ListNodes / ListTopics / GetStats`、`yymw.router.ListBacklog / QueryHistory`（紧凑二进制线格式） |
 | router 进程 | `apps/yymw-router`（`YYMW_BUILD_ROUTER`，默认 ON） | ✅ | daemon / `--stats --nodes --topics --backlog` 查询模式；Linux/systemd 交付，QNX/Windows 首版不交付 |
 | 价值演示 | `demo/router_video_demo.cpp` | ✅ | router / pub / sub / joiner 四角色 |
+| 跨子网桥接 | `demo/bridge_demo.cpp` + `bridge/*.json` | ✅ | Linux 单机双网卡当网关：router 角色 + 固定 relay，Android（RNDIS 子网）与 Windows（局域网子网）各经静态 `connect_endpoint` 连入，router 按 `system_id` 差异做跨系统中继；星型拓扑 route 深=1，业务节点零跨设备配置，纯 TCP 无组播依赖。真机双向验证：Android pub→Windows sub 10/10、Windows pub→Android sub 10/10 |
 | e2e 测试 | `test_router_relay_e2e` / `test_router_history_e2e` / `test_router_chain_e2e` / `test_history_store` | ✅ | 单入口扇出 + 退化直连；历史备份 + 迟加入查询不重不漏；路由链（scope=local + peers）四节点全链路：SUB 沿链传播 / 数据 (src,seq) 透传去重 / 退订沿链撤回；环形缓存三重上限单测 |
 
 ---
@@ -335,6 +336,9 @@ libyymw/
 
 ```
 apps/yymw-router/ # 中心路由节点常驻进程（DESIGN §18.6）
+
+bridge/            # 跨子网桥接配置与说明（router_linux.json / node_android.json / node_win.json + README）
+demo/bridge_demo.cpp # 跨子网桥接验证（router|pub|sub 三角色，Linux 桥接 Android 与 Windows）
 
 catch_test/test_inproc_bus.cpp # 进程内类型化总线单测/e2e（9 用例）
 ```
