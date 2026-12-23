@@ -43,6 +43,19 @@ LogSink   g_sink;
 std::mutex g_stateMutex;
 
 // ------------------------------------------------------------------
+// pthread_t 转 int64_t：兼容整型（Android/QNX）和指针型（Linux glibc）
+// ------------------------------------------------------------------
+inline int64_t pthreadIdToInt( pthread_t t )
+{
+    return static_cast<int64_t>( t );
+}
+
+inline int64_t pthreadIdToInt( void* p )
+{
+    return static_cast<int64_t>( reinterpret_cast<uintptr_t>( p ) );
+}
+
+// ------------------------------------------------------------------
 // 跨平台线程 ID（仅用于日志标识）
 // ------------------------------------------------------------------
 int64_t currentThreadId()
@@ -50,7 +63,7 @@ int64_t currentThreadId()
 #ifdef _WIN32
     return static_cast<int64_t>( ::GetCurrentThreadId() );
 #elif defined( __QNX__ ) || defined( __QNXNTO__ ) || defined( __ANDROID__ )
-    return static_cast<int64_t>( reinterpret_cast<uintptr_t>( pthread_self() ) );
+    return pthreadIdToInt( pthread_self() );
 #else
     return static_cast<int64_t>( syscall( SYS_gettid ) );
 #endif
