@@ -1,0 +1,29 @@
+{
+    "format": {
+        "tab_size": 4,
+        "line_width": 120,
+        "max_subgroups_per_parentheses": 500,
+        "max_pargs_per_function_call": 200,
+        "max_rows_cmdline_args": 200000,
+        "mark_new_lines": false,
+        "keyword_case": "unchanged",
+        "auto_sort": false,
+        "sort_case_sensitive": false,
+        "duplicates_lines": false,
+        "line_ending": "unix",
+        "keep_slashes_in_glob": true,
+        "syntax": "auto",
+        "command_casing": "unchanged",
+        "flag_casing": "unchanged",
+        "function_casing": "unchanged",
+        "param_casing": "unchanged",
+        "variable_casing": "unchanged",
+        "loose_leading_underscore": false,
+        "command_chars": [],
+        "keyword_pattern": "",
+        "cmake_lists": false,
+        "per_command": {},
+        "autosort": false,
+        "format": true
+    }
+}
