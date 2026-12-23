@@ -22,6 +22,8 @@
 #include <random>
 #include <string>
 
+#include "yymw/log.h"
+
 namespace yymw {
 namespace core {
 
@@ -132,30 +134,55 @@ struct Uuid
 };
 
 /************************************************************************
- * @brief   读取日志级别（日志写 stderr，级别受 YYMW_LOG 环境变量控制）
+ * @brief   读取日志级别（桥接到统一日志系统）
  * @return  返回当前日志级别：0 关闭 ~ 3 详细，未设置时返回 0
  * **********************************************************************
  * @remarks
+ * 数字级别与统一日志级别映射：
+ *   0 → Error  (只输出错误及以上)
+ *   1 → Warning (输出警告及以上)
+ *   2 → Info   (输出信息及以上)
+ *   3 → Debug  (输出调试及以上)
+ * 环境变量 YYMW_LOG 仍可用于初始化（yytools/debug_simple.h 兼容）。
  ************************************************************************/
 inline int logLevel()
 {
     static int lvl = []
     {
         const char* e = std::getenv( "YYMW_LOG" );
-        return e ? std::atoi( e ) : 0;
+        int v = e ? std::atoi( e ) : 0;
+        // 初始化统一日志级别（只在首次调用时生效）
+        static bool initialized = false;
+        if ( !initialized )
+        {
+            initialized = true;
+            // 数字级别映射：0→Error, 1→Warning, 2→Info, 3→Debug
+            ::yymw::LogLevel mapped = ::yymw::LogLevel::Error;
+            if ( v >= 3 ) mapped = ::yymw::LogLevel::Debug;
+            else if ( v >= 2 ) mapped = ::yymw::LogLevel::Info;
+            else if ( v >= 1 ) mapped = ::yymw::LogLevel::Warning;
+            if ( v == 0 ) mapped = ::yymw::LogLevel::None;
+            ::yymw::setLogLevel( mapped );
+        }
+        return v;
     }();
     return lvl;
 }
 
-#define YYMW_CORE_LOG( level, ... )                        \
-    do                                                     \
-    {                                                      \
-        if ( ::yymw::core::logLevel() >= ( level ) )      \
-        {                                                  \
-            std::fprintf( stderr, "[yymw] " __VA_ARGS__ ); \
-            std::fprintf( stderr, "\n" );                  \
-        }                                                  \
-    }                                                      \
+/// 旧数字级别 → 新枚举级别映射（保留兼容，逐步迁移到直接使用 YYMW_LOG_*）
+#define YYMW_CORE_LOG( level, ... )                                            \
+    do                                                                         \
+    {                                                                          \
+        if ( ::yymw::core::logLevel() >= ( level ) )                           \
+        {                                                                      \
+            /* 数字 0→Error, 1→Warning, 2→Info，与新级别枚举对齐 */              \
+            ::yymw::LogLevel _lvl = ::yymw::LogLevel::Info;                    \
+            if ( ( level ) <= 0 ) _lvl = ::yymw::LogLevel::Error;              \
+            else if ( ( level ) == 1 ) _lvl = ::yymw::LogLevel::Warning;       \
+            ::yymw::logDispatch( _lvl, __FILE__, __LINE__, __func__,           \
+                                  __VA_ARGS__ );                                \
+        }                                                                      \
+    }                                                                          \
     while ( 0 )
 
 /************************************************************************

@@ -25,7 +25,8 @@ set(YYMW_SOURCES
     src/mw/network_information.cpp
     src/mw/rpc_server.cpp
     src/mw/rpc_client.cpp
-    src/mw/typed_bus.cpp)
+    src/mw/typed_bus.cpp
+    src/mw/log.cpp)
 
 # ---- 平台适配层（Linux 全实现；QNX/Android/Windows 源码内编译开关隔离）----
 # pal_poller 双后端互斥编译：epoll（Linux/Android）与 poll/WSAPoll（其余平台）

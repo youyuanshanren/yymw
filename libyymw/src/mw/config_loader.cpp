@@ -13,6 +13,8 @@
 
 #include "yymw/config_loader.h"
 
+#include "yymw/log.h"
+
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -667,10 +669,8 @@ void applyDiscovery( const Json& root, DiscoveryConfig& d )
     readString( *obj, "scope", d.scope );
     if ( d.scope != "all" && d.scope != "local" )
     {
-        std::fprintf( stderr,
-                      "[yymw][config] warn: discovery.scope 非法值 '%s'，"
-                      "已回退 all\n",
-                      d.scope.c_str() );
+        YYMW_LOG_WARNING( "[config] discovery.scope 非法值 '%s'，已回退 all",
+                          d.scope.c_str() );
         d.scope = "all";
     }
 }
@@ -851,8 +851,7 @@ void applyRelay( const Json& root, RelayConfig& r )
         if ( fanout != "shm" && fanout != "copy" )
         {
             fanout = "shm";
-            std::fprintf( stderr,
-                          "[yymw][config] warn: relay.fanout 非法值，已回退 shm\n" );
+            YYMW_LOG_WARNING( "[config] relay.fanout 非法值，已回退 shm" );
         }
         r.fanout = fanout;
     }
@@ -863,8 +862,7 @@ void applyRelay( const Json& root, RelayConfig& r )
         if ( bp != "block" && bp != "drop_oldest" && bp != "drop_newest" )
         {
             bp = "drop_oldest";
-            std::fprintf( stderr,
-                          "[yymw][config] warn: relay.backpressure 非法值，已回退 drop_oldest\n" );
+            YYMW_LOG_WARNING( "[config] relay.backpressure 非法值，已回退 drop_oldest" );
         }
         r.backpressure = bp;
     }
@@ -923,9 +921,7 @@ void applyInproc( const Json& root, InprocConfig& p )
     {
         if ( p.overflow != "drop_oldest" && p.overflow != "drop_newest" )
         {
-            std::fprintf( stderr,
-                          "[yymw][config] warn: inproc.overflow 非法值，已回退 "
-                          "drop_oldest\n" );
+            YYMW_LOG_WARNING( "[config] inproc.overflow 非法值，已回退 drop_oldest" );
             p.overflow = "drop_oldest";
         }
     }
