@@ -12,3 +12,4 @@ build-qnx/
 # 打包产物
 dist/
 build-pkg/
+.clangd
