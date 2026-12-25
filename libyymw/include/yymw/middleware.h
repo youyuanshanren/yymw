@@ -170,13 +170,18 @@ public:
     /************************************************************************
      * @brief   创建发布指定主题消息的发布器
      * @param   topic 要发布的主题名
+     * @param   scope 发布范围（创建时声明、生命周期内不变），默认 All
+     * 等价旧行为
      * @return  发布器对象；中间件未初始化或后端创建失败时返回 nullptr
      * **********************************************************************
      * @remarks
      * 按 chunked 配置包装后端发布器，支持分块发送
+     * scope 常用具名组合（Qt 风格）：LocalOnly / HostOnly / RemoteOnly /
+     * LocalAndHost / All / AllNoShm；也可按位组合基础位
      ************************************************************************/
     [[nodiscard]] std::unique_ptr<Publisher> createPublisher(
-        const std::string& topic );
+        const std::string& topic,
+        PubScope scope = PubScope::All );
 
     /************************************************************************
      * @brief   创建订阅器，使用 MessageHandler 回调接收消息
@@ -225,12 +230,22 @@ public:
 
     /************************************************************************
      * @brief   创建类型化发布者：本地共享指针发布 + 按需编码走后端
+     * @param   topic 主题名
+     * @param   scope 发布范围，默认 All（InProc 位控 LocalBus，Host/Remote
+     * 位控字节后端）
+     * @param   codec 编解码器
+     * @remarks
+     * scope 缺 InProc 位时不挂 LocalBus（返回 nullptr）；缺 Host/Remote 位
+     * 时不接字节后端（等价 createLocalPublisher）
      ************************************************************************/
     template <class T, class Codec = NoCodec<T>>
     [[nodiscard]] std::unique_ptr<TypedPublisher<T, Codec>>
-    createTypedPublisher( const std::string& topic, Codec codec = {} )
+    createTypedPublisher( const std::string& topic,
+                          PubScope scope = PubScope::All,
+                          Codec codec = {} )
     {
-        TypedPublisherContext ctx = makeTypedPublisherContext( topic, true );
+        TypedPublisherContext ctx =
+            makeTypedPublisherContext( topic, true, scope );
         if ( !ctx.bus )
         {
             return nullptr;
@@ -451,8 +466,10 @@ private:
     struct Impl;
     std::unique_ptr<Impl> pimpl_;
 
-    TypedPublisherContext makeTypedPublisherContext( const std::string& topic,
-                                                     bool allow_byte );
+    TypedPublisherContext makeTypedPublisherContext(
+        const std::string& topic,
+        bool allow_byte,
+        PubScope scope = PubScope::All );
     std::shared_ptr<void> startRemoteTypedBridge(
         const std::string& pattern,
         std::function<void( const Message& )> on_message );

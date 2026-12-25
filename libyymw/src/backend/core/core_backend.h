@@ -121,7 +121,7 @@ public:
     [[nodiscard]] yyshm::Provider* shmProvider() override;
 
     /************************************************************************
-     * @brief   创建指定主题的发布器后端
+     * @brief   创建指定主题的发布器后端（兼容旧签名，等价 scope=All）
      * @param   topic 主题名
      * @return  发布器后端的 std::unique_ptr
      * **********************************************************************
@@ -129,6 +129,21 @@ public:
      ************************************************************************/
     std::unique_ptr<IPublisherBackend> createPublisher(
         const std::string& topic ) override;
+
+    /************************************************************************
+     * @brief   创建指定主题并指定发布范围的发布器后端
+     * @param   topic 主题名
+     * @param   scope 发布范围（创建时声明、生命周期内不变）
+     * @return  发布器后端的 std::unique_ptr
+     * **********************************************************************
+     * @remarks
+     * scope 在此定死：Host 位参与同机注册表/UDS 建连，Remote 位参与跨机
+     * beacon 通告；发送时 Router 按位过滤。
+     * discovery.scope="local" 形态下 Remote 位合法（跨设备数据经 router 链）。
+     ************************************************************************/
+    std::unique_ptr<IPublisherBackend> createPublisher(
+        const std::string& topic,
+        PubScope scope ) override;
 
     /************************************************************************
      * @brief   创建指定主题的订阅器后端
@@ -267,33 +282,41 @@ public:
      * @param   topic 主题名
      * @param   data 数据指针
      * @param   size 数据字节数
+     * @param   scope 发布范围（publisher 创建时声明，生命周期内不变）
      * @return  true 表示成功；false 表示失败
      * **********************************************************************
      * @remarks
+     * 供 CorePublisherBackend 调用，scope==All 时等价三参版本
      ************************************************************************/
     bool routePublish( const std::string& topic,
                         const void* data,
-                        std::size_t size );
+                        std::size_t size,
+                        PubScope scope );
 
     /************************************************************************
      * @brief   通过共享内存零拷贝发布消息
      * @param   topic 主题名
      * @param   buf 共享内存缓冲描述符
+     * @param   scope 发布范围（publisher 创建时声明，生命周期内不变）
      * @return  true 表示成功；false 表示失败
      * **********************************************************************
      * @remarks
-     * 零拷贝发布：同机远端搬运描述符，异机回退拷贝，本机直接投递（DESIGN §7）
+     * 零拷贝发布：同机远端搬运描述符，异机回退拷贝，本机直接投递（DESIGN §7）；
+     * InProc/Host/Remote 位同样按 scope 过滤
      ************************************************************************/
-    bool routePublishShm( const std::string& topic, ShmBuffer& buf );
+    bool routePublishShm( const std::string& topic,
+                           ShmBuffer& buf,
+                           PubScope scope );
 
     /************************************************************************
-     * @brief   注销本机发布主题，同步注册表槽主题集合
+     * @brief   按发布范围注销本机发布主题，同步注册表槽主题集合
      * @param   topic 主题名
+     * @param   scope 发布范围（须与创建时一致）
      * **********************************************************************
      * @remarks
      * Publisher 后端关闭时调用
      ************************************************************************/
-    void unregisterPublisher( const std::string& topic );
+    void unregisterPublisher( const std::string& topic, PubScope scope );
 
     /************************************************************************
      * @brief   登记 RPC 客户端关心的服务名并通告为 sub pattern

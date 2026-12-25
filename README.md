@@ -169,6 +169,14 @@ auto sub = mw->createSubscriber("vehicle/camera/#", [](const yymw::Message& m) {
 auto pub = mw->createPublisher("vehicle/camera/front/yuv");
 pub->publish("hello");
 
+// 发布范围（PubScope）：topic 级静态契约，创建时声明、运行期不变（默认 All
+// 等价旧行为）。具名组合可直接填单个值（Qt 风格）：
+auto pub_closed = mw->createPublisher("sensor/imu", yymw::PubScope::LocalAndHost);
+// LocalOnly（仅本进程）/ HostOnly（同机 SHM 优先）/ RemoteOnly（仅出网）/
+// LocalAndHost（本机闭环不出网）/ All（默认）/ AllNoShm（全范围走拷贝）
+pub_closed->publish("gx=1");
+pub_closed->shutdown();
+
 // 零拷贝发送：达到阈值且 SHM 可用时借出共享内存块，否则堆缓冲兜底
 auto buf = pub->borrow(1920 * 1080 * 3);
 // ... 填充 buf.data() ...

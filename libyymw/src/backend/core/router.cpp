@@ -87,32 +87,60 @@ bool Router::routePublish( const std::string& topic,
                             const void* data,
                             std::size_t size )
 {
+    return routePublish( topic, data, size, PubScope::All );
+}
+
+bool Router::routePublish( const std::string& topic,
+                            const void* data,
+                            std::size_t size,
+                            PubScope scope )
+{
     const std::uint64_t seq = nextSeq();
     notePublished( topic );
 
-    // 1) 本机订阅者直接投递（同进程，不经网络）。
+    const bool want_inproc = hasScope( scope, PubScope::InProc );
+
+    // 1) 本机订阅者直接投递（同进程，不经网络）；InProc 位关闭时跳过。
     auto locals = reg_.matchLocal( topic );
-    for ( auto& sub : locals )
+    if ( want_inproc )
     {
-        if ( !sub || !sub->handler || sub->remote_only )
+        for ( auto& sub : locals )
         {
-            continue;
+            if ( !sub || !sub->handler || sub->remote_only )
+            {
+                continue;
+            }
+            Message msg = Message::makeCopy(
+                data, size, topic, seq, topic, ctx_.uuid_hex, "inproc", seq );
+            auto handler = sub->handler;
+            exec_.post( sub->lane, [ handler, msg ] { handler( msg ); } );
+            delivered_.fetch_add( 1, std::memory_order_relaxed );
         }
-        Message msg = Message::makeCopy(
-            data, size, topic, seq, topic, ctx_.uuid_hex, "inproc", seq );
-        auto handler = sub->handler;
-        exec_.post( sub->lane, [ handler, msg ] { handler( msg ); } );
-        delivered_.fetch_add( 1, std::memory_order_relaxed );
-    }
-    if ( !locals.empty() )
-    {
-        noteReceived( topic, 1 );
+        if ( !locals.empty() )
+        {
+            noteReceived( topic, 1 );
+        }
     }
 
     // 2) 远端订阅者：一次编码，逐对端按生效通道发送（DESIGN §5.4/§5.5）。
+    //    Host 位关闭时跳过同机对端，Remote 位关闭时跳过异机对端（按
+    //    pick_local_ 分类；无分类回调且两类对端要求不同时保守不发送）。
+    const bool want_host   = hasScope( scope, PubScope::Host );
+    const bool want_remote = hasScope( scope, PubScope::Remote );
+    if ( !want_host && !want_remote )
+    {
+        return true;
+    }
     auto peers = reg_.peersMatching( topic );
     if ( !peers.empty() )
     {
+        const bool can_classify = static_cast<bool>( pick_local_ );
+        if ( !can_classify && ( want_host != want_remote ) )
+        {
+            // 无同机/异机对端分类依据：仅当两类都允许时才发送（保守策略，
+            // 与旧行为一致）；只允许一类时无法区分，放弃发送避免越界。
+            return true;
+        }
         Frame f;
         f.type            = MSG_DATA;
         f.seq             = seq;
@@ -125,6 +153,13 @@ bool Router::routePublish( const std::string& topic,
             && qos_->resolve( topic ).reliability == Reliability::BestEffort;
         for ( auto& peer : peers )
         {
+            const bool is_local_peer =
+                pick_local_ ? pick_local_( peer ) : false;
+            if ( can_classify && ( is_local_peer ? !want_host
+                                                  : !want_remote ) )
+            {
+                continue;  // scope 位过滤：同机对端需 Host 位、异机需 Remote 位
+            }
             bool ok = false;
             if ( best_effort && dgram_ )
             {

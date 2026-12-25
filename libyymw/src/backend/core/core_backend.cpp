@@ -450,9 +450,13 @@ struct CoreBackend::Impl
     // 汇总本机通告主题：消息 pub/sub + RPC 服务（server→pub、client→sub），
     // 同步到注册表槽（同机匹配数据源）与 beacon 通告（跨机匹配数据源），
     // 并触发 beacon 即时补发。pub/sub 创建销毁、RPC 服务登记注销时调用。
+    // pub 按 scope 拆分：注册表槽只含 Host 位通告（RemoteOnly 不参与同机
+    // 自动建连），beacon 只含 Remote 位通告（LocalOnly/LocalAndHost 不跨机
+    // 可见）。
     void syncRegistryTopics()
     {
-        std::vector<std::string> pubs = reg.allLocalPubs();
+        std::vector<std::string> host_pubs = reg.hostLocalPubs();
+        std::vector<std::string> remote_pubs = reg.remoteLocalPubs();
         std::vector<std::string> subs;
         {
             auto local = reg.allLocal();
@@ -469,7 +473,8 @@ struct CoreBackend::Impl
             std::lock_guard<std::mutex> lk( rpc_m );
             for ( auto& kv : rpc_services )
             {
-                pubs.push_back( kv.first );  // RPC server 提供的服务名
+                host_pubs.push_back( kv.first );  // RPC server 提供的服务名
+                remote_pubs.push_back( kv.first );
             }
             for ( auto& s : rpc_client_svcs_ )
             {
@@ -491,13 +496,13 @@ struct CoreBackend::Impl
             std::lock_guard<std::mutex> lk( registry_m_ );
             if ( registry && registry->active() )
             {
-                registry->updateTopics( pubs, subs );
+                registry->updateTopics( host_pubs, subs );
             }
         }
         if ( discovery )
         {
             core::BeaconTopics t;
-            t.pubs = std::move( pubs );
+            t.pubs = std::move( remote_pubs );
             t.subs = std::move( subs );
             discovery->setSelfTopics( std::move( t ) );
         }
@@ -520,7 +525,9 @@ struct CoreBackend::Impl
             nodes = registry->listAlive();
         }
         auto subs  = reg.allLocal();
-        auto pubs  = reg.allLocalPubs();
+        // 同机自动建连的兴趣判定只用携带 Host 位的发布：RemoteOnly 发布
+        // 不参与同机建连匹配（PubScope 契约）。
+        auto pubs  = reg.hostLocalPubs();
         // RPC 服务/客户端也算兴趣话题（零配置同机自动建连）
         std::vector<std::string> rpc_pubs, rpc_subs;
         {
@@ -745,7 +752,10 @@ struct CoreBackend::Impl
         }
         if ( !interest )
         {
-            std::vector<std::string> pubs = reg.allLocalPubs();
+            // pub 兴趣判定只用携带 Host 位的发布：RemoteOnly 发布不参与
+            // 同机建连（PubScope 契约；本段为同机/跨机 beacon 通用判定，
+            // 同机对端需 Host 位，此处与 hostLocalPubs 语义一致）。
+            std::vector<std::string> pubs = reg.hostLocalPubs();
             {
                 std::lock_guard<std::mutex> lk( rpc_m );
                 for ( auto& kv : rpc_services )
@@ -977,7 +987,11 @@ struct CoreBackend::Impl
 
     // 零拷贝发布：同机远端发送描述符帧，异机远端（fallback_copy）发送字节拷贝，
     // 本进程内订阅直接 attach 投递。返回是否至少送达一路。DESIGN §7。
-    bool routePublishShm( const std::string& topic, ShmBuffer& buf )
+    // scope 位过滤：InProc 位关闭时跳过本进程投递，Host 位关闭时跳过同机
+    // 对端，Remote 位关闭时跳过异机对端（拷贝回退也按位跳过）。
+    bool routePublishShm( const std::string& topic,
+                          ShmBuffer& buf,
+                          PubScope scope = PubScope::All )
     {
         yyshm::Descriptor desc {};
         void* p         = nullptr;
@@ -986,6 +1000,9 @@ struct CoreBackend::Impl
         {
             return false;
         }
+        const bool want_inproc = hasScope( scope, PubScope::InProc );
+        const bool want_host   = hasScope( scope, PubScope::Host );
+        const bool want_remote = hasScope( scope, PubScope::Remote );
         const std::uint64_t seq      = router->nextSeq();
         const std::string desc_bytes = core::ShmPlane::serializeDesc( desc );
 
@@ -1019,6 +1036,19 @@ struct CoreBackend::Impl
                 {
                     use_shm = true;
                 }
+            }
+            const bool same_host_peer = use_shm
+                || [ this, &peer ]()
+                  {
+                      std::lock_guard<std::mutex> lk( peers_m );
+                      auto it = peers.find( peer );
+                      return it != peers.end()
+                             && it->second.host_id == ctx.host_id;
+                  }();
+            // scope 位过滤：同机对端需 Host 位，异机对端需 Remote 位。
+            if ( same_host_peer ? !want_host : !want_remote )
+            {
+                continue;
             }
             // 同机对端描述符/拷贝帧优先走 UDS（DESIGN §6.2），失败回退 TCP。
             if ( use_shm )
@@ -1058,11 +1088,15 @@ struct CoreBackend::Impl
             }
         }
 
-        // 3) 本进程内订阅者：attach 刚写入的 slot（引用 +1），去重后投递。
-        auto seg = shm->attach( desc );
-        if ( seg )
+        // 3) 本进程内订阅者：attach 刚写入的 slot（引用 +1），去重后投递；
+        //    InProc 位关闭时跳过本进程投递。
+        if ( want_inproc )
         {
-            router->deliverShmLocal( topic, seg, ctx.uuid_hex, seq );
+            auto seg = shm->attach( desc );
+            if ( seg )
+            {
+                router->deliverShmLocal( topic, seg, ctx.uuid_hex, seq );
+            }
         }
         shm->notePublished();
         return true;
@@ -2408,9 +2442,12 @@ struct CoreBackend::Impl
 class CorePublisherBackend final : public IPublisherBackend
 {
 public:
-    CorePublisherBackend( CoreBackend* be, std::string topic )
+    CorePublisherBackend( CoreBackend* be,
+                          std::string topic,
+                          PubScope scope = PubScope::All )
         : be_( be )
         , topic_( std::move( topic ) )
+        , scope_( scope )
     {
     }
 
@@ -2422,7 +2459,7 @@ public:
         {
             return false;
         }
-        bool ok = be_->routePublish( topic_, data, size );
+        bool ok = be_->routePublish( topic_, data, size, scope_ );
         if ( ok )
         {
             published_.fetch_add( 1, std::memory_order_relaxed );
@@ -2447,7 +2484,7 @@ public:
         if ( buffer.isShm() )
         {
             // 零拷贝描述符路径（同机多发 + 异机回退拷贝）。DESIGN §7。
-            ok = be_->routePublishShm( topic_, buffer );
+            ok = be_->routePublishShm( topic_, buffer, scope_ );
             if ( ok )
             {
                 shm_published_.fetch_add( 1, std::memory_order_relaxed );
@@ -2455,7 +2492,7 @@ public:
         }
         else
         {
-            ok = be_->routePublish( topic_, buffer.data(), buffer.size() );
+            ok = be_->routePublish( topic_, buffer.data(), buffer.size(), scope_ );
         }
         buffer.release();
         if ( ok )
@@ -2476,7 +2513,8 @@ public:
         if ( be_ )
         {
             be_->unregisterPublisher(
-                topic_ );  // 同步注册表槽主题集合（同机自动建连）
+                topic_,
+                scope_ );  // 同步注册表槽主题集合（同机自动建连）
             be_ = nullptr;
         }
     }
@@ -2532,6 +2570,7 @@ public:
 private:
     CoreBackend* be_;
     std::string topic_;
+    PubScope scope_ { PubScope::All };
     std::atomic<std::uint64_t> published_ { 0 };
     std::atomic<std::uint64_t> shm_published_ { 0 };
     std::atomic<std::uint64_t> fails_ { 0 };
@@ -3159,20 +3198,32 @@ yyshm::Provider* CoreBackend::shmProvider()
 std::unique_ptr<IPublisherBackend> CoreBackend::createPublisher(
     const std::string& topic )
 {
-    // 登记本机发布表并同步注册表槽（同机零配置 topic 自动建连数据源，DESIGN_OPT
-    // §3.0）
-    pimpl_->reg.addLocalPub( topic );
-    pimpl_->syncRegistryTopics();
-    return std::make_unique<CorePublisherBackend>( this, topic );
+    return createPublisher( topic, PubScope::All );
 }
 
-void CoreBackend::unregisterPublisher( const std::string& topic )
+std::unique_ptr<IPublisherBackend> CoreBackend::createPublisher(
+    const std::string& topic,
+    PubScope scope )
+{
+    // fail fast 校验点（当前无全局形态与 Remote 位冲突：discovery.scope=
+    // "local" 形态下跨设备数据仍可经 router 链投递，Remote 位合法。后续若
+    // 增加"完全无跨设备路径"的全局形态，在此追加判定并返回 nullptr）。
+    // 登记本机发布表并同步注册表槽（同机零配置 topic 自动建连数据源，
+    // DESIGN_OPT §3.0）；Host/Remote 位拆分通告——注册表槽只见 Host 位，
+    // beacon 只见 Remote 位（PubScope 契约）。
+    pimpl_->reg.addLocalPub( topic, scope );
+    pimpl_->syncRegistryTopics();
+    return std::make_unique<CorePublisherBackend>( this, topic, scope );
+}
+
+void CoreBackend::unregisterPublisher( const std::string& topic,
+                                        PubScope scope )
 {
     if ( !pimpl_->initialized.load() )
     {
         return;  // backend shutdown 后 no-op
     }
-    pimpl_->reg.removeLocalPub( topic );
+    pimpl_->reg.removeLocalPub( topic, scope );
     pimpl_->syncRegistryTopics();
 }
 
@@ -3745,7 +3796,8 @@ std::vector<LocalNodeInfo> CoreBackend::localNodes() const
 // ---- 内部接口 ----
 bool CoreBackend::routePublish( const std::string& topic,
                                  const void* data,
-                                 std::size_t size )
+                                 std::size_t size,
+                                 PubScope scope )
 {
     if ( !pimpl_->router )
     {
@@ -3758,11 +3810,13 @@ bool CoreBackend::routePublish( const std::string& topic,
         pimpl_->router->noteDropped( topic, 1 );
         return false;
     }
-    pimpl_->router->routePublish( topic, data, size );
+    pimpl_->router->routePublish( topic, data, size, scope );
     return true;
 }
 
-bool CoreBackend::routePublishShm( const std::string& topic, ShmBuffer& buf )
+bool CoreBackend::routePublishShm( const std::string& topic,
+                                    ShmBuffer& buf,
+                                    PubScope scope )
 {
     if ( !pimpl_->router || !pimpl_->shm )
     {
@@ -3776,7 +3830,7 @@ bool CoreBackend::routePublishShm( const std::string& topic, ShmBuffer& buf )
         return false;
     }
     pimpl_->router->noteShmPublished( topic );
-    return pimpl_->routePublishShm( topic, buf );
+    return pimpl_->routePublishShm( topic, buf, scope );
 }
 
 std::uint64_t CoreBackend::registerSubscriber(

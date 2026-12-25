@@ -203,7 +203,7 @@ public:
     [[nodiscard]] virtual yyshm::Provider* shmProvider() = 0;
 
     /************************************************************************
-     * @brief   创建并返回指定 topic 的发布者后端实例
+     * @brief   创建并返回指定 topic 的发布者后端实例（兼容旧签名）
      * @param   topic 要发布的 topic 名称
      * @return  返回发布者后端的智能指针
      * **********************************************************************
@@ -211,6 +211,27 @@ public:
      ************************************************************************/
     virtual std::unique_ptr<IPublisherBackend> createPublisher(
         const std::string& topic ) = 0;
+
+    /************************************************************************
+     * @brief   创建并返回指定 topic 与发布范围的发布者后端实例
+     * @param   topic 要发布的 topic 名称
+     * @param   scope 发布范围（创建时声明、生命周期内不变）；
+     * 默认 All 等价旧签名行为
+     * @return  返回发布者后端的智能指针；范围与全局配置冲突时返回 nullptr
+     * **********************************************************************
+     * @remarks
+     * scope 为 topic 级静态契约：InProc 位控本进程投递、Host 位控同机
+     * 对端发送与注册表通告、Remote 位控异机对端发送与 beacon 通告、
+     * Shm 位修饰同机投递优先零拷贝（能力不满足自动退拷贝）。
+     * 默认实现退化为旧签名（自定义后端不识别 scope，行为不变）。
+     ************************************************************************/
+    virtual std::unique_ptr<IPublisherBackend> createPublisher(
+        const std::string& topic,
+        PubScope scope )
+    {
+        (void)scope;
+        return createPublisher( topic );
+    }
 
     /************************************************************************
      * @brief   创建并返回指定 topic 的订阅者后端实例

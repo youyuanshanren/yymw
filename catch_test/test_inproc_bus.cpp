@@ -602,11 +602,13 @@ TEST_CASE( "inproc middleware: typed + byte subscribers coexist, encode once" )
 
     std::mutex bm;
     std::vector<Item> byte_got;
+    std::atomic<bool> byte_size_ok { true }; // 回调内不用 REQUIRE（Catch2 非线程安全）
     auto byteSub = mw.createSubscriber(
         "inproc/t",
         [ & ]( const yymw::Message& msg )
         {
-            REQUIRE( msg.size() == sizeof( Item ) );
+            if ( msg.size() != sizeof( Item ) )
+                byte_size_ok = false;
             Item it {};
             std::memcpy( &it, msg.data(), sizeof( it ) );
             std::lock_guard<std::mutex> lk( bm );
@@ -616,15 +618,19 @@ TEST_CASE( "inproc middleware: typed + byte subscribers coexist, encode once" )
 
     std::atomic<int> typed1 { 0 };
     std::atomic<int> typed2 { 0 };
-    const Item* ref1 = nullptr;
-    const Item* ref2 = nullptr;
+    // 持有 shared_ptr 而非裸指针：帧池语义为"最后一个引用归零即回收槽位并
+    // 复用"（frame_pool.h release()），裸指针在回调返回后可能已指向被复用
+    // 的槽位（曾导致 ref1->v 读到垃圾值的 flaky UAF）。持有引用既保活对象，
+    // 又不影响 ref1 == ref2 的"共享同一对象"断言语义。
+    std::shared_ptr<const Item> ref1;
+    std::shared_ptr<const Item> ref2;
     std::mutex tm;
     auto tSub1 = mw.subscribe<Item>(
         "inproc/t",
         [ & ]( std::shared_ptr<const Item> p )
         {
             std::lock_guard<std::mutex> lk( tm );
-            ref1 = p.get();
+            ref1 = std::move( p );
             ++typed1;
         } );
     auto tSub2 = mw.subscribe<Item>(
@@ -632,7 +638,7 @@ TEST_CASE( "inproc middleware: typed + byte subscribers coexist, encode once" )
         [ & ]( std::shared_ptr<const Item> p )
         {
             std::lock_guard<std::mutex> lk( tm );
-            ref2 = p.get();
+            ref2 = std::move( p );
             ++typed2;
         } );
     REQUIRE( static_cast<bool>( tSub1 ) );
@@ -671,6 +677,7 @@ TEST_CASE( "inproc middleware: typed + byte subscribers coexist, encode once" )
             CHECK( byte_got[ static_cast<std::size_t>( i ) ].v == i + 1 );
         }
     }
+    CHECK( byte_size_ok.load() ); // 主线程断言回调内收集的大小标志
     CHECK( pub->encodedCount() == static_cast<std::uint64_t>( N ) );
     CHECK( pub->localSubscriberCount() == 2 );
     CHECK( pub->lastMode() == yymw::DeliveryMode::LocalShared );

@@ -33,6 +33,7 @@
 #include "transport/itransport.h"
 #include "yymw/message.h"
 #include "yymw/stats.h"
+#include "yymw/types.h"
 
 namespace yymw {
 namespace core {
@@ -88,6 +89,7 @@ public:
      * @remarks
      * pick(node_id) 返回 true 的对端，DATA 帧优先走 local 通道，
      * 发送失败回退可靠通道 net。
+     * 另被 Router 用于 scope 过滤时的同机/异机对端分类。
      ************************************************************************/
     void setLocalChannel( ITransport* local,
                             std::function<bool( const std::string& )> pick )
@@ -126,6 +128,24 @@ public:
     bool routePublish( const std::string& topic,
                         const void* data,
                         std::size_t size );
+
+    /************************************************************************
+     * @brief   按发布范围发布消息：本机/同机/异机投递按 scope 位过滤
+     * @param   topic 主题名
+     * @param   data 数据指针
+     * @param   size 数据字节数
+     * @param   scope 发布范围（创建时声明、生命周期内不变）
+     * @return  true 表示至少成功送达一路；false 表示全部失败
+     * **********************************************************************
+     * @remarks
+     * InProc 位：本机直接投递（同进程字节订阅者，不含 LocalBus 类型订阅）
+     * Host 位：同机对端（UDS/TCP）发送；Remote 位：异机对端发送
+     * scope == All 时与 routePublish 三参版本行为完全一致
+     ************************************************************************/
+    bool routePublish( const std::string& topic,
+                        const void* data,
+                        std::size_t size,
+                        PubScope scope );
 
     /************************************************************************
      * @brief   处理收到的 DATA 帧，去重后投递给本机订阅者

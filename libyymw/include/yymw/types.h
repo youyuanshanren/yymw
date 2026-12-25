@@ -90,6 +90,82 @@ enum class ShmMode : std::uint8_t
 };
 
 /************************************************************************
+ * @brief   发布范围（topic 级静态契约，创建时声明、生命周期内不变）
+ * @date    2026-12-25
+ * **********************************************************************
+ * @remarks
+ * 基础位为底层位掩码，可直接按位组合；常用组合已具名，调用方填单个
+ * 枚举值即可（Qt 风格，如 QIODevice::ReadWrite）。
+ * Shm 为修饰位，仅与 Host 组合有效：置位时同机投递优先零拷贝，对端
+ * 能力不满足自动退拷贝（实现细节降级，不改变范围语义）。
+ ************************************************************************/
+enum class PubScope : std::uint8_t
+{
+    // ---- 基础位（底层值，高级用户可按位组合）----
+    InProc = 0x01,   ///< 本进程（LocalBus 类型化投递）
+    Host   = 0x02,   ///< 同机其它进程（UDS / SHM）
+    Remote = 0x04,   ///< 跨网络节点
+    Shm    = 0x08,   ///< 修饰位：同机强制 SHM 优先（仅与 Host 组合）
+
+    // ---- 常用组合（调用方填这些就够了）----
+    LocalOnly    = InProc,                          ///< 仅本进程
+    HostOnly     = Host | Shm,                       ///< 同机其它进程，SHM 优先
+    RemoteOnly   = Remote,                           ///< 仅出网
+    LocalAndHost = InProc | Host | Shm,               ///< 本机闭环，不出网
+    All          = InProc | Host | Shm | Remote,      ///< 不限制（等价旧签名默认行为）
+    AllNoShm     = InProc | Host | Remote,           ///< 不限制，同机走拷贝通道
+};
+
+/************************************************************************
+ * @brief   判断 PubScope 是否包含指定位
+ * @param   scope 发布范围
+ * @param   bit 待查询的位（仅 InProc/Host/Remote/Shm 基础位有意义）
+ * @return  true 表示包含
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+[[nodiscard]] constexpr bool hasScope( PubScope scope, PubScope bit ) noexcept
+{
+    return ( static_cast<std::uint8_t>( scope )
+             & static_cast<std::uint8_t>( bit ) )
+           != 0;
+}
+
+/************************************************************************
+ * @brief   将 PubScope 枚举转换为可读名称字符串
+ * @param   s 发布范围枚举值
+ * @return  返回具名组合名或按位组合的 hex 表示（如 "0x03"）
+ * **********************************************************************
+ * @remarks
+ ************************************************************************/
+inline std::string pubScopeName( PubScope s )
+{
+    switch ( s )
+    {
+        case PubScope::LocalOnly :
+            return "local_only";
+        case PubScope::HostOnly :
+            return "host_only";
+        case PubScope::RemoteOnly :
+            return "remote_only";
+        case PubScope::LocalAndHost :
+            return "local_and_host";
+        case PubScope::All :
+            return "all";
+        case PubScope::AllNoShm :
+            return "all_no_shm";
+        // 基础位与对应具名组合值相同（LocalOnly==InProc、RemoteOnly==
+        // Remote），上面的 case 已覆盖；此处仅列尚未命中的 Host/Shm。
+        case PubScope::Host :
+            return "host";
+        case PubScope::Shm :
+            return "shm";
+    }
+    return "0x" + std::to_string(
+                     static_cast<unsigned>( static_cast<std::uint8_t>( s ) ) );
+}
+
+/************************************************************************
  * @brief   将 ShmMode 枚举转换为可读名称字符串
  * @param   m 共享内存工作模式枚举值
  * @return  返回 disabled、external 或 auto；未知枚举值返回 unknown

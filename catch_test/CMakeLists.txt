@@ -68,7 +68,8 @@ set(YYMW_TEST_LIST
     test_router_relay_e2e
     test_router_history_e2e
     test_router_chain_e2e
-    test_typed_mixed_e2e)
+    test_typed_mixed_e2e
+    test_pubsub_scope)
 
 if(WIN32)
     # 这三个 e2e 依赖 fork() / waitpid() / SIGKILL 构造崩溃场景，

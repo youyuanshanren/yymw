@@ -15,10 +15,12 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "callback_executor.h"
@@ -26,6 +28,7 @@
 #include "topic_matcher.h"
 
 #include "yymw/message.h"
+#include "yymw/types.h"
 
 namespace yymw {
 namespace core {
@@ -104,7 +107,7 @@ public:
     // ---- 本机发布表（零配置同机建连用，DESIGN_OPT §3.5）----
 
     /************************************************************************
-     * @brief   登记本机发布的精确 topic
+     * @brief   登记本机发布的精确 topic（兼容旧签名，等价 scope=All）
      * @param   topic 发布的精确主题
      * **********************************************************************
      * @remarks
@@ -113,7 +116,19 @@ public:
     void addLocalPub( const std::string& topic );
 
     /************************************************************************
-     * @brief   注销本机发布的精确 topic
+     * @brief   按发布范围登记本机发布的精确 topic
+     * @param   topic 发布的精确主题
+     * @param   scope 发布范围（创建时声明、生命周期内不变）
+     * **********************************************************************
+     * @remarks
+     * 引用计数按 (topic, scope) 组合计；同 topic 不同 scope 各自独立，
+     * 同 (topic, scope) 多 publisher 时取最后一个注销才移除。
+     * Host 位参与同机注册表/UDS 建连判定；Remote 位参与跨机 beacon 通告。
+     ************************************************************************/
+    void addLocalPub( const std::string& topic, PubScope scope );
+
+    /************************************************************************
+     * @brief   注销本机发布的精确 topic（兼容旧签名，等价 scope=All）
      * @param   topic 发布的精确主题
      * **********************************************************************
      * @remarks
@@ -122,12 +137,41 @@ public:
     void removeLocalPub( const std::string& topic );
 
     /************************************************************************
-     * @brief   获取本机全部发布 topic（去重）
+     * @brief   按发布范围注销本机发布的精确 topic
+     * @param   topic 发布的精确主题
+     * @param   scope 发布范围（须与 addLocalPub(topic, scope) 一致）
+     * **********************************************************************
+     * @remarks
+     * 引用计数递减，同 (topic, scope) 多 publisher 时取最后一个注销才移除
+     ************************************************************************/
+    void removeLocalPub( const std::string& topic, PubScope scope );
+
+    /************************************************************************
+     * @brief   获取本机全部发布 topic（去重，含所有 scope）
      * @return  返回 topic 列表
      * **********************************************************************
      * @remarks
+     * 诊断/统计等兼容用途
      ************************************************************************/
     std::vector<std::string> allLocalPubs();
+
+    /************************************************************************
+     * @brief   获取携带 Host 位的发布 topic（同机通告用）
+     * @return  返回 topic 列表
+     * **********************************************************************
+     * @remarks
+     * 用于注册表槽同步与同机自动建连匹配：RemoteOnly 发布不参与
+     ************************************************************************/
+    std::vector<std::string> hostLocalPubs();
+
+    /************************************************************************
+     * @brief   获取携带 Remote 位的发布 topic（跨机 beacon 通告用）
+     * @return  返回 topic 列表
+     * **********************************************************************
+     * @remarks
+     * 用于 beacon 通告：LocalOnly/LocalAndHost 发布不跨机可见
+     ************************************************************************/
+    std::vector<std::string> remoteLocalPubs();
 
     // ---- 远端订阅表（node_id → 声明的 pattern 集合）----
 
@@ -200,11 +244,18 @@ private:
         SubInfo info;
     };
 
+    /// (topic, scope) 组合的引用计数（scope 为 PubScope 位掩码原始值）
+    struct PubEntry
+    {
+        std::string topic;
+        std::uint8_t scope = 0;
+    };
+
     std::mutex m_;
     std::uint64_t next_id_ = 1;
     std::vector<std::shared_ptr<LocalSub>> locals_;
-    std::unordered_map<std::string, std::uint32_t>
-        local_pubs_;  // topic → publisher 引用计数
+    std::map<std::pair<std::string, std::uint8_t>, std::uint32_t>
+        local_pubs_;  // (topic, scope) → publisher 引用计数
     std::unordered_map<std::string, std::vector<RemoteEntry>> remotes_;
 };
 

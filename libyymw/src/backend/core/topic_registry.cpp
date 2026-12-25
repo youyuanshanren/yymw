@@ -73,14 +73,28 @@ std::vector<std::shared_ptr<LocalSub>> TopicRegistry::allLocal()
 
 void TopicRegistry::addLocalPub( const std::string& topic )
 {
+    addLocalPub( topic, PubScope::All );
+}
+
+void TopicRegistry::addLocalPub( const std::string& topic, PubScope scope )
+{
+    const auto key = std::make_pair(
+        topic, static_cast<std::uint8_t>( scope ) );
     std::lock_guard<std::mutex> lk( m_ );
-    local_pubs_[ topic ] += 1;
+    local_pubs_[ key ] += 1;
 }
 
 void TopicRegistry::removeLocalPub( const std::string& topic )
 {
+    removeLocalPub( topic, PubScope::All );
+}
+
+void TopicRegistry::removeLocalPub( const std::string& topic, PubScope scope )
+{
+    const auto key = std::make_pair(
+        topic, static_cast<std::uint8_t>( scope ) );
     std::lock_guard<std::mutex> lk( m_ );
-    auto it = local_pubs_.find( topic );
+    auto it = local_pubs_.find( key );
     if ( it == local_pubs_.end() )
     {
         return;
@@ -94,11 +108,51 @@ void TopicRegistry::removeLocalPub( const std::string& topic )
 std::vector<std::string> TopicRegistry::allLocalPubs()
 {
     std::lock_guard<std::mutex> lk( m_ );
+    std::unordered_set<std::string> uniq;
     std::vector<std::string> out;
     out.reserve( local_pubs_.size() );
     for ( auto& kv : local_pubs_ )
     {
-        out.push_back( kv.first );
+        if ( uniq.insert( kv.first.first ).second )
+        {
+            out.push_back( kv.first.first );
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> TopicRegistry::hostLocalPubs()
+{
+    std::lock_guard<std::mutex> lk( m_ );
+    std::unordered_set<std::string> uniq;
+    std::vector<std::string> out;
+    for ( auto& kv : local_pubs_ )
+    {
+        if ( ( kv.first.second
+               & static_cast<std::uint8_t>( PubScope::Host ) )
+                 != 0
+             && uniq.insert( kv.first.first ).second )
+        {
+            out.push_back( kv.first.first );
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> TopicRegistry::remoteLocalPubs()
+{
+    std::lock_guard<std::mutex> lk( m_ );
+    std::unordered_set<std::string> uniq;
+    std::vector<std::string> out;
+    for ( auto& kv : local_pubs_ )
+    {
+        if ( ( kv.first.second
+               & static_cast<std::uint8_t>( PubScope::Remote ) )
+                 != 0
+             && uniq.insert( kv.first.first ).second )
+        {
+            out.push_back( kv.first.first );
+        }
     }
     return out;
 }

@@ -169,18 +169,27 @@ std::shared_ptr<LocalBus> Middleware::localBus() const
 
 TypedPublisherContext Middleware::makeTypedPublisherContext(
     const std::string& topic,
-    bool allow_byte )
+    bool allow_byte,
+    PubScope scope )
 {
     TypedPublisherContext ctx;
+    // scope 缺 InProc 位：无本地总线（类型化发布必须挂 LocalBus）。
+    if ( !hasScope( scope, PubScope::InProc ) )
+    {
+        return ctx;
+    }
     ctx.bus = localBus();
     if ( !ctx.bus )
     {
         return ctx;
     }
     ctx.local_only = true;
-    if ( allow_byte && isInitialized() )
+    // scope 含 Host/Remote 位且允许走后端时接字节发布器。
+    const bool want_byte_scope = hasScope( scope, PubScope::Host )
+                                  || hasScope( scope, PubScope::Remote );
+    if ( allow_byte && want_byte_scope && isInitialized() )
     {
-        ctx.byte_publisher = createPublisher( topic );
+        ctx.byte_publisher = createPublisher( topic, scope );
         if ( ctx.byte_publisher )
         {
             ctx.backend    = pimpl_->backend.get();
@@ -233,13 +242,15 @@ const char* Middleware::backendName() const
 }
 
 std::unique_ptr<Publisher> Middleware::createPublisher(
-    const std::string& topic )
+    const std::string& topic,
+    PubScope scope )
 {
     if ( !isInitialized() )
     {
         return nullptr;
     }
-    auto backend = pimpl_->backend->createPublisher( topic );
+    // 后端识别 scope（core 后端覆写；自定义后端默认忽略，行为不变）。
+    auto backend = pimpl_->backend->createPublisher( topic, scope );
     if ( !backend )
     {
         return nullptr;
