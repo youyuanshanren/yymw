@@ -255,9 +255,22 @@ struct YYMW_API RegistryConfig
 {
     bool enabled               = true;
     std::string segment_name   = "yymw_registry";
+
+    /// 段文件目录（仅 Android 普通文件实现生效）。为空时回退环境变量
+    /// YYMW_REGISTRY_DIR，再回退 /data/local/tmp。优先级：本字段 >
+    /// YYMW_REGISTRY_DIR > 平台默认。同机所有参与注册表的进程必须配置为
+    /// 同一目录与同一 segment_name，否则会各开各段、互相不可见。
+    std::string segment_dir;
+
     std::uint32_t max_nodes    = 256;
     std::uint32_t heartbeat_ms = 1000;
     std::uint32_t dead_ms      = 3000;
+
+    /// 注册表首次打开失败后的退避重试：初始间隔/封顶间隔（毫秒）。
+    /// retry_initial_ms=0 表示关闭后台重试，保持"一次性打开、失败即降级"
+    /// 的旧行为。重试由 autoconn 守护线程执行，成功后自动补登记全部主题。
+    std::uint32_t retry_initial_ms = 1000;
+    std::uint32_t retry_max_ms     = 30000;
 
     /// 零配置同机 topic 自动建连（DESIGN_OPT §3.0 加速视图）：扫描注册表存活
     /// 节点的发布/订阅主题，与本地 pub/sub 匹配成功且未连接时自动直连

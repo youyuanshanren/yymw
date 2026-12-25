@@ -2,8 +2,8 @@
 // registry_demo — ShmGlobalRegistry / LocalNodeInfo（DESIGN §9.2）：本机全局
 // 注册表自动登记节点，Middleware::localNodes() 只读枚举本机全部存活节点
 // 及其发布/订阅主题摘要。
-// Android：ShmGlobalRegistry 依赖 shm_open（bionic 不提供），当前为空实现桩，
-// 本 demo 在 Android 上打印 SKIP。
+// Android：注册表段为普通文件 + mmap（DESIGN §9.6），本 demo 在 Android 上
+// 同样可运行。
 // =============================================================================
 #include <chrono>
 #include <cstdio>

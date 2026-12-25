@@ -723,8 +723,8 @@ void applyNet( const Json& root, NetConfig& n )
     }
 }
 
-// "registry": { enabled, segment_name, max_nodes, heartbeat_ms, dead_ms,
-// auto_connect }
+// "registry": { enabled, segment_name, segment_dir, max_nodes, heartbeat_ms,
+// dead_ms, retry_initial_ms, retry_max_ms, auto_connect }
 void applyRegistry( const Json& root, RegistryConfig& r )
 {
     const Json* obj = root.get( "registry" );
@@ -734,9 +734,12 @@ void applyRegistry( const Json& root, RegistryConfig& r )
     }
     readBool( *obj, "enabled", r.enabled );
     readString( *obj, "segment_name", r.segment_name );
+    readString( *obj, "segment_dir", r.segment_dir );
     readU32( *obj, "max_nodes", r.max_nodes );
     readU32( *obj, "heartbeat_ms", r.heartbeat_ms );
     readU32( *obj, "dead_ms", r.dead_ms );
+    readU32( *obj, "retry_initial_ms", r.retry_initial_ms );
+    readU32( *obj, "retry_max_ms", r.retry_max_ms );
     readBool( *obj, "auto_connect", r.auto_connect );
 }
 

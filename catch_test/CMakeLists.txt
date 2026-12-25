@@ -56,6 +56,8 @@ set(YYMW_TEST_LIST
     test_discovery_e2e
     test_discovery_mw_e2e
     test_registry_crash
+    test_registry_corruption
+    test_registry_retry_e2e
     test_acl_runtime
     test_topic_stats
     test_pubsub_fanout
@@ -74,7 +76,9 @@ if(WIN32)
     list(REMOVE_ITEM YYMW_TEST_LIST
         test_crash_reap
         test_keepalive_e2e
-        test_registry_crash)
+        test_registry_crash
+        test_registry_corruption
+        test_registry_retry_e2e)
 endif()
 
 foreach(test_name ${YYMW_TEST_LIST})

@@ -135,14 +135,17 @@ struct Uuid
 
 /************************************************************************
  * @brief   读取日志级别（桥接到统一日志系统）
- * @return  返回当前日志级别：0 关闭 ~ 3 详细，未设置时返回 0
+ * @return  返回当前数字日志级别：0 Error ~ 3 Debug；未设置环境变量时为 0
  * **********************************************************************
  * @remarks
  * 数字级别与统一日志级别映射：
- *   0 → Error  (只输出错误及以上)
+ *   未设置 YYMW_LOG → Error（默认放行错误，避免失败日志被静默丢弃）
+ *   YYMW_LOG=0 → None（显式全关）
  *   1 → Warning (输出警告及以上)
  *   2 → Info   (输出信息及以上)
  *   3 → Debug  (输出调试及以上)
+ * 注意"未设置"与"显式 =0"必须区分：旧实现把两者都映射为 None，导致
+ * registry open 失败等 Error 日志在未配 YYMW_LOG 的量产设备上完全不可见。
  * 环境变量 YYMW_LOG 仍可用于初始化（yytools/debug_simple.h 兼容）。
  ************************************************************************/
 inline int logLevel()
@@ -150,18 +153,34 @@ inline int logLevel()
     static int lvl = []
     {
         const char* e = std::getenv( "YYMW_LOG" );
+        const bool unset = ( e == nullptr || e[ 0 ] == '\0' );
         int v = e ? std::atoi( e ) : 0;
         // 初始化统一日志级别（只在首次调用时生效）
         static bool initialized = false;
         if ( !initialized )
         {
             initialized = true;
-            // 数字级别映射：0→Error, 1→Warning, 2→Info, 3→Debug
-            ::yymw::LogLevel mapped = ::yymw::LogLevel::Error;
-            if ( v >= 3 ) mapped = ::yymw::LogLevel::Debug;
-            else if ( v >= 2 ) mapped = ::yymw::LogLevel::Info;
-            else if ( v >= 1 ) mapped = ::yymw::LogLevel::Warning;
-            if ( v == 0 ) mapped = ::yymw::LogLevel::None;
+            ::yymw::LogLevel mapped;
+            if ( unset )
+            {
+                mapped = ::yymw::LogLevel::Error;  // 未设置：错误默认可见
+            }
+            else if ( v <= 0 )
+            {
+                mapped = ::yymw::LogLevel::None;  // 显式 0：全关
+            }
+            else if ( v >= 3 )
+            {
+                mapped = ::yymw::LogLevel::Debug;
+            }
+            else if ( v == 2 )
+            {
+                mapped = ::yymw::LogLevel::Info;
+            }
+            else
+            {
+                mapped = ::yymw::LogLevel::Warning;  // v == 1
+            }
             ::yymw::setLogLevel( mapped );
         }
         return v;

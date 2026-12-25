@@ -66,6 +66,13 @@ struct NodeStats
     std::uint64_t history_stored      = 0;  ///< 历史缓存累计存入帧
     std::uint64_t history_evicted     = 0;  ///< 历史缓存淘汰帧（丢最旧）
     std::uint64_t history_evicted_bytes = 0;  ///< 淘汰累计字节
+    // ---- 全局注册表健康度（损坏自愈/重试可观测，见 fix_plan §5.3）----
+    bool          registry_active   = false;  ///< 注册表当前是否已打开
+    std::string   registry_path;              ///< 实际段路径/名称
+    std::string   registry_error;             ///< 最近失败原因（成功为空）
+    std::uint64_t registry_repairs  = 0;      ///< 原地修复次数（打开期+tick）
+    std::uint64_t registry_reclaims = 0;      ///< 运行期槽位重新认领次数
+    std::uint64_t registry_reopens  = 0;      ///< 退避重试打开成功次数
     std::vector<TopicStats> topics;
 };
 

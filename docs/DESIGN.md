@@ -371,7 +371,7 @@ topic bytes | payload bytes
 
 | 段 | 数量 | 内容 | 生命周期 |
 |---|---|---|---|
-| **全局注册表段**（`ShmGlobalRegistry`） | 全系统唯一 1 片 | 节点表、能力、订阅/发布主题摘要 | 第一个节点创建，最后一个节点退出回收；异常由清理机制兜底（§9.2） |
+| **全局注册表段**（`ShmGlobalRegistry`） | 全系统唯一 1 片 | 节点表、能力、订阅/发布主题摘要 | 第一个节点创建，段常驻不随单个进程退出删除；槽位随进程退出/崩溃回收（§9.2） |
 | **数据池段**（`yyshm::Pool` / `PooledProvider`） | 可按域共享 | slot 数组 + 每 slot 引用计数 | ShmPlane 管理；随节点存活期 |
 
 两类段分离是关键：**注册表段小而稳定，数据段大而高频**。
@@ -437,13 +437,14 @@ topic bytes | payload bytes
 
 **运行规则**：
 
-1. **创建/打开**：第一个进程 `O_CREAT|O_EXCL` 创建并初始化头部；其余进程打开并校验 magic/版本。
+1. **创建/打开与损坏自愈**：第一个进程 `O_CREAT|O_EXCL` 创建并按"布局字段先写、magic 最后 release 发布"初始化头部；已存在段经**五重校验**（magic / version / `slot_size` / `slot_count≤4096` / 文件长度）+ `flock(LOCK_EX)` 持锁复检后挂接；任何损坏均在**同一 inode 原地修复**（只增不缩、msync/fsync 落盘），打开失败由 CoreBackend 指数退避重试。完整缺陷根因与协议见 §9.6。
 2. **登记**：节点启动 → 占一个槽（CAS Free→Init）→ 填信息 → Alive → 起心跳线程（默认 1s）。
 3. **遍历**：任何节点启动后直接扫表即得全部存活节点及其主题，**无需任何网络往返即可完成本机握手**。
 4. **主题变更**：发布/订阅创建与销毁时更新槽内主题集合并 bump `topics_version`。
 5. **零配置同机自动建连（已实现）**：`registry.auto_connect`（默认开）时，CoreBackend 周期扫描注册表存活节点的主题集合，与本机 pub/sub 兴趣匹配（TopicMatcher）且未连接 → 自动直连 `127.0.0.1:ctrl_port`（uuid 字典序小者优先发起，防互拨）。
-6. **正常退出**：置 Leaving → 注销主题 → 清槽（Free）→ 递减头部节点计数；最后一个节点负责 `shm_unlink`。
+6. **正常退出**：置 Leaving → 注销主题 → 清槽（Free）；不删除共享段（避免幸存进程与新进程映射分裂到不同 inode），残留槽位由异常清理机制回收复用。
 7. **异常终止清理**：每节点周期扫描全表：`now - last_heartbeat > dead_ms` 且 `pid` 不存活 → 标记 Dead → 回收槽位。
+8. **运行期自检与重登记（已实现，§9.6）**：心跳 `tick()` 每周期复检头部与自身槽位——头部损坏时只重写 32B 头部、保留全部槽位；自身槽非 Alive 时重新 `claimSlot` 并回调 CoreBackend 重放全部 pub/sub/RPC 主题；修复/重认领/重开计数进入 `NodeStats`。
 
 ### 9.3 Beacon v2（跨机零配置自动建连）
 
@@ -496,6 +497,7 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
   - 同机：心跳超时（默认 3s）+ pid 存活探测 → 标记 Dead → 回收槽位
   - 跨机：TCP FIN/RST 立即判死；UDP beacon 租约超时判静默掉线
 - **重启恢复**：新进程全新 uuid + 新端口 → 首拍 beacon → 对端无状态匹配 → 自动重建连接
+- **注册表文件损坏**（清零/截断/坏头部字段/并发创建中间态）：打开期五重校验 + flock 串行 + 同 inode 原地修复，打开失败退避重试；运行期 `tick()` 自检重认领并重放主题，无需重启设备/进程（见 §9.6）
 
 ### 9.5 发现作用域（discovery.scope）
 
@@ -512,6 +514,77 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
 - 部署形态为**一机一路由**：router 与业务节点同机部署，业务节点不再拥有任何跨设备直连路径（`relay.direct_fallback` 的跨设备退化自然失效，可用性完全由 router 链承载）；
 - 跨设备节点判死只能依赖 TCP FIN/RST、应用层心跳（`net.peer_timeout_ms`）与链路监控，无 beacon 租约兜底；
 - 收益：业务节点零跨设备配置（多网卡/RNDIS 组播选路问题整体消失），且跨设备攻击面收敛为仅 router 进程暴露的端口。
+
+### 9.6 注册表损坏自愈（缺陷修复记录，2026-12-25）
+
+> 对应 `docs/fix_plan.md` 五方统稿的共识部分；未采纳/待拍板项（业务仓部署、`static_peers`、inode 换段重映射、UDS 发现 broker 等）仍保留在该计划文件中。
+
+#### 9.6.1 缺陷现象
+
+Android 16 现场（`discovery.scope=local`，同机发现只有注册表一条通道）：持久段 `/data/local/tmp/yymw_registry` 出现全零/异常尺寸样本（现场损坏文件 1130496B = 276×4096，与当前布局 `32 + 256×4312 = 1103904` 不自洽）后，`xms_camera`/`xms_algo` 同机自动建连**永久静默失效**，algo 收不到首帧；不重启设备或服务无法恢复。
+
+#### 9.6.2 根因链（修复前代码）
+
+1. **自愈依赖 `unlink`，且返回值不检查**：旧打开逻辑只校验 `magic/version`，失败即 `unlink` 后重建。业务进程为 `system` uid，而 `/data/local/tmp` 权限 `0771 shell:shell`，system 对目录无写权限 → `unlink` 得 `EACCES` 且被忽略；第二次尝试打开仍 `EEXIST`，最终 `open()` 失败、注册表终局不可用。
+2. **小文件走不到修复分支**：长度 < 32B（`headerArea()`）的段直接 `registry segment too small` 返回，0 字节文件与截断文件均无法自愈。
+3. **寻址无完整校验，可 SIGBUS/SIGSEGV**：不校验 `slot_size`、`slot_count` 上界以及 `st_size >= headerArea + slot_count×sizeof(RegSlot)`；头部合法但文件截断或 `slot_count` 被写坏时，`listAlive()`/`tick()` 按脏 `slot_count` 循环寻址，访问 mmap 越界页触发 SIGBUS。
+4. **发布协议有并发窗口**：创建时先写 magic 再写 version/slot_count/slot_size，且无 release 屏障/`msync`；并发启动的他进程可能读到"magic 合法、version=0"或全零中间态而误判损坏并 `unlink`，造成幸存进程映射旧 inode、新进程落在新 inode 的**注册表分裂**（互不可见且无报错）。
+5. **打开失败一次性放弃、运行期损坏无感知**：CoreBackend 首次 `open()` 失败即 `I.registry.reset()`，无重试无看门狗；段在运行期被清零时 `active()` 仍恒为 true，已打开节点不会重新登记主题。
+6. **并发访问无锁**：`I.registry`（`unique_ptr`）被初始化线程、`autoconnLoop`、业务 pub/sub 线程无锁并发解引用，运行期替换存在 UAF 风险。
+7. **日志默认级别吞掉 Error**：未设置 `YYMW_LOG` 时日志子系统旧实现默认初始化为 `None`，连打开失败 Error 都不输出，现场无任何线索。
+
+#### 9.6.3 修复设计（已实现）
+
+**A. 五重校验与有界寻址**（[shm_global_registry.cpp](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/shm_global_registry.cpp)）
+
+- 布局与版本**不变**：`SegHeader` 32B、`RegSlot` 4312B、默认 256 槽 → 1103904B，`kRegVersion=2` 不 bump，存量文件无需迁移。
+- `probeHeader()`（[:261](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/shm_global_registry.cpp#L261)）：magic 用 `__atomic_load_n(ACQUIRE)` 读，头部先 `memcpy` 到本地 `SegHeader` 副本再判，五重校验为 magic / version / `slot_size == sizeof(RegSlot)` / `0 < slot_count <= 4096` / `file_size >= headerArea() + slot_count×4312`；返回 `kOk/kCreating/kOldVersion/kCorrupt`、`slot_count`、`need_bytes` 与可读 `detail`。
+- 所有循环上界经 `boundedSlotCount(slot_count_, map_size_)` 钳制；`node_id/name/host_id` 用 `strnlen` 定长读，`parseBlob()` 增加容量参数并以 `memchr` 找 NUL、循环条件 `p < blob + cap`，损坏 blob 无法读穿映射。
+
+**B. 打开协议、flock 串行与同 inode 原地修复**（`open()` [:657](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/shm_global_registry.cpp#L657)）
+
+- 路径解析统一收敛到 `resolveSegmentName()`（[:101](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/shm_global_registry.cpp#L101)），三级优先级：`Options.segment_dir`（编程 API）> 环境变量 `YYMW_REGISTRY_DIR` > Android `/data/local/tmp`；绝对 `segment_name`（`/` 开头）直通；非 Android POSIX 走 `shm_open` 名字（忽略目录参数）。
+- 新建用 `open(O_CREAT|O_EXCL)`（Android 额外 `O_CLOEXEC|O_NOFOLLOW`）并 `fchmod(fd, 0666)`（EPERM 忽略）；`we_created` 走快速格式化路径（ftruncate + mmap + memset + `publishHeader` + msync/fsync），不计 repairs、不等待。
+- 已存在段：`flock(LOCK_EX)` 取得跨进程排他锁（基于 open file description，进程死亡内核自动释放），随后 `fstat` → 长度不足先扩容 → 仅 mmap 32B 探测并 munmap → **持锁复检**；`magic==0` 的 `kCreating` 仅在未取得锁的退化模式下做 500ms 窗口/20ms 轮询等待（持锁合作创建者不可能处于写头中途）；最多 3 轮。
+- `repairSegmentInPlace()`（[:599](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/shm_global_registry.cpp#L599)）在**同一 fd/inode** 上修复：`new_len = max(st.st_size, want)` **只增不缩**（缩容会使仍持旧长度映射的进程访问 EOF 外 MAP_SHARED 页触发 SIGBUS；偏大尾部不映射、不影响寻址）；mmap 后复检仍坏则 `memset` 后由 `publishHeader()`（[:329](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/shm_global_registry.cpp#L329)）按"version/slot_count/slot_size/generation/creator_pid 先写 → release 屏障 → 最后原子 `store magic=kRegMagic(RELEASE)`"发布，再 `msync(MS_SYNC)`、Android 额外 `fsync`；修复计 `repairs_` 并打 Warning（path、原因、尺寸变化）。
+- **修复路径绝不 `unlink`**：既避免 inode 分裂，也使修复只依赖文件自身 `0666` 写权限，绕开 `/data/local/tmp 0771 shell:shell` 的目录写权限死结。
+- 全部失败分支释放锁、关闭 fd，并写结构化 `last_error_`（`path/size/errno(strerror)/step/detail/repair`）。
+- 平台兼容：`flock` 仅 Linux/Android 提供；QNX 7.1 的 `sys/file.h` 无 `flock/LOCK_EX`，由 `YYMW_REG_HAVE_FLOCK` 编译期守卫（`regUnlockFd()` 为空操作）退化为无锁校验/修复并打 Info 日志。
+- `close()`（[:1029](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/shm_global_registry.cpp#L1029)）：join 心跳线程 → `mapped_` 原子摘空 → 自身槽置 Leaving/Free → munmap/close；**不 unlink**。
+
+**C. CoreBackend 并发收口与退避重试**（[core_backend.cpp](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/core_backend.cpp)）
+
+- 新增 `registry_m_`（[:163](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/core_backend.cpp#L163)）收口所有 `I.registry` 访问：锁内只做判空、`active()`、`listAlive()` 快照拷贝与计数读取，解锁后再做主题匹配与拨号；`open()` 可能阻塞，执行期间不持锁。
+- `ensureRegistry()`（[:830](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/core_backend.cpp#L830)）首次初始化与后台重试共用；成功后必须调用 `syncRegistryTopics()`（[:453](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/core_backend.cpp#L453)）补登记启动期/故障空窗期积累的全部 pub/sub/RPC 主题，否则匹配集合为空、现象仍是"等不到首帧"；重试成功在锁内 `++registry_reopens_`。
+- 复用 `autoconnLoop()` 单线程做"守护 + 扫描"（不新增线程）：周期 `max(heartbeat_ms, 200)ms`；线程启动条件为 `registry.enabled && (auto_connect || retry_initial_ms > 0)`（`auto_connect=false` 时只守护不扫描）；未 active 且 `retry_initial_ms>0` 时按单调时钟做 1×→2×…→封顶 `retry_max_ms` 的指数退避（[:934](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/core_backend.cpp#L934) 附近），成功后恢复 `autoconnectScan()`。
+- shutdown 先在 `registry_m_` 内 `move` 出 `unique_ptr`，**锁外析构**——`close()` 会 join tick 线程，而 tick 的重放回调要取 `registry_m_`，持锁 reset 会自死锁。
+
+**D. 运行期自检与槽位重认领**（`tick()` [:1147](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/shm_global_registry.cpp#L1147)）
+
+1. 先 `probeHeader(base, map_size_)`：非 kOk 即 `publishHeader(base, n, generation_, self_.pid)` **只重写 32B 头部、保留全部槽位**并 msync，`++repairs_`（日志 [:1171](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/shm_global_registry.cpp#L1171)）。
+2. 自身槽健康**只认 `state == kAlive`**：不能仅凭 generation 变化判丢槽——头部修复会重写 generation 但槽位可能完好，按代际认领将留下 Alive 幽灵槽。槽不 alive 才 `claimSlot()` 重新认领、更新 `my_slot_/generation_`、`++reclaims_`（日志 [:1201](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/shm_global_registry.cpp#L1201)），并经 `setRetopicsCallback` 注册的回调（[:1206](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/shm_global_registry.cpp#L1206)）触发 CoreBackend 重放全部主题。
+3. 心跳更新与死节点回收的循环上界同样使用 `boundedSlotCount`，`node_id` 等字符串走有界读。
+4. `mapped_` 为 `std::atomic<void*>`，`active()` 以 acquire 读取。
+
+**E. 配置、可观测与日志**
+
+- [config.h](file:///mnt/hdd_data/05-git/yymw/libyymw/include/yymw/config.h#L263-L273)：`RegistryConfig` 新增 `segment_dir`、`retry_initial_ms=1000`、`retry_max_ms=30000`（`retry_initial_ms=0` 关闭后台重试）；[config_loader.cpp](file:///mnt/hdd_data/05-git/yymw/libyymw/src/mw/config_loader.cpp) `applyRegistry()` 解析 `registry.segment_dir/retry_initial_ms/retry_max_ms`，CoreBackend 装配 `Options` 时透传。
+- [stats.h](file:///mnt/hdd_data/05-git/yymw/libyymw/include/yymw/stats.h#L70-L75)：`NodeStats` 新增 `bool registry_active`、`string registry_path/registry_error`、`uint64 registry_repairs/reclaims/reopens`，由 `CoreBackend::stats()` 在 `registry_m_` 锁内填充；启动日志打印实际 `path/mappedSize/slotCount`，现场可直接核对同机进程路径一致性。
+- 日志默认级别修正（[common.h](file:///mnt/hdd_data/05-git/yymw/libyymw/src/backend/core/common.h)）：**未设置 `YYMW_LOG` → `Error`**；显式 `YYMW_LOG=0` 才是 `None`（旧实现把两种情况都映射为 None，导致 Error 也被过滤）。
+
+#### 9.6.4 设计约束与未覆盖范围
+
+- 本次不 bump `kRegVersion`、不改 `SegHeader/RegSlot` 布局；修复坚持同 inode、只增不缩；旧版库回滚后仍可读取修复后的文件，无需数据迁移，仅丢失自愈/重试/可观测能力。
+- 同机所有参与注册表的进程必须配置**相同的目录与段名**；默认目录与默认段名保持不变，目录切换必须由部署显式完成。
+- 修复路径没有配置开关（`repair_inplace/init_wait_ms` 定为代码常量，未进 JSON）；重试可用 `retry_initial_ms=0` 关闭。
+- **未实现**（保留在 `docs/fix_plan.md`）：外部 `rm` 换 inode 后的比对与自动重映射、`healthy()` 看门狗 reopen（P4）；`static_peers` 固定拓扑兜底（D8，待业务拍板）；段名版本化、头部 CRC32、通用 UDS 抽象命名空间发现 broker（P5）；业务仓 `.rc`/JSON 部署改动与 xms 服务重编发布（S0）。
+
+#### 9.6.5 验证记录（2026-12-25）
+
+- **PC Linux x64**：新增 [test_registry_corruption.cpp](file:///mnt/hdd_data/05-git/yymw/catch_test/test_registry_corruption.cpp)（7 用例 76 断言：全零标准尺寸、1130496 大文件、截断小文件、0 字节、坏 version/slot_size/slot_count/长度、8 线程并发冷启动、运行期清零自愈）与 [test_registry_retry_e2e.cpp](file:///mnt/hdd_data/05-git/yymw/catch_test/test_registry_retry_e2e.cpp)（Android 退避重试 e2e，非 Android 为占位用例）；全量 `ctest` **37/37 通过**；`test_registry_crash`（1/9）、`test_pubsub_registry_e2e`（3/147）、`test_config_ext`（4/78）回归通过。
+- **Android 16 真机**（adb `27a0dc4f01234567`，**未重启设备、未重启生产 xms 服务**，测试使用独立段名/目录并自清）：`test_registry_corruption` **8 用例 79 断言**（含 Android 专属 `segment_dir`）；`test_registry_retry_e2e` **1 用例 19 断言**——启动时以同名普通文件使段目录持续返回 `errno=20(Not a directory)`，两节点退避重试失败；不重启进程，shell 删除占位文件并 `mkdir` 恢复目录后，两端自动重试成功、补登记主题、建链并收到 ≥5 条消息，`registry_reopens>=1`；`test_pubsub_registry_e2e` 3/147、`test_registry_crash` 1/9 设备通过。运行期 `pwrite` 原地清零抓拍到日志：`运行期检测到头部损坏，已原地重写头部（保留槽位）` 与 `检测到自身槽位丢失，已重新认领 slot=0`。
+- **QNX 7.1 aarch64**：`yymw` 库交叉编译通过（flock 编译期退化路径）。
+- **测试方法注意**：对已被后台 tick mmap 的文件注入损坏，必须用 `pwrite` **原地写零**（可先写头部少量字节），禁止 `O_TRUNC` 缩容——否则后台线程访问 EOF 之外的 MAP_SHARED 页会触发 SIGBUS（该 SIGBUS 是注入方式问题，不是修复逻辑缺陷）。
 
 ---
 
@@ -584,10 +657,13 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
   "registry": {
     "enabled": true,
     "segment_name": "yymw_registry",
+    "segment_dir": "",
     "max_nodes": 256,
     "heartbeat_ms": 1000,
     "dead_ms": 3000,
-    "auto_connect": true
+    "auto_connect": true,
+    "retry_initial_ms": 1000,
+    "retry_max_ms": 30000
   },
   "shm": {
     "mode": "auto",
@@ -821,6 +897,8 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
 | | 零配置跨机 beacon 主题匹配自动建连 | `test_topic_directory_e2e.cpp` |
 | | kill -9 后自动重连 | `test_pubsub_reconnect_e2e.cpp` |
 | | 注册表异常清理 | `test_registry_crash.cpp`、`test_crash_reap.cpp` |
+| | 注册表损坏五重校验/同 inode 原地修复/并发冷启动/运行期清零重认领（§9.6） | `test_registry_corruption.cpp` |
+| | 注册表打开失败指数退避重试与不重启进程恢复（§9.6，Android 真机） | `test_registry_retry_e2e.cpp` |
 | | router 单入口扇出 + direct fallback | `test_router_relay_e2e.cpp`（§18.2/§18.3） |
 | | router 历史备份 + 迟加入查询不重不漏 | `test_router_history_e2e.cpp`（§18.4） |
 | | 路由链：scope=local + router.peers 四节点全链路 | `test_router_chain_e2e.cpp`（§9.5/§18.7） |
@@ -851,6 +929,7 @@ str    system_id（可选尾部字段：缺省取 host_id；旧版本解码到 m
 
 | 日期 | 内容 | 验证 |
 |---|---|---|
+| 2026-12-25 | **全局注册表损坏自愈加固（§9.6，缺陷记录）**：五重校验 + 有界读；`flock(LOCK_EX)` 持锁复检（QNX 编译期退化无锁）；同 inode 原地修复（只增不缩、magic 最后 release 发布、msync/fsync，修复路径不 unlink）；路径三级优先级 `Options.segment_dir`/`registry.segment_dir`/`YYMW_REGISTRY_DIR`；CoreBackend `registry_m_` 收口 + `autoconnLoop` 指数退避重试（`retry_initial_ms/retry_max_ms`，成功补登记全部主题）；`tick()` 头部原地重写（保留槽位）+ 自身槽重认领 + 主题重放回调；`NodeStats` 新增 registry_active/path/error/repairs/reclaims/reopens；修正未设 `YYMW_LOG` 时默认 None 吞 Error 的级别陷阱；新增 `test_registry_corruption`、`test_registry_retry_e2e` | PC ctest 37/37（新用例 7/76 断言）；Android 16 真机 corruption 8 用例/79 断言、retry e2e 1/19 断言及 registry e2e/crash 回归，未重启设备与生产服务；QNX aarch64 库编译通过 |
 | 2026-12-17 | **进程内类型化消息总线落地（INPROC_TYPED_DESIGN Phase 1 + Phase 2 核心）**：新增 `typed_bus.h`（`LocalBus`/`TypedSubscription`/`SourceMask`/`LocalBusStats`）、`typed_publisher.h`（`TypedPublisher`/`NoCodec`/`TrivialCodec`/`DeliveryMode`）、`frame_pool.h`；`InprocConfig` 与 JSON `inproc` section；`Middleware` 新增 `localBus/createTypedPublisher/createLocalPublisher/subscribe<T>/acquire/emplace`；后端新增 `ByteInterest/byteInterest/createRemoteSubscriber/shareShm` 与 `LocalSub.remote_only`；`shmBufferView` 支持 SHM 零拷贝视图；`ShmFanout` 下本进程类型订阅者与同机远端共享同一片 SHM | `test_inproc_bus` 9 用例 188 断言全绿；回归 `test_config_ext`、`test_pubsub_tcp_e2e` 通过 |
 | 2026-12-11 | **中心路由节点 yymw-router 落地（§18 全量）**：beacon/HELLO 尾字段扩展 system_id + 能力位 kCapRouter/Relay/Directory（向后兼容）；配置新增 node_role/relay/router/history section；CoreBackend 固定 relay：单入口收敛（subSuppressedFor）、聚合订阅上转、onIngestData 扇出（大帧 SHM 描述符/小帧拷贝，修复了小帧误用 SHM slot 的复用竞态）；HistoryStore 内存环形 + QueryHistory/ListBacklog 二进制 RPC；apps/yymw-router 进程 + router_video_demo。修复两处建连竞态：①业务节点对同系统 router 改为无条件拨号（原 uuid 裁决下“纯 subscriber 对端算不出兴趣”会双方都不拨号，e2e 随机死锁）；②router 首见时对已直连的异系统 publisher 补发 UNSUB 撤回（DESIGN §18.2） | ctest 31 项 ×3 轮 -j4 全绿；两个 router e2e 连续 16 轮稳定通过 |
 | 2026-12-10 | **TcpTransport 线程模型改造为单事件循环**（线程数 O(n)→O(1)）：PAL 新增统一 Poller（epoll / poll 双后端，WSAPoll 源码级补齐未编译验证）；sendFrame 改非阻塞 + 两级输出缓冲（pend_buf/out_buf + 高水位判死）；connect 改非阻塞 + EPOLLOUT 完成检测；keepalive/拨号退避/判死合并为事件循环 + 定时器小顶堆（`timer_heap.h`）；跨线程关闭/重拨请求经 LoopOp 队列串行化。修复两处缺陷：accept 出的 socket 不继承 `O_NONBLOCK`；`decodeFrame` 的 `consumed` 为覆盖语义，连续消费须逐帧 `erase`。 | PC (Linux x64) ctest 全绿；Android 板端单测全绿；跨机四场景全 PASS（comm_demo / big_frame_demo / fanout_demo / reconnect_demo）。 |

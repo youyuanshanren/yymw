@@ -187,3 +187,63 @@ TEST_CASE( "pubsub registry e2e: auto-reconnect after publisher crash restart" )
     A2.shutdown();
     B.shutdown();
 }
+
+TEST_CASE( "pubsub registry e2e: segment survives unrelated node exit" )
+{
+    // 生命周期回归（BUGFIX_REGISTRY_LIFECYCLE §3）：A 先映射注册表段，B 启动后
+    // 退出不得删除段；C 后启动仍必须与 A 落在同一 inode 上并自动建连。
+    auto makeCfg = [](const char* name)
+    {
+        yymw::Config c = makeZeroConfig(name);
+        c.registry.segment_name = "yymw_reg_lifecycle_e2e";
+        return c;
+    };
+
+    yymw::Config ca = makeCfg("reg-life-A");
+    auto beA = std::make_unique<yymw::CoreBackend>(ca);
+    yymw::Middleware A(std::move(beA));
+    CHECK(A.initialize(ca));
+
+    Collector col;
+    auto sub = A.createSubscriber(
+        "reglife/#", [&col](const yymw::Message& m) { col(m); });
+    CHECK(sub != nullptr);
+
+    // 无关节点 B 启动并正常退出（修复前 close() 会 unlink 整个段）
+    {
+        yymw::Config cb = makeCfg("reg-life-B");
+        auto beB = std::make_unique<yymw::CoreBackend>(cb);
+        yymw::Middleware B(std::move(beB));
+        CHECK(B.initialize(cb));
+        B.shutdown();
+    }
+
+    // C 后启动：若段被删除重建，C 与 A 将映射到不同 inode 而永远互不可见
+    yymw::Config cc = makeCfg("reg-life-C");
+    auto beC = std::make_unique<yymw::CoreBackend>(cc);
+    yymw::CoreBackend* rc = beC.get();
+    yymw::Middleware C(std::move(beC));
+    CHECK(C.initialize(cc));
+    auto pub = C.createPublisher("reglife/front");
+    CHECK(pub != nullptr);
+
+    CHECK(wait_until([&] { return rc->hasRemoteSubscriber("reglife/front"); }, 8000));
+
+    const int N = 10;
+    for (int i = 0; i < N; ++i) {
+        CHECK(pub->publish("life-" + std::to_string(i)));
+    }
+    CHECK(col.wait_for(static_cast<std::size_t>(N), 3000));
+    REQUIRE(col.got.size() >= static_cast<std::size_t>(N));
+    {
+        std::lock_guard<std::mutex> lk(col.m);
+        for (int i = 0; i < N; ++i) {
+            CHECK(col.got[static_cast<std::size_t>(i)] == "life-" + std::to_string(i));
+        }
+    }
+
+    sub->shutdown();
+    pub->shutdown();
+    C.shutdown();
+    A.shutdown();
+}

@@ -95,6 +95,10 @@ public:
     struct Options
     {
         std::string segment_name   = "yymw_registry";
+        /// 段文件所在目录（仅 Android 普通文件路径生效；空 = 取
+        /// YYMW_REGISTRY_DIR 环境变量，再回退 /data/local/tmp）。
+        /// 优先级：segment_dir > YYMW_REGISTRY_DIR > 平台默认。
+        std::string segment_dir;
         std::uint32_t max_nodes    = 256;
         std::uint32_t heartbeat_ms = 500;
         std::uint32_t dead_ms      = 2000;
@@ -123,9 +127,72 @@ public:
      * **********************************************************************
      * @remarks
      ************************************************************************/
-    [[nodiscard]] bool active() const { return mapped_ != nullptr; }
+    [[nodiscard]] bool active() const
+    {
+        return mapped_.load( std::memory_order_acquire ) != nullptr;
+    }
+
+    /************************************************************************
+     * @brief   查询最近一次 open 失败原因
+     * @return  失败原因描述（含路径/errno），成功时为空字符串
+     * **********************************************************************
+     * @remarks
+     ************************************************************************/
+    [[nodiscard]] const std::string& lastError() const { return last_error_; }
+
+    /************************************************************************
+     * @brief   查询注册表段实际名称/路径
+     * @return  段名称（POSIX shm 以 '/' 开头；Android 为文件路径）
+     * **********************************************************************
+     * @remarks
+     ************************************************************************/
+    [[nodiscard]] const std::string& path() const { return seg_name_; }
+
+    /************************************************************************
+     * @brief   查询当前映射长度（字节）
+     * @return  实际 mmap 长度；未打开时为 0
+     * **********************************************************************
+     * @remarks
+     * 段损坏原地修复采用"只增不缩"，该值可能大于 segmentBytesFor(max_nodes)。
+     ************************************************************************/
+    [[nodiscard]] std::size_t mappedSize() const { return map_size_; }
+
+    /************************************************************************
+     * @brief   查询当前段校验后的槽位数
+     * @return  头部 slot_count（已做上界校验）；未打开时为配置值/0
+     * **********************************************************************
+     * @remarks
+     ************************************************************************/
+    [[nodiscard]] std::uint32_t slotCount() const { return slot_count_; }
+
+    /************************************************************************
+     * @brief   计算指定槽数下段的标准字节数（headerArea + n*sizeof(RegSlot)）
+     * @param   max_nodes 槽位上限
+     * @return  段字节数
+     * **********************************************************************
+     * @remarks
+     * 供启动日志、运维核对与测试使用，避免硬编码 sizeof 布局数字。
+     ************************************************************************/
+    static std::size_t segmentBytesFor( std::uint32_t max_nodes );
+
+    /************************************************************************
+     * @brief   查询本进程触发的原地修复次数
+     * @return  修复次数
+     * **********************************************************************
+     * @remarks
+     ************************************************************************/
+    [[nodiscard]] std::uint64_t repairCount() const { return repairs_; }
+
+    /************************************************************************
+     * @brief   查询运行期槽位/代际自愈后重新认领槽位的次数
+     * @return  重新认领次数
+     * **********************************************************************
+     * @remarks
+     ************************************************************************/
+    [[nodiscard]] std::uint64_t reclaimCount() const { return reclaims_; }
 
     using DeadCb = std::function<void( const std::string& node_id )>;
+    using RetopicsCb = std::function<void()>;
 
     /************************************************************************
      * @brief   设置节点判死回调
@@ -135,6 +202,19 @@ public:
      * 须在 close 前设置
      ************************************************************************/
     void setDeadCallback( DeadCb cb ) { dead_cb_ = std::move( cb ); }
+
+    /************************************************************************
+     * @brief   设置槽位自愈后的主题重放回调
+     * @param   cb 本节点槽位被清零/段被重建、重新认领槽位后回调
+     * **********************************************************************
+     * @remarks
+     * 回调在注册表心跳线程内、不持有注册表锁时触发；上层应在回调中把当前
+     * pub/sub/RPC 主题集合重新写入新槽（CoreBackend::syncRegistryTopics）。
+     ************************************************************************/
+    void setRetopicsCallback( RetopicsCb cb )
+    {
+        retopics_cb_ = std::move( cb );
+    }
 
     /************************************************************************
      * @brief   遍历当前存活的全部本机节点
@@ -173,21 +253,27 @@ private:
      ************************************************************************/
     void run();
 
-    void* mapped_         = nullptr;
+    std::atomic<void*> mapped_ { nullptr };
     std::size_t map_size_ = 0;
     int fd_               = -1;
 #if defined( _WIN32 )
     void* handle_ = nullptr;  // Windows HANDLE (CreateFileMappingA)
 #endif
     std::string seg_name_;
+    std::string last_error_;
     int my_slot_                = -1;
     std::uint32_t slot_count_   = 0;
     std::uint32_t heartbeat_ms_ = 500;
     std::uint32_t dead_ms_      = 2000;
+    std::uint64_t generation_   = 0;  // 打开/修复时记录的段代际
+    std::uint64_t repairs_      = 0;  // 本进程原地修复次数
+    std::uint64_t reclaims_     = 0;  // 运行期重新认领槽位次数
+    LocalNodeReg self_;               // open 时缓存，tick 自愈重新认领使用
 
     std::atomic<bool> stop_ { false };
     std::thread thr_;
     DeadCb dead_cb_;
+    RetopicsCb retopics_cb_;
 };
 
 }  // namespace core

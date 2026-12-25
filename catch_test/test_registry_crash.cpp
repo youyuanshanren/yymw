@@ -24,7 +24,7 @@ static const char* kNodeB = "22222222222222222222222222222222";
 
 TEST_CASE( "registry crash: abnormal-exit slot reclaim" )
 {
-    // 每次运行唯一段名（含父 pid），避免历史残留；父 close 末位退出时 unlink。
+    // 每次运行唯一段名（含父 pid），避免与其他用例共用残留槽位；段不随退出删除。
     std::string seg = "yymw_reg_crash_" + std::to_string(static_cast<long>(::getpid()));
 
     ShmGlobalRegistry::Options opt;

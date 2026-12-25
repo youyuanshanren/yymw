@@ -157,6 +157,13 @@ struct CoreBackend::Impl
     std::unique_ptr<core::Router> router;
     std::unique_ptr<core::DiscoveryManager> discovery;  // beacon/租约发现（M4）
     std::unique_ptr<core::ShmGlobalRegistry> registry;  // 本机全局注册表（M4）
+    // 保护 registry unique_ptr 的发布/替换/reset 与业务线程解引用之间的
+    // UAF 窗口（autoconn 守护线程会退避重试并重建 registry）。锁内只做
+    // 判空/快照拷贝，禁止持锁拨号或 join，避免非递归锁重入死锁。
+    mutable std::mutex registry_m_;
+    std::uint32_t registry_retry_delay_ms_ = 0;  // 当前退避间隔（0=尚未计）
+    std::uint64_t registry_next_retry_ms_  = 0;  // 下次允许重试的单调时刻
+    std::uint64_t registry_reopens_        = 0;  // 重试打开成功次数
     // 链路监控（DESIGN LINK_MONITOR §4.2/§4.5）：拔线秒级上报 link_down、
     // 插回重触发启动握手（注册表扫描 + beacon 通告）自动恢复。
     std::unique_ptr<NetworkInformation> netmon;
@@ -478,9 +485,14 @@ struct CoreBackend::Impl
                 subs.push_back( pat );
             }
         }
-        if ( registry && registry->active() )
         {
-            registry->updateTopics( pubs, subs );
+            // registry_m_ 收口：与 autoconn 守护线程的重试发布/替换互斥。
+            // updateTopics 在锁内完成（仅写共享内存，不拨号、不 join）。
+            std::lock_guard<std::mutex> lk( registry_m_ );
+            if ( registry && registry->active() )
+            {
+                registry->updateTopics( pubs, subs );
+            }
         }
         if ( discovery )
         {
@@ -496,7 +508,17 @@ struct CoreBackend::Impl
     // 去重兜底）。
     void autoconnectScan()
     {
-        auto nodes = registry->listAlive();
+        // 锁内只拷贝存活节点快照；后续主题匹配与 TCP 拨号全部在锁外，
+        // 避免持 registry_m_ 拨号，也避免与重试替换互斥成死锁。
+        std::vector<LocalNodeInfo> nodes;
+        {
+            std::lock_guard<std::mutex> lk( registry_m_ );
+            if ( !registry || !registry->active() )
+            {
+                return;
+            }
+            nodes = registry->listAlive();
+        }
         auto subs  = reg.allLocal();
         auto pubs  = reg.allLocalPubs();
         // RPC 服务/客户端也算兴趣话题（零配置同机自动建连）
@@ -800,11 +822,101 @@ struct CoreBackend::Impl
         }
     }
 
+    // 构造并尝试打开全局注册表：initialize 首次同步调用与 autoconn 守护线程
+    // 退避重试共用。open() 可能因 flock/创建等待阻塞，故 registry_m_ 只在
+    // 最终发布 unique_ptr 时短暂持有，绝不在 open() 期间持锁。成功后立即
+    // syncRegistryTopics() 补登记启动期/故障空窗期积累的全部主题，否则注册
+    // 表虽恢复，槽内 pub/sub 为空，自动匹配仍失败（现象依旧是"等首帧"）。
+    bool ensureRegistry()
+    {
+        if ( !config.registry.enabled )
+        {
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lk( registry_m_ );
+            if ( registry && registry->active() )
+            {
+                return true;
+            }
+        }
+
+        core::ShmGlobalRegistry::Options ro;
+        ro.segment_name = config.registry.segment_name;
+        ro.segment_dir  = config.registry.segment_dir;
+        ro.max_nodes    = config.registry.max_nodes;
+        ro.heartbeat_ms = config.registry.heartbeat_ms;
+        ro.dead_ms      = config.registry.dead_ms;
+        core::LocalNodeReg self;
+        self.node_id   = ctx.uuid_hex;
+        self.name      = ctx.name;
+        self.host_id   = ctx.host_id;
+        self.caps      = ctx.caps;
+        self.ctrl_port = ctx.tcp_port;
+        self.udp_port  = ctx.udp_port;
+
+        auto reg = std::make_unique<core::ShmGlobalRegistry>();
+        reg->setDeadCallback(
+            [ this ]( const std::string& node )
+            {
+                onPeerDown( node );  // 与 TCP 断开经 peers 映射天然去重
+            } );
+        // 运行期自身槽位被清零/段被重建后，由注册表心跳线程回调补写主题。
+        reg->setRetopicsCallback( [ this ] { syncRegistryTopics(); } );
+
+        if ( !reg->open( ro, self ) )
+        {
+            const std::string why  = reg->lastError();
+            const std::string path = reg->path();
+            YYMW_CORE_LOG( 0,
+                           "registry: 打开全局注册表失败（path=%s，%s）→ "
+                           "autoconn 守护将按退避策略重试",
+                           path.c_str(),
+                           why.empty() ? "unknown" : why.c_str() );
+            if ( discovery_scope_local )
+            {
+                YYMW_CORE_LOG( 0,
+                               "discovery.scope=local 依赖 registry 作为同机"
+                               "发现唯一通道，注册表不可用期间自动建连暂停，"
+                               "重试成功后自动恢复" );
+            }
+            return false;  // reg 析构；open 失败时心跳线程尚未启动
+        }
+
+        const bool is_retry = registry_retry_delay_ms_ > 0;
+        {
+            std::lock_guard<std::mutex> lk( registry_m_ );
+            registry = std::move( reg );
+            if ( is_retry )
+            {
+                ++registry_reopens_;  // 与 stats() 的锁内读取互斥
+            }
+        }
+        registry_retry_delay_ms_ = 0;
+        registry_next_retry_ms_  = 0;
+        YYMW_CORE_LOG( 2,
+                       "registry: 已打开 path=%s size=%zu slots=%u "
+                       "auto_connect=%d%s",
+                       registry->path().c_str(),
+                       registry->mappedSize(),
+                       registry->slotCount(),
+                       config.registry.auto_connect ? 1 : 0,
+                       is_retry ? "（退避重试成功，已补登记主题）" : "" );
+        syncRegistryTopics();
+        return true;
+    }
+
     void autoconnLoop()
     {
         const std::uint32_t period = config.registry.heartbeat_ms > 200
                                          ? config.registry.heartbeat_ms
                                          : 200;
+        const std::uint32_t retry_init = config.registry.retry_initial_ms;
+        std::uint32_t retry_max        = config.registry.retry_max_ms;
+        if ( retry_max < retry_init )
+        {
+            retry_max = retry_init;
+        }
         while ( !autoconn_stop_.load() )
         {
             for ( std::uint32_t s = 0; s < period && !autoconn_stop_.load();
@@ -812,7 +924,51 @@ struct CoreBackend::Impl
             {
                 pal::sleepMs( 20 );
             }
-            if ( !autoconn_stop_.load() && registry && registry->active() )
+            if ( autoconn_stop_.load() )
+            {
+                break;
+            }
+
+            bool alive = false;
+            {
+                std::lock_guard<std::mutex> lk( registry_m_ );
+                alive = ( registry && registry->active() );
+            }
+
+            // 打开失败退避重试：1s→2s→4s…→retry_max 封顶，成功后
+            // ensureRegistry 内部补登记主题，扫描在下半轮自然恢复。
+            if ( !alive && retry_init > 0 )
+            {
+                const std::uint64_t now = pal::nowMs();
+                if ( registry_retry_delay_ms_ == 0 )
+                {
+                    registry_retry_delay_ms_ = retry_init;
+                    registry_next_retry_ms_  = now + retry_init;
+                }
+                if ( now >= registry_next_retry_ms_ )
+                {
+                    if ( ensureRegistry() )
+                    {
+                        alive = true;
+                    }
+                    else
+                    {
+                        std::uint32_t d = registry_retry_delay_ms_;
+                        if ( d == 0 )
+                        {
+                            d = retry_init;
+                        }
+                        d = ( d >= retry_max ) ? retry_max
+                                              : ( d * 2 > retry_max
+                                                      ? retry_max
+                                                      : d * 2 );
+                        registry_retry_delay_ms_ = d;
+                        registry_next_retry_ms_  = pal::nowMs() + d;
+                    }
+                }
+            }
+
+            if ( alive && config.registry.auto_connect )
             {
                 autoconnectScan();
             }
@@ -1009,11 +1165,16 @@ struct CoreBackend::Impl
     std::vector<std::string> registryPubTopicsOf( const std::string& node_id )
     {
         std::vector<std::string> out;
-        if ( !registry || !registry->active() )
+        std::vector<LocalNodeInfo> nodes;
         {
-            return out;
+            std::lock_guard<std::mutex> lk( registry_m_ );
+            if ( !registry || !registry->active() )
+            {
+                return out;
+            }
+            nodes = registry->listAlive();
         }
-        for ( auto& n : registry->listAlive() )
+        for ( auto& n : nodes )
         {
             if ( n.node_id == node_id )
             {
@@ -2827,39 +2988,19 @@ bool CoreBackend::initialize()
     }
 
     // 本机全局注册表（M4，DESIGN §9.2）：登记本节点 + 心跳 + 异常回收。全系统
-    // 唯一段（同机进程按 config.registry.segment_name 共享）。失败（容量满/平台
-    // 不支持）→ 退化到纯网络发现。
+    // 唯一段（同机进程按 config.registry.segment_name 共享）。首次同步尝试；
+    // 打开失败不再终局降级——autoconn 守护线程按退避策略重试并在成功后补登记。
     if ( I.config.registry.enabled )
     {
-        core::ShmGlobalRegistry::Options ro;
-        ro.segment_name = I.config.registry.segment_name;
-        ro.max_nodes    = I.config.registry.max_nodes;
-        ro.heartbeat_ms = I.config.registry.heartbeat_ms;
-        ro.dead_ms      = I.config.registry.dead_ms;
-        core::LocalNodeReg self;
-        self.node_id   = I.ctx.uuid_hex;
-        self.name      = I.ctx.name;
-        self.host_id   = I.ctx.host_id;
-        self.caps      = I.ctx.caps;
-        self.ctrl_port = I.ctx.tcp_port;
-        self.udp_port  = I.ctx.udp_port;
-        I.registry     = std::make_unique<core::ShmGlobalRegistry>();
-        I.registry->setDeadCallback(
-            [ this ]( const std::string& node )
-            {
-                pimpl_->onPeerDown(
-                    node );  // 与 TCP 断开经 peers 映射天然去重
-            } );
-        if ( !I.registry->open( ro, self ) )
-        {
-            I.registry.reset();
-        }
+        I.ensureRegistry();
     }
 
-    // 零配置同机自动建连（DESIGN_OPT §3.0）：注册表可用时启动周期扫描线程。
-    if ( I.registry && I.registry->active() && I.config.registry.auto_connect )
+    // 守护/扫描线程：registry 启用即启动（auto_connect=false 时仅做打开失败
+    // 退避守护，不扫描）；线程内重试成功后会自行补登记主题并恢复扫描。
+    if ( I.config.registry.enabled
+         && ( I.config.registry.auto_connect
+              || I.config.registry.retry_initial_ms > 0 ) )
     {
-        I.syncRegistryTopics();  // 登记启动期已创建的 pub/sub
         I.autoconn_stop_.store( false );
         I.autoconn_th_ = std::thread( &Impl::autoconnLoop, &I );
     }
@@ -2925,7 +3066,15 @@ void CoreBackend::shutdown()
         I.autoconn_th_.join();
         I.autoconn_th_ = {};
     }
-    I.registry.reset();  // 注销本节点槽位，停心跳/回收线程
+    // 先在 registry_m_ 内把 unique_ptr 所有权移出（与业务线程的加锁访问
+    // 互斥），再在锁外析构：close() 会 join 心跳线程，而心跳线程的主题重放
+    // 回调要取 registry_m_，持锁 reset 会自死锁。
+    std::unique_ptr<core::ShmGlobalRegistry> dead_registry;
+    {
+        std::lock_guard<std::mutex> lk( I.registry_m_ );
+        dead_registry = std::move( I.registry );
+    }
+    dead_registry.reset();  // 注销本节点槽位，停心跳/回收线程
     if ( I.tcp )
     {
         I.tcp->shutdown();  // 停数据面：join reader 线程，停止回调触发（DESIGN
@@ -3305,6 +3454,19 @@ bool CoreBackend::enableDiscovery( const std::string& metadata,
     // 跨设备只经 router 静态互联（router.peers）。
     if ( pimpl_->discovery_scope_local )
     {
+        bool reg_active = false;
+        {
+            std::lock_guard<std::mutex> lk( pimpl_->registry_m_ );
+            reg_active =
+                ( pimpl_->registry && pimpl_->registry->active() );
+        }
+        if ( !reg_active )
+        {
+            YYMW_CORE_LOG( 0,
+                           "discovery.scope=local：registry 当前不可用且未启动网络 "
+                           "beacon → 同机自动建连暂时暂停；若已启用退避重试，"
+                           "registry 恢复后将自动补登记并重连" );
+        }
         return true;
     }
 
@@ -3507,6 +3669,19 @@ NodeStats CoreBackend::stats() const
     {
         s.topics = pimpl_->router->topicStats();
     }
+    // 全局注册表健康度（修复/重试可观测，fix_plan §5.3）
+    {
+        std::lock_guard<std::mutex> lk( pimpl_->registry_m_ );
+        if ( pimpl_->registry )
+        {
+            s.registry_active   = pimpl_->registry->active();
+            s.registry_path     = pimpl_->registry->path();
+            s.registry_error    = pimpl_->registry->lastError();
+            s.registry_repairs  = pimpl_->registry->repairCount();
+            s.registry_reclaims = pimpl_->registry->reclaimCount();
+        }
+        s.registry_reopens = pimpl_->registry_reopens_;
+    }
     return s;
 }
 
@@ -3528,9 +3703,16 @@ std::vector<LocalNodeInfo> CoreBackend::localNodes() const
         }
     }
     // 合并本机全局注册表（M4）：补充尚未建连的同机节点，并回填 name/pid/心跳。
-    if ( pimpl_->registry && pimpl_->registry->active() )
+    std::vector<LocalNodeInfo> reg_nodes;
     {
-        for ( auto& rn : pimpl_->registry->listAlive() )
+        std::lock_guard<std::mutex> lk( pimpl_->registry_m_ );
+        if ( pimpl_->registry && pimpl_->registry->active() )
+        {
+            reg_nodes = pimpl_->registry->listAlive();
+        }
+    }
+    {
+        for ( auto& rn : reg_nodes )
         {
             auto it = index.find( rn.node_id );
             if ( it == index.end() )

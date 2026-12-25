@@ -31,6 +31,15 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+// flock 串行化创建/修复：Linux(glibc)/Android(bionic) 提供；QNX 7.1 的
+// sys/file.h 无 flock/LOCK_EX（其锁语义走 fcntl 记录锁），故 QNX 编译期
+// 退化为无锁模式（仍有完整五重校验 + 同 inode 原地修复兜底）。
+#if defined( __linux__ ) || defined( __ANDROID__ )
+#include <sys/file.h>
+#define YYMW_REG_HAVE_FLOCK 1
+#else
+#define YYMW_REG_HAVE_FLOCK 0
+#endif
 #else
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -46,30 +55,83 @@
 #define YYMW_WIN32_REG 1
 #endif
 
-#ifdef __ANDROID__
-#include <cstdlib>
+namespace yymw {
+namespace core {
+namespace {
 
-// 段文件路径：名字以 '/' 开头 → 直接作绝对路径；否则 <dir>/<name>。
-static std::string registrySegmentPath( const std::string& name )
+std::string describeErr( const char* what,
+                         int err,
+                         const std::string& path )
+{
+    std::string s = what;
+    if ( !path.empty() )
+    {
+        s += " path=";
+        s += path;
+    }
+    if ( err != 0 )
+    {
+        s += " errno=";
+        s += std::to_string( err );
+        s += "(";
+        s += std::strerror( err );
+        s += ")";
+    }
+    return s;
+}
+
+// 释放创建/修复临界区的跨进程排他锁（QNX 等无 flock 平台为空操作）。
+void regUnlockFd( int fd )
+{
+#if YYMW_REG_HAVE_FLOCK
+    if ( fd >= 0 )
+    {
+        ::flock( fd, LOCK_UN );
+    }
+#else
+    (void)fd;
+#endif
+}
+
+// 段路径/名字解析（三级优先级）：
+//   1) segment_name 为绝对路径（'/' 开头）→ 直接使用（Android 历史兼容）；
+//   2) Android：Options.segment_dir > YYMW_REGISTRY_DIR > /data/local/tmp，
+//      拼接 <dir>/<name>；
+//   3) 非 Android POSIX：走 shm_open 名字（'/name'），目录参数不适用。
+std::string resolveSegmentName( const std::string& name,
+                                const std::string& explicit_dir )
 {
     if ( !name.empty() && name[ 0 ] == '/' )
     {
         return name;
     }
-    const char* dir = ::getenv( "YYMW_REGISTRY_DIR" );
-    std::string base =
-        ( dir != nullptr && dir[ 0 ] != '\0' ) ? dir : "/data/local/tmp";
-    if ( !base.empty() && base.back() == '/' )
+    const std::string leaf = name.empty() ? std::string( "yymw_registry" )
+                                          : name;
+#if defined( __ANDROID__ )
+    std::string base;
+    if ( !explicit_dir.empty() )
+    {
+        base = explicit_dir;
+    }
+    else if ( const char* env = ::getenv( "YYMW_REGISTRY_DIR" );
+              env != nullptr && env[ 0 ] != '\0' )
+    {
+        base = env;
+    }
+    else
+    {
+        base = "/data/local/tmp";
+    }
+    while ( base.size() > 1 && base.back() == '/' )
     {
         base.pop_back();
     }
-    return base + "/" + ( name.empty() ? "yymw_registry" : name );
-}
+    return base + "/" + leaf;
+#else
+    (void)explicit_dir;
+    return "/" + leaf;
 #endif
-
-namespace yymw {
-namespace core {
-namespace {
+}
 
 #if YYMW_POSIX_REG
 
@@ -83,6 +145,12 @@ constexpr std::uint32_t kRegVersion = 2;
 // 每槽主题 blob 容量：'\0' 分隔字符串序列（具体 topic / 订阅
 // pattern）。超容截断。
 constexpr std::size_t kTopicBlobBytes = 2048;
+
+// 头部 slot_count 硬上界：防御脏头部给出超大值导致循环/映射越界。
+constexpr std::uint32_t kRegMaxSlots = 4096;
+// magic==0（创建中或全零损坏）时等待创建者写头的最长时间与轮询间隔。
+constexpr std::uint32_t kRegOpenWaitMs = 500;
+constexpr std::uint32_t kRegPollMs     = 20;
 
 enum SlotState : std::uint32_t
 {
@@ -152,6 +220,127 @@ RegSlot* slotAt( void* base, std::uint32_t i )
     return reinterpret_cast<RegSlot*>( slotArea( base ) ) + i;
 }
 
+// 指定槽数下段的标准字节数。
+std::size_t segmentBytesForSlots( std::uint32_t n )
+{
+    return headerArea() + static_cast<std::size_t>( n ) * sizeof( RegSlot );
+}
+
+// 运行期循环上界钳制：slot_count_ 为打开时校验快照；再按实际映射容量兜底，
+// 防止运行期头部被改写后按脏 slot_count 越界寻址。
+std::uint32_t boundedSlotCount( std::uint32_t cached, std::size_t map_size )
+{
+    const std::size_t cap =
+        map_size > headerArea()
+            ? ( map_size - headerArea() ) / sizeof( RegSlot )
+            : 0;
+    return cached < cap ? cached : static_cast<std::uint32_t>( cap );
+}
+
+// 段探测结论。
+enum class SegProbeState
+{
+    kOk,         ///< 头部合法、布局自洽、文件长度足够
+    kCreating,   ///< magic==0：创建者尚未写头或段被全零清零，需等待/串行
+    kOldVersion, ///< magic 合法但 version 不符（布局版本遗留）
+    kCorrupt,    ///< 结构性损坏（magic/slot_size/slot_count/长度任一不符）
+};
+
+struct SegProbe
+{
+    SegProbeState state       = SegProbeState::kCorrupt;
+    std::uint32_t slot_count  = 0;
+    std::size_t   need_bytes  = 0;
+    std::string   detail;
+};
+
+// 五重校验：magic / version / slot_size / slot_count 范围 / 文件长度。
+// 头部先 memcpy 到本地副本再判字段，避免共享内存被并发改写时多次读不一致；
+// magic 用 acquire 读，与写者的 release 发布配对：见到合法 magic 即保证
+// version/slot_count/slot_size 等字段已可见。
+SegProbe probeHeader( const void* base, std::size_t file_size )
+{
+    SegProbe p;
+    if ( base == nullptr || file_size < headerArea() )
+    {
+        p.detail = "segment smaller than headerArea size="
+                   + std::to_string( file_size );
+        return p;
+    }
+    const auto* sh = static_cast<const SegHeader*>( base );
+    const std::uint32_t magic =
+        __atomic_load_n( &sh->magic, __ATOMIC_ACQUIRE );
+    if ( magic == 0 )
+    {
+        p.state  = SegProbeState::kCreating;
+        p.detail = "magic=0（创建中或全零损坏）";
+        return p;
+    }
+    SegHeader h;
+    std::memcpy( &h, base, sizeof( h ) );
+    if ( magic != kRegMagic )
+    {
+        p.detail = "magic mismatch magic=0x" + [ & ]
+        {
+            char buf[ 16 ];
+            std::snprintf( buf, sizeof( buf ), "%08x", magic );
+            return std::string( buf );
+        }();
+        return p;
+    }
+    if ( h.version != kRegVersion )
+    {
+        p.state      = SegProbeState::kOldVersion;
+        p.slot_count = h.slot_count;
+        p.detail     = "version mismatch version="
+                       + std::to_string( h.version )
+                       + " expect=" + std::to_string( kRegVersion );
+        return p;
+    }
+    if ( h.slot_size != sizeof( RegSlot ) )
+    {
+        p.detail = "slot_size mismatch slot_size="
+                   + std::to_string( h.slot_size )
+                   + " expect=" + std::to_string( sizeof( RegSlot ) );
+        return p;
+    }
+    if ( h.slot_count == 0 || h.slot_count > kRegMaxSlots )
+    {
+        p.detail = "slot_count out of range slot_count="
+                   + std::to_string( h.slot_count );
+        return p;
+    }
+    p.slot_count = h.slot_count;
+    p.need_bytes = segmentBytesForSlots( h.slot_count );
+    if ( file_size < p.need_bytes )
+    {
+        p.detail = "segment truncated file_size="
+                   + std::to_string( file_size )
+                   + " need=" + std::to_string( p.need_bytes );
+        return p;
+    }
+    p.state = SegProbeState::kOk;
+    return p;
+}
+
+// 初始化/原地重建头部：调用方须已 memset 整个映射区为 0。布局字段先写，
+// magic 最后以 release 发布，保证读者要么看到 magic=0（等待），要么看到
+// 完整自洽的头。
+void publishHeader( void* base,
+                    std::uint32_t slot_count,
+                    std::uint64_t generation,
+                    std::uint64_t creator_pid )
+{
+    auto* h        = static_cast<SegHeader*>( base );
+    h->version     = kRegVersion;
+    h->slot_count  = slot_count;
+    h->slot_size   = static_cast<std::uint32_t>( sizeof( RegSlot ) );
+    h->generation  = generation;
+    h->creator_pid = creator_pid;
+    std::atomic_thread_fence( std::memory_order_release );
+    __atomic_store_n( &h->magic, kRegMagic, __ATOMIC_RELEASE );
+}
+
 void copyStr( char* dst, std::size_t cap, const std::string& src )
 {
     std::size_t n = src.size() < cap - 1 ? src.size() : cap - 1;
@@ -178,21 +367,46 @@ void resetSlot( RegSlot& s )
 }
 
 // '\0' 分隔字符串序列 → vector（最多 count 条，防御脏数据）。
+// cap 为 blob 定长容量：每条都在 [p, blob+cap) 内用 memchr 找终结符，
+// 找不到 NUL / 越过容量立即停止，杜绝损坏 blob 导致的越界读。
 void parseBlob( const char* blob,
+                 std::size_t cap,
                  std::uint16_t count,
                  std::vector<std::string>& out )
 {
     out.clear();
-    if ( blob == nullptr || count == 0 )
+    if ( blob == nullptr || cap == 0 || count == 0 )
     {
         return;
     }
-    const char* p = blob;
-    for ( std::uint16_t i = 0; i < count && *p != '\0'; ++i )
+    const char* end = blob + cap;
+    const char* p   = blob;
+    for ( std::uint16_t i = 0; i < count; ++i )
     {
-        out.emplace_back( p );
-        p += out.back().size() + 1;
+        if ( p >= end )
+        {
+            break;
+        }
+        const void* nul =
+            std::memchr( p, '\0', static_cast<std::size_t>( end - p ) );
+        if ( nul == nullptr )
+        {
+            break;  // 无终结符的损坏 blob，停止解析
+        }
+        const auto* q = static_cast<const char*>( nul );
+        out.emplace_back( p, static_cast<std::size_t>( q - p ) );
+        p = q + 1;
     }
+}
+
+// 定长 char 数组 → 字符串（带上限，杜绝裸指针构造越界读）。
+std::string readFixedStr( const char* p, std::size_t cap )
+{
+    if ( p == nullptr || cap == 0 )
+    {
+        return {};
+    }
+    return std::string( p, ::strnlen( p, cap ) );
 }
 
 // vector → '\0' 分隔 blob（容量截断，条目超长/超容丢弃）。返回实际条目数。
@@ -377,6 +591,58 @@ int claimSlot( void* base,
     return -1;
 }
 
+// 同 inode 原地重建损坏段（POSIX/Android）：不 unlink、不换 inode（避免仍
+// 映射旧 inode 的进程与新进程注册表分裂），只依赖文件自身写权限（0666 即
+// 可，无需目录写权限）；长度只增不缩（缩容会让旧映射访问越界页触发 SIGBUS）。
+// 调用方须持有该 fd 的 flock(LOCK_EX)（或接受无锁退化）。返回 true 表示
+// 段现在可重新探测/挂接（可能复检时发现已被他进程修好）。
+bool repairSegmentInPlace( int fd,
+                           const std::string& path,
+                           std::uint32_t slot_count,
+                           std::string& why )
+{
+    struct stat st {};
+    if ( ::fstat( fd, &st ) != 0 )
+    {
+        why = describeErr( "repair fstat failed", errno, path );
+        return false;
+    }
+    const std::size_t cur = static_cast<std::size_t>( st.st_size );
+    const std::size_t want = segmentBytesForSlots( slot_count );
+    const std::size_t new_len = cur < want ? want : cur;  // 只增不缩
+    if ( cur < want && ::ftruncate( fd, static_cast<off_t>( want ) ) != 0 )
+    {
+        why = describeErr( "repair ftruncate failed", errno, path );
+        return false;
+    }
+    void* p = ::mmap(
+        nullptr, new_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
+    if ( p == MAP_FAILED )
+    {
+        why = describeErr( "repair mmap failed", errno, path );
+        return false;
+    }
+    // 复检：持锁期间合作进程不会并发修复；这里主要兜底外部非合作写入。
+    const SegProbe again = probeHeader( p, new_len );
+    if ( again.state == SegProbeState::kOk )
+    {
+        ::munmap( p, new_len );
+        return true;
+    }
+    std::memset( p, 0, new_len );
+    publishHeader( p, slot_count, pal::nowMs(), getSelfPid() );
+    // 头部落盘：失败不致命（MAP_SHARED 对同机进程立即可见），但需留痕。
+    if ( ::msync( p, headerArea(), MS_SYNC ) != 0 )
+    {
+        why = describeErr( "repair msync failed", errno, path );
+    }
+    ::munmap( p, new_len );
+#if defined( __ANDROID__ )
+    ::fsync( fd );  // 防掉电后"长度已持久、头部仍为零"
+#endif
+    return true;
+}
+
 #endif  // YYMW_POSIX_REG
 
 }  // namespace
@@ -390,191 +656,345 @@ ShmGlobalRegistry::~ShmGlobalRegistry()
 
 bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
 {
-    if ( mapped_ )
+    if ( mapped_.load( std::memory_order_acquire ) != nullptr )
     {
         return true;  // 已打开
     }
-    seg_name_ = opt.segment_name;
-    if ( seg_name_.empty() )
-    {
-        seg_name_ = "yymw_registry";
-    }
+    last_error_.clear();
+    seg_name_ = resolveSegmentName( opt.segment_name, opt.segment_dir );
     slot_count_   = opt.max_nodes ? opt.max_nodes : 256u;
     heartbeat_ms_ = opt.heartbeat_ms ? opt.heartbeat_ms : 500u;
     dead_ms_      = opt.dead_ms ? opt.dead_ms : 2000u;
 
-    const std::size_t want =
-        headerArea()
-        + static_cast<std::size_t>( slot_count_ ) * sizeof( RegSlot );
-    bool created = false;
-    void* base   = nullptr;
+    const std::size_t want = segmentBytesForSlots( slot_count_ );
+    void* base             = nullptr;
 
 #if defined( _WIN32 )
-    // Windows：CreateFileMappingA + Local\ 前缀会话内命名映射
-    std::string map_name = "Local\\yymw_" + seg_name_;
-    HANDLE hMapping      = nullptr;
-    for ( int attempt = 0; attempt < 2; ++attempt )
+    // Windows：CreateFileMappingA + Local\ 前缀会话内命名映射。损坏时直接在
+    // 映射对象内原地重写（映射对象随最后句柄销毁，无跨重启持久文件问题）。
+    const std::string map_name = "Local\\yymw_" + seg_name_;
+    HANDLE hMapping = ::CreateFileMappingA( INVALID_HANDLE_VALUE,
+                                            nullptr,
+                                            PAGE_READWRITE,
+                                            0,
+                                            static_cast<DWORD>( want ),
+                                            map_name.c_str() );
+    if ( !hMapping )
     {
-        hMapping = ::CreateFileMappingA(
-            INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
-            0, static_cast<DWORD>( want ), map_name.c_str() );
-        if ( !hMapping )
-        {
-            return false;
-        }
-        created = ( ::GetLastError() != ERROR_ALREADY_EXISTS );
-        base    = ::MapViewOfFile(
-            hMapping, FILE_MAP_ALL_ACCESS, 0, 0, want );
-        if ( !base )
-        {
-            ::CloseHandle( hMapping );
-            hMapping = nullptr;
-            return false;
-        }
-        map_size_ = want;
-
-        auto* h = static_cast<SegHeader*>( base );
-        if ( created )
+        last_error_ = describeErr( "CreateFileMappingA failed",
+                                  static_cast<int>( ::GetLastError() ),
+                                  map_name );
+        return false;
+    }
+    base = ::MapViewOfFile(
+        hMapping, FILE_MAP_ALL_ACCESS, 0, 0, want );
+    if ( !base )
+    {
+        last_error_ = describeErr( "MapViewOfFile failed",
+                                  static_cast<int>( ::GetLastError() ),
+                                  map_name );
+        ::CloseHandle( hMapping );
+        return false;
+    }
+    map_size_ = want;
+    {
+        const bool created = ( ::GetLastError() != ERROR_ALREADY_EXISTS );
+        const SegProbe probe = probeHeader( base, map_size_ );
+        if ( created || probe.state != SegProbeState::kOk )
         {
             std::memset( base, 0, map_size_ );
-            h->magic       = kRegMagic;
-            h->version     = kRegVersion;
-            h->slot_count  = slot_count_;
-            h->slot_size   = sizeof( RegSlot );
-            h->generation  = pal::nowMs();
-            h->creator_pid = static_cast<std::uint64_t>( ::GetCurrentProcessId() );
-            break;
+            publishHeader( base,
+                           slot_count_,
+                           pal::nowMs(),
+                           static_cast<std::uint64_t>(
+                               ::GetCurrentProcessId() ) );
         }
-        if ( h->magic == kRegMagic && h->version == kRegVersion )
+        else
         {
-            slot_count_ = h->slot_count;
-            break;
-        }
-        // 版本不符：关闭并重建
-        ::UnmapViewOfFile( base );
-        base      = nullptr;
-        ::CloseHandle( hMapping );
-        hMapping = nullptr;
-        // 旧映射对象最后一个句柄关闭时内核自动销毁
-        if ( attempt == 1 )
-        {
-            return false;
+            slot_count_ = probe.slot_count;
         }
     }
     handle_ = hMapping;
 #else  // POSIX (Linux/QNX/Android)
+    int fd = -1;
+    bool we_created = false;
 #ifdef __ANDROID__
-    seg_name_ = registrySegmentPath( seg_name_ );
-#else
-    if ( seg_name_.empty() || seg_name_[ 0 ] != '/' )
+    // O_EXCL 先尝试独占创建：成功者即合法创建者，持锁后直接初始化头部；
+    // EEXIST 则打开既有段走校验/修复。O_NOFOLLOW 防 /data/local/tmp 预置
+    // 符号链接重定向；O_CLOEXEC 避免 fd 泄漏给子进程。
+    fd = ::open( seg_name_.c_str(),
+                 O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW,
+                 0666 );
+    if ( fd >= 0 )
     {
-        seg_name_ = "/" + seg_name_;
+        we_created = true;
+    }
+    else if ( errno == EEXIST )
+    {
+        fd = ::open( seg_name_.c_str(),
+                     O_RDWR | O_CLOEXEC | O_NOFOLLOW );
+    }
+#else
+    fd = ::shm_open(
+        seg_name_.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0666 );
+    if ( fd >= 0 )
+    {
+        we_created = true;
+    }
+    else if ( errno == EEXIST )
+    {
+        fd = ::shm_open( seg_name_.c_str(), O_RDWR | O_CLOEXEC, 0666 );
     }
 #endif
-    int fd = -1;
-    for ( int attempt = 0; attempt < 2; ++attempt )
+    if ( fd < 0 )
     {
-        created = false;
-#ifdef __ANDROID__
-        fd = ::open( seg_name_.c_str(), O_CREAT | O_EXCL | O_RDWR, 0666 );
+        last_error_ = describeErr(
+            "open/create registry failed", errno, seg_name_ );
+        return false;
+    }
+    // 显式放宽权限，避免受进程 umask 压缩导致跨 uid 进程无法打开；
+    // 属主非自己时 EPERM 可忽略（既有 0666 文件本身已可读写）。
+    if ( ::fchmod( fd, 0666 ) != 0 && errno != EPERM )
+    {
+        YYMW_CORE_LOG( 1,
+                       "registry: fchmod 0666 失败（%s）path=%s",
+                       std::strerror( errno ),
+                       seg_name_.c_str() );
+    }
+
+    // 跨进程串行化创建/校验/修复，消除并发"判损坏 → 清零/重建"竞态。
+    // flock 基于 open file description，进程死亡内核自动释放；QNX 等无 flock
+    // 平台或运行期锁失败时退化为无锁（仍有完整校验与同 inode 原地修复兜底）。
+    bool flock_held = false;
+#if YYMW_REG_HAVE_FLOCK
+    flock_held = ( ::flock( fd, LOCK_EX ) == 0 );
+    if ( !flock_held )
+    {
+        const int fe = errno;
+        YYMW_CORE_LOG( 1,
+                       "registry: flock 排他锁失败（%s），退化为无锁校验/修复 "
+                       "path=%s",
+                       std::strerror( fe ),
+                       seg_name_.c_str() );
+    }
 #else
-        fd = ::shm_open( seg_name_.c_str(), O_CREAT | O_EXCL | O_RDWR, 0666 );
+    YYMW_CORE_LOG( 2,
+                   "registry: 本平台无 flock，使用无锁校验/原地修复 path=%s",
+                   seg_name_.c_str() );
 #endif
-        if ( fd >= 0 )
+
+    bool attached = false;
+    std::string last_probe_detail;
+
+    // 本进程 O_EXCL 新建的段：持排他锁，不存在并发创建者，直接格式化并
+    // 发布头部（magic 最后写），不走损坏等待/修复计数。
+    if ( we_created )
+    {
+        if ( ::ftruncate( fd, static_cast<off_t>( want ) ) != 0 )
         {
-            created = true;
+            last_error_ = describeErr(
+                "creator ftruncate failed", errno, seg_name_ );
+            regUnlockFd( fd );
+            ::close( fd );
+            return false;
+        }
+        void* nb = ::mmap( nullptr,
+                           want,
+                           PROT_READ | PROT_WRITE,
+                           MAP_SHARED,
+                           fd,
+                           0 );
+        if ( nb == MAP_FAILED )
+        {
+            last_error_ =
+                describeErr( "creator mmap failed", errno, seg_name_ );
+            regUnlockFd( fd );
+            ::close( fd );
+            return false;
+        }
+        std::memset( nb, 0, want );
+        publishHeader( nb, slot_count_, pal::nowMs(), getSelfPid() );
+        if ( ::msync( nb, headerArea(), MS_SYNC ) != 0 )
+        {
+            YYMW_CORE_LOG( 1,
+                           "registry: 创建者 msync 头部失败（%s）path=%s",
+                           std::strerror( errno ),
+                           seg_name_.c_str() );
+        }
+#if defined( __ANDROID__ )
+        ::fsync( fd );
+#endif
+        base       = nb;
+        map_size_  = want;
+        generation_ = pal::nowMs();
+        attached   = true;
+    }
+
+    for ( int round = 0; round < 3 && !attached; ++round )
+    {
+        struct stat st {};
+        if ( ::fstat( fd, &st ) != 0 )
+        {
+            last_error_ = describeErr( "fstat failed", errno, seg_name_ );
+            regUnlockFd( fd );
+            ::close( fd );
+            return false;
+        }
+        std::size_t file_len = static_cast<std::size_t>( st.st_size );
+
+        // 0 字节/极短文件：先扩容到 want（只增），否则连头部都无法探测。
+        if ( file_len < headerArea() )
+        {
             if ( ::ftruncate( fd, static_cast<off_t>( want ) ) != 0 )
             {
+                last_error_ = describeErr(
+                    "ftruncate grow failed", errno, seg_name_ );
+                regUnlockFd( fd );
                 ::close( fd );
-#ifdef __ANDROID__
-                ::unlink( seg_name_.c_str() );
-#else
-                ::shm_unlink( seg_name_.c_str() );
-#endif
                 return false;
             }
-        }
-        else if ( errno == EEXIST )
-        {
-#ifdef __ANDROID__
-            fd = ::open( seg_name_.c_str(), O_RDWR );
-#else
-            fd = ::shm_open( seg_name_.c_str(), O_RDWR, 0666 );
-#endif
-        }
-        if ( fd < 0 )
-        {
-            return false;
+            file_len = want;
         }
 
-        struct stat st {};
-        if ( ::fstat( fd, &st ) != 0
-             || static_cast<std::size_t>( st.st_size ) < headerArea() )
+        // 仅映射头部做安全探测（不按脏 slot_count 全映射，杜绝越界）。
+        void* hp = ::mmap( nullptr,
+                           headerArea(),
+                           PROT_READ | PROT_WRITE,
+                           MAP_SHARED,
+                           fd,
+                           0 );
+        if ( hp == MAP_FAILED )
         {
+            last_error_ =
+                describeErr( "probe mmap failed", errno, seg_name_ );
+            regUnlockFd( fd );
             ::close( fd );
-            if ( created )
-            {
-#ifdef __ANDROID__
-                ::unlink( seg_name_.c_str() );
-#else
-                ::shm_unlink( seg_name_.c_str() );
-#endif
-            }
             return false;
         }
-        map_size_ = static_cast<std::size_t>( st.st_size );
-        base      = ::mmap(
-            nullptr, map_size_, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
-        if ( base == MAP_FAILED )
+        SegProbe probe = probeHeader( hp, file_len );
+        ::munmap( hp, headerArea() );
+
+        // magic==0：可能是合作创建者刚建文件、头尚未写完。仅在未取得 flock
+        // 的退化模式下等待窗口轮询；持 flock 时合作创建者不可能处于写头中途
+        // （创建者持同一排他锁完成发布），直接落入原地修复即可，避免每个全新
+        // 段/零文件白等 500ms。任何情况下都禁止立即 unlink（会与仍映射旧
+        // inode 的进程分裂）。
+        if ( probe.state == SegProbeState::kCreating && round == 0
+             && !flock_held )
         {
-            ::close( fd );
-            if ( created )
+            for ( std::uint32_t waited = 0;
+                  waited < kRegOpenWaitMs
+                  && probe.state == SegProbeState::kCreating;
+                  waited += kRegPollMs )
             {
-#ifdef __ANDROID__
-                ::unlink( seg_name_.c_str() );
-#else
-                ::shm_unlink( seg_name_.c_str() );
-#endif
+                pal::sleepMs( kRegPollMs );
+                if ( ::fstat( fd, &st ) != 0 )
+                {
+                    break;
+                }
+                file_len = static_cast<std::size_t>( st.st_size );
+                if ( file_len < headerArea() )
+                {
+                    continue;
+                }
+                hp = ::mmap( nullptr,
+                              headerArea(),
+                              PROT_READ | PROT_WRITE,
+                              MAP_SHARED,
+                              fd,
+                              0 );
+                if ( hp == MAP_FAILED )
+                {
+                    break;
+                }
+                probe = probeHeader( hp, file_len );
+                ::munmap( hp, headerArea() );
             }
-            return false;
         }
 
-        auto* h = static_cast<SegHeader*>( base );
-        if ( created )
+        if ( probe.state == SegProbeState::kOk )
         {
-            std::memset( base, 0, map_size_ );
-            h->magic       = kRegMagic;
-            h->version     = kRegVersion;
-            h->slot_count  = slot_count_;
-            h->slot_size   = sizeof( RegSlot );
-            h->generation  = pal::nowMs();
-            h->creator_pid = static_cast<std::uint64_t>( ::getpid() );
-            break;
+            slot_count_ = probe.slot_count;
+            map_size_   = probe.need_bytes;
+            base        = ::mmap( nullptr,
+                           map_size_,
+                           PROT_READ | PROT_WRITE,
+                           MAP_SHARED,
+                           fd,
+                           0 );
+            if ( base == MAP_FAILED )
+            {
+                last_error_ = describeErr(
+                    "registry mmap failed", errno, seg_name_ );
+                map_size_ = 0;
+                regUnlockFd( fd );
+                ::close( fd );
+                return false;
+            }
+            // 映射后复检（防探测后外部非合作写入破坏头部）。
+            const SegProbe again = probeHeader( base, map_size_ );
+            if ( again.state == SegProbeState::kOk )
+            {
+                const auto* h = static_cast<const SegHeader*>( base );
+                generation_   = h->generation;
+                attached      = true;
+                break;
+            }
+            last_probe_detail = again.detail;
+            ::munmap( base, map_size_ );
+            base      = nullptr;
+            map_size_ = 0;
+            probe     = again;  // 落入下方原地修复
         }
-        if ( h->magic == kRegMagic && h->version == kRegVersion )
+        else
         {
-            slot_count_ = h->slot_count;
-            break;
+            last_probe_detail = probe.detail;
         }
-        ::munmap( base, map_size_ );
-        map_size_ = 0;
-        ::close( fd );
-        fd = -1;
-        if ( attempt == 1 )
+
+        // 损坏 / 版本不符 / 创建等待超时：同 inode 原地重建（不 unlink、
+        // 不依赖目录写权限、不更换 inode）。
+        std::string repair_why;
+        if ( !repairSegmentInPlace(
+                 fd, seg_name_, slot_count_, repair_why ) )
         {
+            last_error_ = describeErr(
+                              "segment corrupt and repair failed",
+                              errno,
+                              seg_name_ )
+                          + " detail=" + last_probe_detail
+                          + " repair=" + repair_why;
+            regUnlockFd( fd );
+            ::close( fd );
             return false;
         }
-#ifdef __ANDROID__
-        ::unlink( seg_name_.c_str() );
-#else
-        ::shm_unlink( seg_name_.c_str() );
-#endif
+        ++repairs_;
+        const std::string repair_note =
+            repair_why.empty() ? std::string() : ( " (" + repair_why + ")" );
+        YYMW_CORE_LOG( 1,
+                       "registry: 段异常已原地修复（inode 不变）path=%s "
+                       "reason=%s%s",
+                       seg_name_.c_str(),
+                       last_probe_detail.c_str(),
+                       repair_note.c_str() );
+        // 回循环顶部重新探测并挂接。
     }
 
+    if ( !attached || base == nullptr )
+    {
+        last_error_ =
+            describeErr(
+                "registry open failed after repair rounds", 0, seg_name_ )
+            + " detail=" + last_probe_detail;
+        regUnlockFd( fd );
+        ::close( fd );
+        return false;
+    }
+
+    regUnlockFd( fd );  // 创建/修复临界区结束；fd_ 保留供 close 回收
     fd_ = fd;
 #endif  // POSIX
 
-    mapped_ = base;
+    mapped_.store( base, std::memory_order_release );
 
     LocalNodeReg me = self;
     if ( me.pid == 0 )
@@ -585,9 +1005,13 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
     {
         me.start_time = selfStarttime();
     }
+    self_ = me;
+
     my_slot_ = claimSlot( base, slot_count_, me, pal::nowMs() );
     if ( my_slot_ < 0 )
     {
+        last_error_ = describeErr(
+            "registry slots exhausted", 0, seg_name_ );
         close();
         return false;
     }
@@ -597,6 +1021,11 @@ bool ShmGlobalRegistry::open( const Options& opt, const LocalNodeReg& self )
     return true;
 }
 
+std::size_t ShmGlobalRegistry::segmentBytesFor( std::uint32_t max_nodes )
+{
+    return segmentBytesForSlots( max_nodes ? max_nodes : 256u );
+}
+
 void ShmGlobalRegistry::close()
 {
     if ( thr_.joinable() )
@@ -604,13 +1033,14 @@ void ShmGlobalRegistry::close()
         stop_.store( true );
         thr_.join();
     }
-    if ( !mapped_ )
+    void* base = mapped_.exchange( nullptr, std::memory_order_acq_rel );
+    if ( base == nullptr )
     {
         return;
     }
-    void* base            = mapped_;
-    auto* h               = static_cast<SegHeader*>( base );
-    const std::uint32_t n = h->slot_count;
+    // 循环上界用打开时校验快照并按映射容量钳制，不读运行期共享头部，
+    // 避免头部被写坏后越界。
+    const std::uint32_t n = boundedSlotCount( slot_count_, map_size_ );
     if ( my_slot_ >= 0 && static_cast<std::uint32_t>( my_slot_ ) < n )
     {
         RegSlot& s = *slotAt( base, static_cast<std::uint32_t>( my_slot_ ) );
@@ -620,7 +1050,6 @@ void ShmGlobalRegistry::close()
     }
 #if defined( _WIN32 )
     ::UnmapViewOfFile( base );
-    mapped_ = nullptr;
     if ( handle_ )
     {
         ::CloseHandle( handle_ );
@@ -628,37 +1057,30 @@ void ShmGlobalRegistry::close()
     }
 #else
     ::munmap( base, map_size_ );
-    mapped_   = nullptr;
-    map_size_ = 0;
-    my_slot_  = -1;
     if ( fd_ >= 0 )
     {
         ::close( fd_ );
         fd_ = -1;
     }
-    if ( !seg_name_.empty() )
-    {
-#ifdef __ANDROID__
-        ::unlink( seg_name_.c_str() );
-#else
-        ::shm_unlink( seg_name_.c_str() );
+    // 不删除共享段：任意进程退出都 unlink 会让仍在运行的进程与新进程
+    // 映射到不同 inode（注册表分裂，同机自动建连永久失效）。退出仅释放
+    // 自身槽位；崩溃残留槽位由心跳超时 + processAlive() 回收复用。
 #endif
-    }
-#endif
-    my_slot_ = -1;
+    map_size_ = 0;
+    my_slot_  = -1;
 }
 
 std::vector<LocalNodeInfo> ShmGlobalRegistry::listAlive() const
 {
     std::vector<LocalNodeInfo> out;
 #if YYMW_POSIX_REG
-    if ( !mapped_ )
+    void* base = mapped_.load( std::memory_order_acquire );
+    if ( base == nullptr )
     {
         return out;
     }
-    void* base = mapped_;
-    auto* h    = static_cast<SegHeader*>( base );
-    for ( std::uint32_t i = 0; i < h->slot_count; ++i )
+    const std::uint32_t n = boundedSlotCount( slot_count_, map_size_ );
+    for ( std::uint32_t i = 0; i < n; ++i )
     {
         if ( static_cast<int>( i ) == my_slot_ )
         {
@@ -669,19 +1091,21 @@ std::vector<LocalNodeInfo> ShmGlobalRegistry::listAlive() const
         {
             continue;
         }
-        LocalNodeInfo n;
-        n.node_id = std::string( s.node_id );
-        n.name    = std::string( s.name );
-        n.pid     = s.pid;
-        n.host_id = std::string( s.host_id );
-        n.last_heartbeat_ms =
+        LocalNodeInfo node;
+        node.node_id = readFixedStr( s.node_id, sizeof( s.node_id ) );
+        node.name    = readFixedStr( s.name, sizeof( s.name ) );
+        node.pid     = s.pid;
+        node.host_id = readFixedStr( s.host_id, sizeof( s.host_id ) );
+        node.last_heartbeat_ms =
             s.last_heartbeat.load( std::memory_order_acquire );
-        n.caps      = s.caps;
-        n.has_shm   = ( s.caps & kCapShm ) != 0;
-        n.ctrl_port = s.ctrl_port;
-        parseBlob( s.pub_blob, s.pub_count, n.publish_topics );
-        parseBlob( s.sub_blob, s.sub_count, n.subscribe_topics );
-        out.push_back( std::move( n ) );
+        node.caps      = s.caps;
+        node.has_shm   = ( s.caps & kCapShm ) != 0;
+        node.ctrl_port = s.ctrl_port;
+        parseBlob(
+            s.pub_blob, sizeof( s.pub_blob ), s.pub_count, node.publish_topics );
+        parseBlob(
+            s.sub_blob, sizeof( s.sub_blob ), s.sub_count, node.subscribe_topics );
+        out.push_back( std::move( node ) );
     }
 #endif
     return out;
@@ -691,11 +1115,16 @@ void ShmGlobalRegistry::updateTopics( const std::vector<std::string>& pubs,
                                        const std::vector<std::string>& subs )
 {
 #if YYMW_POSIX_REG
-    if ( !mapped_ || my_slot_ < 0 )
+    void* base = mapped_.load( std::memory_order_acquire );
+    if ( base == nullptr || my_slot_ < 0 )
     {
         return;
     }
-    void* base = mapped_;
+    const std::uint32_t n = boundedSlotCount( slot_count_, map_size_ );
+    if ( static_cast<std::uint32_t>( my_slot_ ) >= n )
+    {
+        return;  // 槽位已失效，等待 tick 重新认领后由主题重放回调补写
+    }
     RegSlot& s = *slotAt( base, static_cast<std::uint32_t>( my_slot_ ) );
     // Alive→Init→写→Alive 状态瞬断协议：读者只在 state==Alive 时读，无撕裂读。
     // 心跳线程只写 last_heartbeat，与本更新无冲突。
@@ -703,7 +1132,7 @@ void ShmGlobalRegistry::updateTopics( const std::vector<std::string>& pubs,
     if ( !s.state.compare_exchange_strong(
              expect, kInit, std::memory_order_acq_rel ) )
     {
-        return;  // 非存活态（正在回收/关闭）→ 放弃本次更新
+        return;  // 非存活态（正在回收/关闭/自愈重认领）→ 放弃本次更新
     }
     s.pub_count = buildBlob( pubs, s.pub_blob, sizeof( s.pub_blob ) );
     s.sub_count = buildBlob( subs, s.sub_blob, sizeof( s.sub_blob ) );
@@ -719,20 +1148,79 @@ std::vector<std::string> ShmGlobalRegistry::tick()
 {
     std::vector<std::string> reaped;
 #if YYMW_POSIX_REG
-    if ( !mapped_ )
+    void* base = mapped_.load( std::memory_order_acquire );
+    if ( base == nullptr )
     {
         return reaped;
     }
-    void* base              = mapped_;
     auto* h                 = static_cast<SegHeader*>( base );
     const std::uint64_t now = pal::nowMs();
-    if ( my_slot_ >= 0
-         && static_cast<std::uint32_t>( my_slot_ ) < h->slot_count )
+    const std::uint32_t n   = boundedSlotCount( slot_count_, map_size_ );
+
+    // ---- 头部运行期损坏自愈：只重写头部 32B，保留槽位区 ----
+    // 外部 dd 清零头部/写坏 magic 时，已映射进程仍可用缓存的 slot_count_
+    // 继续寻址；但若不修复头部，新进程 open 会失败。这里原地重发布头部，
+    // generation 沿用打开时缓存值（所有合作节点打开时读到的是同一值），
+    // 避免仅头部损坏引发全员重复认领。
+    if ( probeHeader( base, map_size_ ).state != SegProbeState::kOk )
+    {
+        publishHeader( base, n, generation_, self_.pid );
+        ::msync( base, headerArea(), MS_SYNC );
+        ++repairs_;
+        YYMW_CORE_LOG( 1,
+                       "registry: 运行期检测到头部损坏，已原地重写头部（保留槽位）"
+                       " path=%s（累计 %llu 次）",
+                       seg_name_.c_str(),
+                       static_cast<unsigned long long>( repairs_ ) );
+    }
+
+    // ---- 自身槽位健康检查：槽位被清零/回收才重新认领并触发主题重放 ----
+    // 注意不能仅凭 generation 变化认领：头部原地修复会重写 generation 字段，
+    // 而槽位可能完好；重复认领将留下 Alive 幽灵槽（pid 存活时死节点回收不会
+    // 清除它）。唯一可靠信号是"我的槽位不再是 Alive"。
+    bool slot_alive = false;
+    if ( my_slot_ >= 0 && static_cast<std::uint32_t>( my_slot_ ) < n )
+    {
+        const RegSlot& self_s =
+            *slotAt( base, static_cast<std::uint32_t>( my_slot_ ) );
+        slot_alive =
+            ( self_s.state.load( std::memory_order_acquire ) == kAlive );
+    }
+    if ( !slot_alive )
+    {
+        // 段被整体清零/自身槽位丢失：在当前映射上重新认领 Free 槽（CAS，
+        // 不抢他人槽），并回调上层重放全部主题，否则本节点对全员隐身
+        // （pub/sub 计数为 0，自动匹配永远失败）。
+        const int new_slot = claimSlot( base, n, self_, now );
+        if ( new_slot >= 0 )
+        {
+            my_slot_    = new_slot;
+            generation_ = __atomic_load_n( &h->generation, __ATOMIC_ACQUIRE );
+            ++reclaims_;
+            YYMW_CORE_LOG( 1,
+                           "registry: 检测到自身槽位丢失，已重新认领 slot=%d "
+                           "path=%s（累计 %llu 次）",
+                           my_slot_,
+                           seg_name_.c_str(),
+                           static_cast<unsigned long long>( reclaims_ ) );
+            if ( retopics_cb_ )
+            {
+                retopics_cb_();  // → CoreBackend::syncRegistryTopics()
+            }
+        }
+    }
+    else
+    {
+        // 槽位完好：采纳头部当前代际（头部可能刚被本进程或他进程修复）。
+        generation_ = __atomic_load_n( &h->generation, __ATOMIC_ACQUIRE );
+    }
+
+    if ( my_slot_ >= 0 && static_cast<std::uint32_t>( my_slot_ ) < n )
     {
         slotAt( base, static_cast<std::uint32_t>( my_slot_ ) )
             ->last_heartbeat.store( now, std::memory_order_release );
     }
-    for ( std::uint32_t i = 0; i < h->slot_count; ++i )
+    for ( std::uint32_t i = 0; i < n; ++i )
     {
         if ( static_cast<int>( i ) == my_slot_ )
         {
@@ -759,7 +1247,8 @@ std::vector<std::string> ShmGlobalRegistry::tick()
         if ( s.state.compare_exchange_strong(
                  expect, kFree, std::memory_order_acq_rel ) )
         {
-            reaped.emplace_back( s.node_id );
+            reaped.emplace_back( readFixedStr( s.node_id,
+                                               sizeof( s.node_id ) ) );
             resetSlot( s );
         }
     }
