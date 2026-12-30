@@ -104,6 +104,18 @@ set_target_properties(yymw PROPERTIES
     CXX_VISIBILITY_PRESET default
     VISIBILITY_INLINES_HIDDEN OFF)
 
+# ---- 版本与构建信息：git 短码 + __DATE__/__TIME__，每次构建刷新 ----
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/YyBuildInfo.cmake)
+yy_add_build_info(yymw
+    SOURCE_DIR  ${CMAKE_CURRENT_SOURCE_DIR}/..
+    HEADER      yymw/version.h
+    GEN_FILE    yymw_build_info.cpp
+    LABEL       yymw
+    NAMESPACE   yymw
+    VERSION     ${PROJECT_VERSION}
+    LOG_HEADER  yymw/log.h
+    LOG_MACRO   YYMW_LOG_INFO)
+
 # ---- 依赖：仅线程库 +（Linux）rt ----
 if(UNIX AND NOT APPLE)
     find_package(Threads REQUIRED)
@@ -133,3 +145,26 @@ install(TARGETS yymw EXPORT yymwTargets
 install(DIRECTORY include/yymw include/yyshm
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     FILES_MATCHING PATTERN "*.h")
+
+# ---- find_package(yymw) 支持（与 yynet/yytools 统一的方法）----
+# 生成 yymwConfig.cmake / yymwConfigVersion.cmake 并连同
+# yymwTargets.cmake（install(EXPORT)）安装到 <prefix>/<libdir>/cmake/yymw/，
+# 第三方工程 find_package(yymw CONFIG REQUIRED) 即可拿到 yymw::yymw 导入目标。
+include(CMakePackageConfigHelpers)
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/yymwConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/yymwConfig.cmake"
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/yymw)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/yymwConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion)
+install(
+    EXPORT yymwTargets
+    FILE yymwTargets.cmake
+    NAMESPACE yymw::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/yymw)
+install(
+    FILES "${CMAKE_CURRENT_BINARY_DIR}/yymwConfig.cmake"
+          "${CMAKE_CURRENT_BINARY_DIR}/yymwConfigVersion.cmake"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/yymw)

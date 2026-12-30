@@ -176,7 +176,7 @@ echo "[pkg] 生成 MANIFEST.txt ..."
     echo "# 构建配置（各平台均为 Release，自研 core 后端，零第三方传输依赖）："
     echo "#   linux-x64      build-pkg/linux-x64/{shared,static}      libyymw.a / libyymw.so"
     echo "#   android-arm64  build-pkg/android-arm64/{shared,static}  NDK arm64-v8a ${ANDROID_PLATFORM}"
-    echo "#   qnx-aarch64    build-pkg/qnx-aarch64/{static,shared}    qcc gcc_ntoaarch64le_gpp"
+    echo "#   qnx-aarch64    build-pkg/qnx-aarch64/{static,shared}    qcc gcc_ntoaarch64le（LLVM libc++，std::__1）"
     echo
     echo "# 产物校验（sha256）："
     (cd "$_DIST_DIR" && find lib -type f | sort | xargs sha256sum)

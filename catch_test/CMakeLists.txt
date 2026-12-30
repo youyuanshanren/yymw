@@ -34,6 +34,7 @@ endif()
 set(YYMW_TEST_LIST
     test_error_code
     test_log
+    test_version
     test_topic_matcher
     test_frame_codec
     test_timer_heap

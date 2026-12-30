@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(
     yymw
-    VERSION 1.0.0
+    VERSION 1.2.0
     LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -66,7 +66,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
     # QNX 7.1 SDP 是 GCC 8.3，不支持 C++20；代码仅依赖 C++17。
     set(CMAKE_CXX_STANDARD 17)
     set(CMAKE_CXX_EXTENSIONS ON)
-    add_compile_options("-include" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/qnx_gpp_fix.h")
+    add_compile_options("-include" "${CMAKE_CURRENT_SOURCE_DIR}/libyymw/platform/qnx/qnx_gpp_fix.h")
 endif()
 
 if(YYMW_SHM_POSIX)

@@ -12,18 +12,20 @@
  ************************************************************************/
 
 /* ======================================================================
- * QNX 7.1 SDP + GNU libstdc++（gcc_ntoaarch64le_gpp 变体）兼容补丁。
+ * QNX 7.1 SDP + GNU libstdc++ (gcc_ntoaarch64le_gpp variant) compat fix.
  *
- * 问题：QNX 的 <yvals.h>（被 QNX 的 <stddef.h> 包含）定义了
- *   #define _C2 1   /* 0 if not 2's complement * /
- * 这是 Dinkum 库的兼容宏，但 GCC 8 的 libstdc++ 在 stl_map.h /
- * stl_multimap.h 中把 _C2 用作模板参数名，导致 <map>/<multimap>
- * 头文件解析失败（"expected a type, got '1'"）。
+ * Problem: QNX <yvals.h> (included via QNX <stddef.h>) defines
+ *   #define _C2 1   (0 if not 2's complement)
+ * This is a Dinkum-library compat macro, but GCC 8 libstdc++ uses _C2 as
+ * a template parameter name in stl_map.h / stl_multimap.h, breaking
+ * <map>/<multimap> parsing (expected a type, got '1').
  *
- * 修复：在所有头文件之前先展开 <yvals.h>（其自身有 include guard，
- * 不会被重复定义），再 #undef _C2。之后编译单元里 _C2 不再是宏。
+ * Fix: expand <yvals.h> first (it has its own include guard, so it is
+ * not redefined), then #undef _C2. Afterwards _C2 is no longer a macro
+ * in the translation unit.
  *
- * 通过 -include 选项强制注入（见 cmake/yymwOptions.cmake 的 QNX 分支）。
+ * Forced in via the -include option (see the QNX branch of the project's
+ * CMakeLists).
  * ====================================================================== */
 
 #ifndef _YVALS
