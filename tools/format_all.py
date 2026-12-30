@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-批量代码格式化脚本（yynet 专用）。
+批量代码格式化脚本（yymw 专用）。
 
 规则（与 yytools / yyco 一致）：
-1. C/C++ 代码：只格式化 libyynet 目录下的代码（include / src / platform），
+1. C/C++ 代码：只格式化 libyymw 目录下的代码（include / src / platform），
    使用 tools/.clang-format 配置；只处理 .h / .hpp / .hh / .hxx / .c / .cc / .cpp / .cxx
 2. CMake 代码：遍历工程内全部 CMakeLists.txt 与 .cmake 文件（排除第三方与
    构建产物目录），使用 tools/cmake-format.json 配置
@@ -24,7 +24,8 @@ import subprocess
 import sys
 import time
 
-ROOT = "/mnt/hdd_data/05-git/yynet"
+# 工程根目录 = 本脚本所在目录(tools/)的上一级；从任意 cwd 运行均正确
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # clang-format 可执行文件：优先用 tools/clang-format.exe（Windows 自带），否则用 PATH 中的
 CF_EXE = os.path.join(ROOT, "tools", "clang-format.exe")
@@ -113,8 +114,8 @@ def format_files(files, total, label):
 def main():
     started = time.monotonic()
 
-    # 1) C/C++：libyynet 目录下的代码
-    cxx_files = list(iter_files_by_ext([os.path.join(ROOT, "libyynet")], C_CXX_EXTS))
+    # 1) C/C++：libyymw 目录下的代码
+    cxx_files = list(iter_files_by_ext([os.path.join(ROOT, "libyymw")], C_CXX_EXTS))
 
     # 2) CMake：工程内全部 CMakeLists.txt 与 .cmake（排除第三方/构建目录）
     cmake_files = list(iter_cmake_files([ROOT]))

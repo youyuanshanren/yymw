@@ -88,6 +88,11 @@ if(YYMW_SHM_QNX)
     add_compile_definitions(YYMW_HAS_QNX_TYPED_SHM=1)
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/YyBuildEnv.cmake")
+yy_print_build_env(
+    PREFIX "[yymw]"
+    VARS   YYMW_BUILD_SHARED YYMW_BUILD_TESTS YYMW_BUILD_DEMO YYMW_TRANSPORT)
+
 # ---- 编译器选项 ----
 if(MSVC)
     add_compile_options(/utf-8 /permissive- /Zc:__cplusplus /Zc:preprocessor /W3)

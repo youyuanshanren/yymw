@@ -3,7 +3,7 @@
 """
 扫描源码中的中文文字/注释：用于检查 C/C++ 源码里是否混入了不应提交的中文说明。
 用法：python3 tools/search_chinese_literal.py [目录...]
-默认扫描 libyynet 目录。
+默认扫描 libyymw 目录。
 """
 
 import os
@@ -35,7 +35,9 @@ def scan_dir(root):
 
 
 def main():
-    roots = sys.argv[1:] or [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "libyynet")]
+    # 默认扫描 libyymw；ROOT 基于脚本位置推导，与 cwd 无关
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    roots = sys.argv[1:] or [os.path.join(root_dir, "libyymw")]
     total = 0
     for root in roots:
         hits = scan_dir(root)
