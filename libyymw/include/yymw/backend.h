@@ -101,7 +101,7 @@ using PeerEventCallback =
  * **********************************************************************
  * @remarks
  * 供 TypedPublisher 在编码/拷贝之前选择主数据表示（LocalShared /
- * RemoteOnly / ShmFanout，INPROC_TYPED_DESIGN §3.6）。自定义后端未实现
+ * RemoteOnly / ShmFanout，进程内类型化总线设计 §3.6）。自定义后端未实现
  * 时默认保守返回“存在本机字节兴趣”，保证既有发送路径不被跳过。
  ************************************************************************/
 struct YYMW_API ByteInterest

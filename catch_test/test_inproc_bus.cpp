@@ -1,4 +1,4 @@
-/// 进程内类型化消息总线单测（INPROC_TYPED_DESIGN）
+/// 进程内类型化消息总线单测（进程内类型化总线设计）
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -16,7 +16,6 @@
 #include "catch.hpp"
 
 #include "backend/core/core_backend.h"
-#include "yymw/config_loader.h"
 #include "yymw/frame_pool.h"
 #include "yymw/message.h"
 #include "yymw/middleware.h"
@@ -149,37 +148,23 @@ struct Counter
 // ----------------------------------------------------------------------
 // LocalBus 基础
 // ----------------------------------------------------------------------
-TEST_CASE( "inproc config: inproc section parsed with defaults" )
+TEST_CASE( "inproc config: struct fields and defaults" )
 {
-    const std::string path =
-        "/tmp/yymw_inproc_cfg_" + std::to_string( ::getpid() ) + ".json";
-    {
-        std::ofstream f( path );
-        f << R"JSON5(
-{
-  "inproc": {
-    "enabled": false,
-    "workers": 3,
-    "queue_capacity": 64,
-    "overflow": "drop_newest",
-    "pool_capacity": 8,
-    "enable_frame_pool": false
-  }
-}
-)JSON5";
-    }
     yymw::Config cfg = yymw::Config::createDefault();
-    std::string err;
-    REQUIRE( yymw::loadConfigFile( path, cfg, &err ) );
+    cfg.inproc.enabled          = false;
+    cfg.inproc.workers          = 3;
+    cfg.inproc.queue_capacity   = 64;
+    cfg.inproc.overflow         = "drop_newest";
+    cfg.inproc.pool_capacity    = 8;
+    cfg.inproc.enable_frame_pool = false;
     CHECK( !cfg.inproc.enabled );
     CHECK( cfg.inproc.workers == 3 );
     CHECK( cfg.inproc.queue_capacity == 64 );
     CHECK( cfg.inproc.overflow == "drop_newest" );
     CHECK( cfg.inproc.pool_capacity == 8 );
     CHECK( !cfg.inproc.enable_frame_pool );
-    std::remove( path.c_str() );
 
-    // 旧配置缺省：默认值可用
+    // 默认值可用
     yymw::Config def = yymw::Config::createDefault();
     CHECK( def.inproc.enabled );
     CHECK( def.inproc.workers == 1 );

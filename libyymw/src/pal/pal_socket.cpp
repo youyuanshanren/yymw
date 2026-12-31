@@ -52,6 +52,16 @@
 namespace yymw {
 namespace pal {
 
+namespace {
+// Config.net.ipc_dir 覆盖（空表示回退 YYMW_IPC_DIR / 平台默认）
+std::string g_ipc_dir_override;
+}  // namespace
+
+void setIpcDir( const std::string& dir )
+{
+    g_ipc_dir_override = dir;
+}
+
 #if !defined( _WIN32 )
 namespace {
 bool fillAddr( const std::string& ip, std::uint16_t port, sockaddr_in& sa )
@@ -577,9 +587,13 @@ void cleanupOrphanSockFiles()
 #else
         const char* dirs[ 4 ] = { nullptr, "/tmp", nullptr, nullptr };
 
-        // 目录候选：YYMW_IPC_DIR → /tmp → cwd → YYMW_REGISTRY_DIR
-        const char* env_dir = ::getenv( "YYMW_IPC_DIR" );
-        if ( env_dir && *env_dir )
+        // 目录候选：net.ipc_dir → YYMW_IPC_DIR → /tmp → cwd → YYMW_REGISTRY_DIR
+        if ( !g_ipc_dir_override.empty() )
+        {
+            dirs[ 0 ] = g_ipc_dir_override.c_str();
+        }
+        else if ( const char* env_dir = ::getenv( "YYMW_IPC_DIR" );
+                  env_dir && *env_dir )
         {
             dirs[ 0 ] = env_dir;
         }
@@ -705,8 +719,11 @@ int ipcBindAuto( std::string& actual_path )
     path = "@yymw_ipc_" + std::to_string( static_cast<int>( ::getpid() ) )
            + "_" + std::to_string( seq++ );
 #else
-    // QNX/其他 POSIX：不支持抽象套接字，走文件路径。支持 YYMW_IPC_DIR 覆盖
-    const char* env = ::getenv( "YYMW_IPC_DIR" );
+    // QNX/其他 POSIX：不支持抽象套接字，走文件路径。
+    // 优先级：net.ipc_dir > YYMW_IPC_DIR > /tmp。
+    const char* env = !g_ipc_dir_override.empty()
+                          ? g_ipc_dir_override.c_str()
+                          : ::getenv( "YYMW_IPC_DIR" );
     if ( env && *env )
     {
         path = std::string( env ) + "/yymw_ipc_"

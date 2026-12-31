@@ -162,15 +162,33 @@ bool Registry::bootstrap( const ProviderConfig& cfg, std::string* err )
     //   YYMW_QNX_TYPED_MEM_PATH 指定 typed path（默认 /dev/mem/ram/contig-64M）
 #if defined( YYMW_HAS_QNX_TYPED_SHM )
     {
-        const char* enable = ::getenv( "YYMW_ENABLE_QNX_TYPED_MEM" );
-        if ( enable != nullptr && enable[ 0 ] != '\0' && enable[ 0 ] != '0' )
+        // 优先级：Config（ProviderConfig）> 环境变量 > 默认
+        bool enabled = cfg.enable_qnx_typed_mem;
+        if ( !enabled )
+        {
+            const char* enable = ::getenv( "YYMW_ENABLE_QNX_TYPED_MEM" );
+            enabled = ( enable != nullptr && enable[ 0 ] != '\0'
+                        && enable[ 0 ] != '0' );
+        }
+        if ( enabled )
         {
             ProviderConfig typed_cfg    = cfg;
             typed_cfg.protocol          = Protocol::QnxTypedMem;
             typed_cfg.enable_fd_channel = false;
-            const char* path            = ::getenv( "YYMW_QNX_TYPED_MEM_PATH" );
-            typed_cfg.device = path != nullptr ? path
-                                               : "/dev/mem/ram/contig-64M";
+            std::string path = cfg.qnx_typed_mem_path;
+            if ( path.empty() )
+            {
+                if ( const char* env_path = ::getenv( "YYMW_QNX_TYPED_MEM_PATH" );
+                     env_path != nullptr && env_path[ 0 ] != '\0' )
+                {
+                    path = env_path;
+                }
+                else
+                {
+                    path = "/dev/mem/ram/contig-64M";
+                }
+            }
+            typed_cfg.device = path;
             auto provider    = makeQnxTypedProvider();
             if ( !provider || !provider->init( typed_cfg, err ) )
             {

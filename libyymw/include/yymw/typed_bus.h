@@ -2,7 +2,7 @@
  * @copyright Copyright (c) 2026
  *            All rights reserved.
  * **********************************************************************
- * @brief   进程内类型化消息总线（INPROC_TYPED_DESIGN）
+ * @brief   进程内类型化消息总线（进程内类型化总线设计）
  * @file    typed_bus.h
  * @author  yongliang.wang (youyuanshanren@163.com)
  * @version 0.0.1

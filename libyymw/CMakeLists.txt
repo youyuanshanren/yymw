@@ -16,7 +16,7 @@ set(YYMW_SHM_SOURCES
 set(YYMW_SOURCES
     src/mw/middleware.cpp
     src/mw/error_code.cpp
-    src/mw/config_loader.cpp
+    src/mw/environment.cpp
     src/mw/endpoint.cpp
     src/mw/publisher.cpp
     src/mw/subscriber.cpp

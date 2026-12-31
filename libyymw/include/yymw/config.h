@@ -21,6 +21,7 @@
 
 #include "yymw/acl.h"
 #include "yymw/export.h"
+#include "yymw/log.h"
 #include "yymw/qos.h"
 #include "yymw/types.h"
 #include "yyshm/attacher.h"
@@ -47,6 +48,21 @@ struct YYMW_API ChunkedConfig
     /// 单个分块的数据字节数（不含 48 字节协议头）。
     /// 默认 1400：48 + 1400 小于常见 MTU，UDP/组播路径可避免 IP 分片。
     std::size_t chunk_size = 1400;
+};
+
+/************************************************************************
+ * @brief   QNX typed memory 配置（仅 QNX 编译开启 YYMW_HAS_QNX_TYPED_SHM 生效）
+ * @date    2026-12-31
+ * **********************************************************************
+ * @remarks
+ * enabled=false 且 device_path 为空时回退环境变量
+ * YYMW_ENABLE_QNX_TYPED_MEM / YYMW_QNX_TYPED_MEM_PATH（默认
+ * /dev/mem/ram/contig-64M）。
+ ************************************************************************/
+struct YYMW_API QnxTypedMemoryConfig
+{
+    bool enabled = false;
+    std::string device_path;
 };
 
 /************************************************************************
@@ -93,6 +109,9 @@ struct YYMW_API ShmConfig
 
     /// 段名/通道名前缀
     std::string name_prefix = "yymw";
+
+    /// QNX typed memory 配置
+    QnxTypedMemoryConfig qnx_typed_memory;
 
     /// 注入自定义共享内存实现（厂商内置机制，如单芯片多系统平台的
     /// 跨系统共享内存）：非空时强制走 External 路径并优先使用；
@@ -231,6 +250,11 @@ struct YYMW_API NetConfig
     ///   启动时会自动扫描清理上一次进程非正常退出残留的孤儿 socket 文件
     ///   （kill(pid, 0) 判定存活）。
     ///
+    /// UDS 目录（区别于完整路径 ipc_path）；仅 QNX/其它文件路径平台生效。
+    /// 优先级：显式 ipc_path（'@' 或绝对路径）> ipc_dir > YYMW_IPC_DIR > 平台默认。
+    /// Linux/Android 自动绑定使用抽象命名空间套接字，忽略目录。
+    std::string ipc_dir;
+
     /// 显式路径规则：
     ///   - 以 '@' 开头 → Linux/Android 抽象命名空间套接字
     ///   - 以 '/' 开头 → 绝对文件路径（QNX / 用户强制场景）
@@ -372,7 +396,7 @@ struct YYMW_API HistoryConfig
 };
 
 /************************************************************************
- * @brief   进程内类型化消息总线配置（INPROC_TYPED_DESIGN §4.1）
+ * @brief   进程内类型化消息总线配置（进程内类型化总线设计 §4.1）
  * @date    2026-12-17
  * **********************************************************************
  * @remarks
@@ -400,6 +424,22 @@ struct YYMW_API InprocConfig
 };
 
 /************************************************************************
+ * @brief   日志配置
+ * @date    2026-12-31
+ * **********************************************************************
+ * @remarks
+ * 环境变量 YYMW_LOG 未设置/空串 → Error；显式 0 → None；1 → Warning，
+ * 2 → Info，≥3 → Debug。has_level 表示 level 由调用方/JSON/环境变量显式
+ * 设置（未设置时保留日志模块默认/早期引导行为）。运行期 setLogLevel()
+ * 仍可覆盖。
+ ************************************************************************/
+struct YYMW_API LogConfig
+{
+    bool has_level = false;
+    LogLevel level = LogLevel::Info;
+};
+
+/************************************************************************
  * @brief   通用配置
  * @date    2026-12-07
  * **********************************************************************
@@ -407,9 +447,6 @@ struct YYMW_API InprocConfig
  ************************************************************************/
 struct YYMW_API Config
 {
-    /// JSON 配置文件路径；存在时优先于默认配置
-    std::string config_file;
-
     /// 显式连接端点，如 "tcp/192.168.42.1:7447"
     std::string connect_endpoint;
 
@@ -460,8 +497,11 @@ struct YYMW_API Config
     RouterConfig router;
     HistoryConfig history;
 
-    /// 进程内类型化消息总线（INPROC_TYPED_DESIGN §4.1）
+    /// 进程内类型化消息总线（进程内类型化总线设计 §4.1）
     InprocConfig inproc;
+
+    /// 日志级别配置（对应环境变量 YYMW_LOG）
+    LogConfig log;
 
     /// 本节点名称（发现通告 / ACL 节点名维度）；空 = 自动生成 "node-" + uuid 前 8 位 hex
     std::string node_name;

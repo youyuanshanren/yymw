@@ -70,6 +70,10 @@ struct ProviderConfig
     std::string dma_heap_path;
     bool accept_external_fd = false;
 
+    /// QNX typed memory（Config.shm.qnx_typed_memory 透传；env 作 fallback）
+    bool enable_qnx_typed_mem = false;
+    std::string qnx_typed_mem_path;
+
     CacheOpsPtr cache_ops;
     EventNotifierPtr event_notifier;
 };

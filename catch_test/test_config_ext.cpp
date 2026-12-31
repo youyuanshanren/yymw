@@ -1,13 +1,13 @@
 // M2 配置扩展段解析单测（DESIGN §11.2）：net / qos(default+topics) / acl / registry /
-// discovery 扩展字段。写入临时 JSON5 后 load_config_file 验证映射正确。
+// discovery 扩展字段。写入临时 JSON5 后由 router 配置解析器验证映射正确。
 #include <fstream>
 #include <string>
 #include <unistd.h>
 
 #include "catch.hpp"
 
+#include "router_config.h"
 #include "yymw/config.h"
-#include "yymw/config_loader.h"
 
 TEST_CASE( "config ext: net / registry / discovery fields parsed" )
 {
@@ -54,7 +54,7 @@ TEST_CASE( "config ext: net / registry / discovery fields parsed" )
     yymw::Config cfg = yymw::Config::createDefault();
     cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     std::string err;
-    CHECK(yymw::loadConfigFile(path, cfg, &err));
+    CHECK(loadRouterConfigFile(path, cfg, &err));
 
     // node
     CHECK(cfg.node_name == "camera-front");
@@ -114,7 +114,7 @@ TEST_CASE( "config ext: qos default + topics + acl parsed" )
     yymw::Config cfg = yymw::Config::createDefault();
     cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     std::string err;
-    CHECK(yymw::loadConfigFile(path, cfg, &err));
+    CHECK(loadRouterConfigFile(path, cfg, &err));
 
     // qos 默认
     CHECK(cfg.qos_default.reliability == yymw::Reliability::BestEffort);
@@ -177,7 +177,7 @@ TEST_CASE( "config ext: node_role / relay / router / history sections" )
     }
     yymw::Config cfg = yymw::Config::createDefault();
     std::string err;
-    CHECK(yymw::loadConfigFile(path, cfg, &err));
+    CHECK(loadRouterConfigFile(path, cfg, &err));
     CHECK(cfg.node_role.system_id == "cockpit");
     CHECK(cfg.node_role.router == true);
     CHECK(cfg.relay.fanout == "copy");
@@ -204,7 +204,7 @@ TEST_CASE( "config ext: node_role / relay / router / history sections" )
 )JSON5";
     }
     yymw::Config c2 = yymw::Config::createDefault();
-    CHECK(yymw::loadConfigFile(path, c2, &err));
+    CHECK(loadRouterConfigFile(path, c2, &err));
     CHECK(c2.relay.fanout == "shm");
     CHECK(c2.relay.backpressure == "drop_oldest");
     std::remove(path.c_str());
@@ -215,7 +215,7 @@ TEST_CASE( "config ext: node_role / relay / router / history sections" )
         f << "{ \"node\": { \"name\": \"legacy\" } }";
     }
     yymw::Config c3 = yymw::Config::createDefault();
-    CHECK(yymw::loadConfigFile(path, c3, &err));
+    CHECK(loadRouterConfigFile(path, c3, &err));
     CHECK(c3.node_role.router == false);
     CHECK(c3.router.enabled == false);
     CHECK(c3.relay.enabled == true);
@@ -243,7 +243,7 @@ TEST_CASE( "config ext: discovery.scope / router.peers" )
     }
     yymw::Config cfg = yymw::Config::createDefault();
     std::string err;
-    CHECK(yymw::loadConfigFile(path, cfg, &err));
+    CHECK(loadRouterConfigFile(path, cfg, &err));
     CHECK(cfg.discovery.scope == "local");
     CHECK(cfg.router.peers.size() == 2);
     CHECK(cfg.router.peers[0] == "192.168.42.10:7447");
@@ -258,7 +258,7 @@ TEST_CASE( "config ext: discovery.scope / router.peers" )
 )JSON5";
     }
     yymw::Config c2 = yymw::Config::createDefault();
-    CHECK(yymw::loadConfigFile(path, c2, &err));
+    CHECK(loadRouterConfigFile(path, c2, &err));
     CHECK(c2.discovery.scope == "all");
     std::remove(path.c_str());
 
@@ -268,7 +268,7 @@ TEST_CASE( "config ext: discovery.scope / router.peers" )
         f << "{ \"node\": { \"name\": \"legacy\" } }";
     }
     yymw::Config c3 = yymw::Config::createDefault();
-    CHECK(yymw::loadConfigFile(path, c3, &err));
+    CHECK(loadRouterConfigFile(path, c3, &err));
     CHECK(c3.discovery.scope == "all");
     CHECK(c3.router.peers.empty());
     std::remove(path.c_str());

@@ -9,7 +9,7 @@ set(YYMW_DEMO_LIST
     qos_demo            # QoSConfig 全局默认 + topic 级规则 + 丢帧审计
     shm_demo            # ShmBuffer 零拷贝（Android 堆兜底路径）
     rpc_demo            # RpcServer / RpcClient / RpcResult 错误码
-    config_demo         # Config / load_config_file / Endpoint 全 scheme
+    config_demo         # Config 结构体配置 / Endpoint 全 scheme
     chunked_demo        # 大帧自动拆包 / 组包 + 双端统计
     acl_demo            # AclEngine 白黑名单语义（运行时挂接待接入）
     discovery_demo      # DiscoveryManager beacon 自动发现 + 掉线检测
@@ -22,7 +22,7 @@ set(YYMW_DEMO_LIST
     router_video_demo   # yymw-router 中心节点：单入口扇出 + 迟加入历史回放（DESIGN §18）
     bridge_demo         # 跨子网桥接：Linux router 桥接 Android 与 Windows（pub/sub）
     network_demo        # 链路监控 + 对端上下线事件 + last_error 查询（LINK_MONITOR）
-    inproc_typed_demo   # 同进程 LocalBus typed sub + 跨进程 Remote typed sub（INPROC_TYPED_DESIGN）
+    inproc_typed_demo   # 同进程 LocalBus typed sub + 跨进程 Remote typed sub（进程内类型化总线设计）
     scope_demo)  # 发布范围 PubScope：All/LocalAndHost/LocalOnly/RemoteOnly + fail fast
 
 if(WIN32)

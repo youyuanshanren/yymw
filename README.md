@@ -77,10 +77,13 @@ yymw/
 ├── CMakeLists.txt                # 顶层构建入口；YYMW_TRANSPORT=core 编译期单选
 ├── LICENSE
 ├── docs/
-│   ├── DESIGN.md                 # 自研中间件详细设计：目标/架构/API/传输/SHM/RPC/发现/ACL/坑/类清单/中心 router（§18）/进程内类型化总线（§5.7）
-│   ├── INPROC_TYPED_DESIGN.md    # 进程内类型化消息总线设计与实现落地记录（§14）
-│   ├── IMPLEMENTED_FEATURES.md   # 当前已具备功能清单（含 yymw-router / 固定 relay / 历史回看 / 进程内类型化总线）
-│   └── FEATURES_ROADMAP.md       # 未来规划：OPT-02~05 实施状态（relay/router/历史已落地，选举延后）与里程碑
+│   ├── 设计文档.md               # 自研中间件详细设计：目标/架构/API/传输/SHM/RPC/发现/ACL/坑/类清单/中心 router（§18）/进程内类型化总线（§5.7）
+│   ├── 进程内类型化总线设计.md   # 进程内类型化消息总线设计与实现落地记录（§14）
+│   ├── 已实现功能.md             # 当前已具备功能清单（含 yymw-router / 固定 relay / 历史回看 / 进程内类型化总线 / 日志与版本）
+│   ├── 待实现功能.md             # 未来规划：OPT-02~05 实施状态、注册表故障恢复后续增强与里程碑
+│   ├── 缺陷与问题记录.md         # 已修复/已知缺陷、原因与解决方法、测试排查经验
+│   ├── archive/                  # 待评审方案存档（注册表不可用修复与无注册表互联）
+│   └── doxygen/                  # Doxygen 生成配置
 ├── libyymw/                      # 库本体（源码 + 公开头）
 │   ├── include/
 │   │   ├── yymw/                 # 统一通信层（对外 API，与既有 yymw 头文件兼容）
@@ -94,12 +97,12 @@ yymw/
 │   │   │   ├── backend.h         #   传输插件接口（扩展点，默认后端即 core）
 │   │   │   ├── global_registry.h #   本机全局节点表只读遍历
 │   │   │   ├── chunked.h / chunk_reassembler.h
-│   │   │   └── types.h / platform.h / export.h / config_loader.h
+│   │   │   └── types.h / platform.h / export.h / environment.h
 │   │   └── yyshm/                # 共享内存抽象层：protocol / descriptor / envelope /
 │   │                             # segment / provider / attacher / registry / pool /
 │   │                             # refcount / allocator / fd_channel / event_notifier / cache_ops
 │   └── src/
-│       ├── mw/                   # 应用层实现：middleware / error_code / config_loader / endpoint /
+│       ├── mw/                   # 应用层实现：middleware / error_code / environment / endpoint /
 │       │                         # publisher / subscriber / typed_bus / message / shm_buffer / rpc_*
 │       ├── backend/core/         # 自研后端（主线）
 │       │   ├── core_backend.cpp/.h   #   后端总装：选路、组网、ACL、RPC、统计
@@ -206,7 +209,7 @@ pub->shutdown();
 mw->shutdown();
 ```
 
-从 JSON 文件初始化：`mw->initialize("/etc/yymw/config.json")` 或设置 `cfg.config_file`。`IBackendManager` 仍可从外部注入（`Middleware(std::unique_ptr<IBackendManager>)`），但主线不内置 zenoh / nng 实现。
+库的配置公开 API 只保留结构体方式：构造/修改 `yymw::Config` 后调用 `mw->initialize(cfg)`。JSON 配置文件解析由 `apps/yymw-router` 进程内置的 yypack 解析器独立完成（不进入 `libyymw` 产物与安装头）。环境变量通过 `yymw/environment.h` 的 `environmentVariables()` / `applyEnvironment(cfg, EnvApplyMode::FillMissing)` 统一应用到 `Config`。`IBackendManager` 仍可从外部注入（`Middleware(std::unique_ptr<IBackendManager>)`），但主线不内置 zenoh / nng 实现。
 
 ### 错误处理
 
@@ -255,7 +258,7 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
    先停组件与数据面，再停回调池与发现；`flush(timeout_ms)` 排空可靠队列，`shutdown()` 幂等且 `Middleware` 析构前保留 backend，避免回调访问已销毁对象。
 
 9. **类型化进程内总线与按订阅者分发**
-   `LocalBus` 独立于传输后端，每个 `Middleware` 懒创建一份；默认载荷为 `std::shared_ptr<const T>`，共享对象零拷贝扇出到本进程多个线程订阅者。发布时综合本机类型订阅与后端 `ByteInterest` 选择 `ShmFanout`（同系统 SHM 对端存在时，本进程类型订阅者也拿到指向同一片 SHM 的只读视图）、`LocalShared`（共享智能指针 + 字节侧只编码一次）或 `RemoteOnly`（无本地类型订阅者时直接编码发送）。完整设计与取舍见 `docs/INPROC_TYPED_DESIGN.md`。
+   `LocalBus` 独立于传输后端，每个 `Middleware` 懒创建一份；默认载荷为 `std::shared_ptr<const T>`，共享对象零拷贝扇出到本进程多个线程订阅者。发布时综合本机类型订阅与后端 `ByteInterest` 选择 `ShmFanout`（同系统 SHM 对端存在时，本进程类型订阅者也拿到指向同一片 SHM 的只读视图）、`LocalShared`（共享智能指针 + 字节侧只编码一次）或 `RemoteOnly`（无本地类型订阅者时直接编码发送）。完整设计与取舍见 `docs/进程内类型化总线设计.md`。
 
 ---
 
@@ -297,7 +300,7 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 
 ## 7. 配置速览
 
-内置迷你 JSON 解析器（对象/数组/字符串/数字/布尔/null，支持注释），加载顺序：内置默认 ← 全局文件（`YYMW_CONFIG` / `/etc/yymw/config.json`）← 应用传入 `Config` 的非默认字段。未知字段告警，非法值报错并指出路径。
+`libyymw` 只接受 `yymw::Config` 结构体配置；`yymw-router` 进程使用内置拷贝的 yypack JSON 宏解析配置文件（支持 `//`、`/* */` 注释，缺失字段保留预置值，未知键忽略，非法枚举保留原值，段/字段级错误告警并隔离）。运行时环境变量统一入口为 `yymw/environment.h`（6 个库变量：`YYMW_LOG`、`YYMW_HOST_ID`、`YYMW_REGISTRY_DIR`、`YYMW_IPC_DIR`、`YYMW_ENABLE_QNX_TYPED_MEM`、`YYMW_QNX_TYPED_MEM_PATH`），默认 `FillMissing` 优先级：C++/JSON 显式值 > 环境变量 > 编译默认/OS 探测。
 
 ```jsonc
 {
@@ -371,10 +374,12 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/DESIGN.md`](docs/DESIGN.md) | 设计基线与强约束：目标/非目标、总体架构、公开头文件、pub-sub、传输、SHM、RPC、发现、PAL、全局配置、ACL、坑位清单、类清单 、测试计划、里程碑、中心路由节点 yymw-router（§18）、进程内类型化总线（§5.7） |
-| [`docs/INPROC_TYPED_DESIGN.md`](docs/INPROC_TYPED_DESIGN.md) | 进程内类型化消息总线设计：LocalBus / TypedPublisher / Codec / ShmFanout / 接口与实现落地记录（§14） |
-| [`docs/IMPLEMENTED_FEATURES.md`](docs/IMPLEMENTED_FEATURES.md) | 当前已具备功能清单（含 yymw-router / 固定 relay 单入口扇出 / HistoryStore 历史回看 / 进程内类型化总线） |
-| [`docs/FEATURES_ROADMAP.md`](docs/FEATURES_ROADMAP.md) | OPT-02~05 规划与实施状态：零配置建连 / relay 聚合与扇出 / 中心 router daemon 已落地；自动选举（OPT-04）降级为无专用 router 形态的补充项 |
+| [`docs/设计文档.md`](docs/设计文档.md) | 设计基线与强约束：目标/非目标、总体架构、公开头文件、pub-sub、传输、SHM、RPC、发现、PAL、全局配置、ACL、坑位清单、类清单、测试计划、里程碑、中心路由节点 yymw-router（§18）、进程内类型化总线（§5.7）、日志与版本 API（§4.7） |
+| [`docs/进程内类型化总线设计.md`](docs/进程内类型化总线设计.md) | 进程内类型化消息总线设计：LocalBus / TypedPublisher / Codec / ShmFanout / 接口与实现落地记录（§14） |
+| [`docs/已实现功能.md`](docs/已实现功能.md) | 当前已具备功能清单（含 yymw-router / 固定 relay 单入口扇出 / HistoryStore 历史回看 / 进程内类型化总线 / 发布范围 PubScope / 统一日志与版本 API） |
+| [`docs/待实现功能.md`](docs/待实现功能.md) | 后续规划：OPT-02~05 实施状态、独立功能规划、注册表故障恢复后续增强与风险清单 |
+| [`docs/缺陷与问题记录.md`](docs/缺陷与问题记录.md) | 缺陷与问题留痕：现象、原因、解决方法，已知未修复问题及测试排查经验 |
+| [`docs/archive/`](docs/archive/) | 尚未批准实施的待评审方案存档（注册表不可用修复与无注册表互联） |
 | [`scripts/pkg/USAGE.md`](scripts/pkg/USAGE.md) | `scripts/package.sh` 产出的 `dist/yymw` 集成包使用指南（头文件、静态/动态库、`find_package(yymw)`） |
 
 ---
@@ -510,7 +515,7 @@ Android 需 `ANDROID_NDK`，QNX 需 `HQX_TOOLCHAIN_PATH`；Android 上 `ctest` �
 
 ## 11. 已知边界与后续
 
-- **未实现**：WebSocket 传输（配置字段保留）、转发者自动选举与故障切换（OPT-04，有固定 router 形态后按需）、磁盘持久化历史后端（`IHistoryBackend` 预留）。已实现：relay 聚合订阅 / 单 TCP 入口扇出、中心 `yymw-router` daemon、内存历史回看查询（`docs/DESIGN.md` §18、`docs/FEATURES_ROADMAP.md`）；进程内类型化总线 Phase 1 + Phase 2 核心（`docs/INPROC_TYPED_DESIGN.md` §14，`publishErased/subscribeErased`、`DeliveryPlan` 缓存、`Frame<T>` 零分配句柄、§13 auth key 延后）。
+- **未实现**：WebSocket 传输（配置字段保留）、转发者自动选举与故障切换（OPT-04，有固定 router 形态后按需）、磁盘持久化历史后端（`IHistoryBackend` 预留）。已实现：relay 聚合订阅 / 单 TCP 入口扇出、中心 `yymw-router` daemon、内存历史回看查询（`docs/设计文档.md` §18、`docs/待实现功能.md`）；进程内类型化总线 Phase 1 + Phase 2 核心（`docs/进程内类型化总线设计.md` §14，`publishErased/subscribeErased`、`DeliveryPlan` 缓存、`Frame<T>` 零分配句柄、§13 auth key 延后）。
 - **不承诺**：跨互联网 NAT 穿透、TLS/加密、磁盘持久化、exactly-once；可靠语义为“连接内可靠 + 接收端去重”。
 - **平台**：QNX 实机待验证；Windows 已完整实现 SHM 数据面与全局注册表（CreateFileMappingA，跨进程按名 attach，Win10 31/31 全通过）；Android 上 SHM 与注册表按 `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` 开关编译。
 - **并发测试**：涉及同机注册表的用例必须隔离 `segment_name` 与 topic 前缀，并显式关闭 `registry.auto_connect`。

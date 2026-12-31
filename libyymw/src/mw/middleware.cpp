@@ -20,7 +20,6 @@
 #include <vector>
 
 #include "yymw/backend.h"
-#include "yymw/config_loader.h"
 #include "yymw/publisher.h"
 #include "yymw/rpc_client.h"
 #include "yymw/rpc_server.h"
@@ -105,18 +104,6 @@ bool Middleware::initialize( const Config& config )
         stale_bus->close();
     }
     return ok;
-}
-
-bool Middleware::initialize( const std::string& config_file )
-{
-    Config config = Config::createDefault();
-    std::string err;
-    if ( !loadConfigFile( config_file, config, &err ) )
-    {
-        return false;
-    }
-    config.config_file = config_file;
-    return initialize( config );
 }
 
 void Middleware::shutdown()

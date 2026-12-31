@@ -15,7 +15,7 @@
  *          与 yynet 版的差异：设备间直连场景外网探测易误报（有 IP 无网关
  *          时链路完全可用），故默认 ProbeMode::None 只做链路级判定，需要
  *          Online/Site 语义的应用显式开启 Internet 探测。
- *          中间件内部用法见 DESIGN LINK_MONITOR_RECONNECT_DESIGN.md §4.2。
+ *          中间件内部用法见 `network_information.cpp` 探测链说明。
  ************************************************************************/
 
 #pragma once

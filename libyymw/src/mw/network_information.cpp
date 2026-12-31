@@ -9,7 +9,7 @@
  * @date    2026-12-07
  * **********************************************************************
  * @remarks
- *          探测链（DESIGN LINK_MONITOR_RECONNECT_DESIGN.md §4.2）：
+ *          探测链：
  *            getifaddrs 聚合 IFF_UP/IFF_RUNNING -> 活动网卡 IPv4 地址
  *            -> 默认路由（/proc/net/route）-> 外网 TCP 探测（仅 Internet 模式）
  *          仅 Reachability 变化时回调；探测在内部工作线程执行。

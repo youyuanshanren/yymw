@@ -401,6 +401,15 @@ int ipcBind( const std::string& path );
 int ipcBindAuto( std::string& actual_path );
 
 /************************************************************************
+ * @brief   设置 UDS 绑定目录覆盖（来自 Config.net.ipc_dir）
+ * @param   dir 目录；空表示回退 YYMW_IPC_DIR/平台默认
+ * **********************************************************************
+ * @remarks
+ * 仅 QNX/其它文件路径平台生效；Linux/Android 抽象命名空间套接字忽略目录。
+ ************************************************************************/
+void setIpcDir( const std::string& dir );
+
+/************************************************************************
  * @brief   向指定端点发送一个数据报
  * @param   fd socket fd
  * @param   path 目标端点（语义同 ipcBind 的 path）

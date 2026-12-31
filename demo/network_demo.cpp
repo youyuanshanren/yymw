@@ -1,4 +1,4 @@
-// 网络链路监控 + 对端事件 demo（LINK_MONITOR_RECONNECT_DESIGN §4.2/§4.4）：
+// 网络链路监控 + 对端事件 demo：
 //   - NetworkInformation 周期打印链路状态变化（可拔插网线观察 Disconnected/Local 切换）；
 //   - set_peer_event_callback 打印对端上/下线（拔线 → link_down/3009，
 //     对端静默 → keepalive_timeout/3010，进程退出 → bye/disconnect）；

@@ -76,10 +76,13 @@ yymw/
 ├── CMakeLists.txt                # Top-level build entry; YYMW_TRANSPORT=core compile-time single choice
 ├── LICENSE
 ├── docs/
-│   ├── DESIGN.md                 # Middleware design: goals/architecture/API/transport/SHM/RPC/discovery/ACL/pitfalls/class list/central router (§18)/in-process typed bus (§5.7)
-│   ├── INPROC_TYPED_DESIGN.md    # In-process typed message bus design and implementation record (§14)
-│   ├── IMPLEMENTED_FEATURES.md   # Implemented feature list (incl. yymw-router / fixed relay / history replay / in-process typed bus)
-│   └── FEATURES_ROADMAP.md       # Future roadmap: OPT-02~05 status (relay/router/history landed, election deferred) and milestones
+│   ├── 设计文档.md               # Middleware design: goals/architecture/API/transport/SHM/RPC/discovery/ACL/pitfalls/class list/central router (§18)/in-process typed bus (§5.7)/logging & version API (§4.7)
+│   ├── 进程内类型化总线设计.md   # In-process typed message bus design and implementation record (§14)
+│   ├── 已实现功能.md             # Implemented feature list (incl. yymw-router / fixed relay / history replay / in-process typed bus / PubScope / logging & version)
+│   ├── 待实现功能.md             # Future roadmap: OPT-02~05 status, registry follow-ups and milestones
+│   ├── 缺陷与问题记录.md         # Bug/defect log: symptoms, causes, fixes, known issues and troubleshooting notes
+│   ├── archive/                  # Pending review proposals (registry-unavailable fix)
+│   └── doxygen/                  # Doxygen configuration
 ├── libyymw/                      # Library core (source + public headers)
 │   ├── include/
 │   │   ├── yymw/                 # Unified communication layer (public API, compatible with existing yymw headers)
@@ -93,12 +96,12 @@ yymw/
 │   │   │   ├── backend.h         #   Transport plugin interface (extension point, default backend is core)
 │   │   │   ├── global_registry.h #   Local global node table read-only traversal
 │   │   │   ├── chunked.h / chunk_reassembler.h
-│   │   │   └── types.h / platform.h / export.h / config_loader.h
+│   │   │   └── types.h / platform.h / export.h / environment.h
 │   │   └── yyshm/                # Shared memory abstraction layer: protocol / descriptor / envelope /
 │   │                             # segment / provider / attacher / registry / pool /
 │   │                             # refcount / allocator / fd_channel / event_notifier / cache_ops
 │   └── src/
-│       ├── mw/                   # Application layer implementation: middleware / error_code / config_loader / endpoint /
+│       ├── mw/                   # Application layer implementation: middleware / error_code / environment / endpoint /
 │       │                         # publisher / subscriber / typed_bus / message / shm_buffer / rpc_*
 │       ├── backend/core/         # Self-developed backend (mainline)
 │       │   ├── core_backend.cpp/.h   #   Backend assembly: routing, networking, ACL, RPC, stats
@@ -197,7 +200,7 @@ pub->shutdown();
 mw->shutdown();
 ```
 
-Initialize from JSON file: `mw->initialize("/etc/yymw/config.json")` or set `cfg.config_file`. `IBackendManager` can still be injected externally (`Middleware(std::unique_ptr<IBackendManager>)`), but the mainline does not bundle zenoh / nng implementations.
+The library's public configuration API is struct-only: construct/modify `yymw::Config` and call `mw->initialize(cfg)`. JSON config file parsing is owned by the `apps/yymw-router` process via its bundled yypack parser (never enters `libyymw` artifacts or installed headers). Environment variables are applied uniformly through `yymw/environment.h` (`environmentVariables()` / `applyEnvironment(cfg, EnvApplyMode::FillMissing)`). `IBackendManager` can still be injected externally (`Middleware(std::unique_ptr<IBackendManager>)`), but the mainline does not bundle zenoh / nng implementations.
 
 ### Error Handling
 
@@ -231,7 +234,7 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 8. **Ordered shutdown**
    Stop components and data plane first, then callback pool and discovery; `flush(timeout_ms)` drains reliable queue, `shutdown()` is idempotent and `Middleware` destructor retains backend before destruction, avoiding callbacks accessing destroyed objects.
 9. **Typed in-process bus and per-subscriber delivery plan**
-   `LocalBus` is independent of transport backends and lazily created per `Middleware`. Payloads default to `std::shared_ptr<const T>`, zero-copy fanned out to multiple local thread subscribers. On publish it combines local typed subscriber counts with backend `ByteInterest` to select `ShmFanout` (when same-system SHM peers exist, local typed subscribers also receive a zero-copy view into the same SHM payload), `LocalShared` (shared smart pointer + single encode on byte side), or `RemoteOnly` (no local typed subscribers: encode once and send). See `docs/INPROC_TYPED_DESIGN.md` for details and trade-offs.
+   `LocalBus` is independent of transport backends and lazily created per `Middleware`. Payloads default to `std::shared_ptr<const T>`, zero-copy fanned out to multiple local thread subscribers. On publish it combines local typed subscriber counts with backend `ByteInterest` to select `ShmFanout` (when same-system SHM peers exist, local typed subscribers also receive a zero-copy view into the same SHM payload), `LocalShared` (shared smart pointer + single encode on byte side), or `RemoteOnly` (no local typed subscribers: encode once and send). See `docs/进程内类型化总线设计.md` for details and trade-offs.
 
 ---
 
@@ -273,7 +276,7 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 
 ## 7. Config Quick Reference
 
-Built-in mini JSON parser (object/array/string/number/bool/null, supports comments), load order: built-in defaults ← global file (`YYMW_CONFIG` / `/etc/yymw/config.json`) ← non-default fields from application-passed `Config`. Unknown fields warn, illegal values error and point to path.
+`libyymw` accepts `yymw::Config` structs only; the `yymw-router` process parses config files with its bundled yypack JSON macros (supports `//` and `/* */` comments, missing fields keep preset values, unknown keys ignored, invalid enums keep previous values, section/field errors warn and are isolated). Runtime environment variables share one entry point in `yymw/environment.h` (6 library variables: `YYMW_LOG`, `YYMW_HOST_ID`, `YYMW_REGISTRY_DIR`, `YYMW_IPC_DIR`, `YYMW_ENABLE_QNX_TYPED_MEM`, `YYMW_QNX_TYPED_MEM_PATH`); default `FillMissing` precedence: explicit C++/JSON value > env var > compiled default/OS probe.
 
 ```jsonc
 {
@@ -347,10 +350,12 @@ Endpoint format: `tcp/192.168.42.1:7447`, `udp/...`, `mcast/239.255.0.1:7400@if=
 
 | Document                                                                    | Content                                                                                                                                                                                                        |
 | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`docs/DESIGN.md`](docs/DESIGN.md)                                         | Design baseline and hard constraints: goals/non-goals, overall architecture, public headers, pub-sub, transport, SHM, RPC, discovery, PAL, global config, ACL, pitfall list, class list, test plan, milestones, central router yymw-router (§18), in-process typed bus (§5.7) |
-| [`docs/INPROC_TYPED_DESIGN.md`](docs/INPROC_TYPED_DESIGN.md)               | In-process typed message bus design: LocalBus / TypedPublisher / Codec / ShmFanout / APIs and implementation record (§14) |
-| [`docs/IMPLEMENTED_FEATURES.md`](docs/IMPLEMENTED_FEATURES.md)             | Currently implemented feature list (incl. yymw-router / fixed relay single-entry fanout / HistoryStore history replay / in-process typed bus) |
-| [`docs/FEATURES_ROADMAP.md`](docs/FEATURES_ROADMAP.md)                     | OPT-02~05 roadmap and status: zero-config connect / relay aggregation & fanout / central router daemon landed; auto-election (OPT-04) downgraded to a supplement for the no-dedicated-router form |
+| [`docs/设计文档.md`](docs/设计文档.md)                                     | Design baseline and hard constraints: goals/non-goals, overall architecture, public headers, pub-sub, transport, SHM, RPC, discovery, PAL, global config, ACL, pitfall list, class list, test plan, milestones, central router yymw-router (§18), in-process typed bus (§5.7), logging & version API (§4.7) |
+| [`docs/进程内类型化总线设计.md`](docs/进程内类型化总线设计.md)             | In-process typed message bus design: LocalBus / TypedPublisher / Codec / ShmFanout / APIs and implementation record (§14) |
+| [`docs/已实现功能.md`](docs/已实现功能.md)                                 | Currently implemented feature list (incl. yymw-router / fixed relay single-entry fanout / HistoryStore history replay / in-process typed bus / PubScope / logging & version API) |
+| [`docs/待实现功能.md`](docs/待实现功能.md)                                 | Future roadmap: OPT-02~05 status, standalone feature plans, registry follow-ups and risks |
+| [`docs/缺陷与问题记录.md`](docs/缺陷与问题记录.md)                         | Bug/defect log: symptoms, causes, fixes, known unresolved issues and troubleshooting notes |
+| [`docs/archive/`](docs/archive/)                                           | Archived pending-review proposals (registry-unavailable fix & registryless interconnect) |
 | [`scripts/pkg/USAGE.md`](scripts/pkg/USAGE.md)                             | `scripts/package.sh` produced `dist/yymw` integration package usage guide (headers, static/dynamic libs, `find_package(yymw)`)                                                                           |
 
 ---
@@ -470,7 +475,7 @@ Environment: Linux x86_64 / GCC 13 / CMake 3.20+; Android arm64-v8a (NDK r27d, d
 
 ## 11. Known Boundaries and Follow-ups
 
-- **Not implemented**: WebSocket transport (config field retained), forwarder auto-election and failover (OPT-04, on-demand once fixed router form exists), disk-persistent history backend (`IHistoryBackend` reserved). Landed: relay aggregation subscription / single TCP entry fanout, central `yymw-router` daemon, in-memory history replay query (`docs/DESIGN.md` §18, `docs/FEATURES_ROADMAP.md`); in-process typed bus Phase 1 + Phase 2 core (`docs/INPROC_TYPED_DESIGN.md` §14; `publishErased/subscribeErased`, `DeliveryPlan` cache, `Frame<T>` zero-allocation handles, §13 auth key deferred).
+- **Not implemented**: WebSocket transport (config field retained), forwarder auto-election and failover (OPT-04, on-demand once fixed router form exists), disk-persistent history backend (`IHistoryBackend` reserved). Landed: relay aggregation subscription / single TCP entry fanout, central `yymw-router` daemon, in-memory history replay query (`docs/设计文档.md` §18, `docs/待实现功能.md`); in-process typed bus Phase 1 + Phase 2 core (`docs/进程内类型化总线设计.md` §14; `publishErased/subscribeErased`, `DeliveryPlan` cache, `Frame<T>` zero-allocation handles, §13 auth key deferred).
 - **Not promised**: cross-internet NAT traversal, TLS/encryption, disk persistence, exactly-once; reliable semantics is "connection-internal reliable + receiver dedup".
 - **Platforms**: QNX real machine pending verification; Windows SHM data plane and global registry fully ported (CreateFileMappingA, cross-process attach by name, Win10 31/31 all pass); Android SHM and registry compiled per `YYMW_SHM_ASHMEM` / `YYMW_SHM_FD_CHANNEL` switches.
 - **Concurrency tests**: cases involving same-machine registry must isolate `segment_name` and topic prefix, and explicitly disable `registry.auto_connect`.

@@ -2,7 +2,7 @@
  * @copyright Copyright (c) 2026
  *            All rights reserved.
  * **********************************************************************
- * @brief   类型化发布者与 Codec 定制点（INPROC_TYPED_DESIGN）
+ * @brief   类型化发布者与 Codec 定制点（进程内类型化总线设计）
  * @file    typed_publisher.h
  * @author  yongliang.wang (youyuanshanren@163.com)
  * @version 0.0.1

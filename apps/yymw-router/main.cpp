@@ -33,6 +33,9 @@
  *   yymw-router --nodes  [--config router.json]
  *   yymw-router --topics [--config router.json]
  *   yymw-router --backlog [topic] [--config router.json]
+ *   yymw-router -v | --version                        # 版本/commit/编译时间
+ *   yymw-router -a | --about                          # 进程与库信息
+ *   yymw-router -h | --help                           # 帮助
  ************************************************************************/
 
 #include <atomic>
@@ -41,11 +44,14 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <vector>
 
+#include "router_config.h"
 #include "yymw/config.h"
-#include "yymw/config_loader.h"
+#include "yymw/environment.h"
 #include "yymw/middleware.h"
 #include "yymw/rpc_client.h"
+#include "yymw/version.h"
 
 namespace {
 
@@ -69,6 +75,9 @@ struct Options
         Once,    ///< daemon 前台（语义同 Daemon，供调试/脚本）
     } mode = Mode::Daemon;
     std::string backlog_topic;  // Backlog 模式可选过滤
+    bool show_help    = false;
+    bool show_version = false;
+    bool show_about   = false;
 };
 
 void usage()
@@ -76,7 +85,51 @@ void usage()
     std::printf(
         "usage: yymw-router --config <json> [--once]\n"
         "       yymw-router (--stats|--nodes|--topics) [--config <json>]\n"
-        "       yymw-router --backlog [topic] [--config <json>]\n" );
+        "       yymw-router --backlog [topic] [--config <json>]\n"
+        "       yymw-router -v | --version\n"
+        "       yymw-router -a | --about\n"
+        "       yymw-router -h | --help\n"
+        "\n"
+        "options:\n"
+        "  --config <json>   配置文件路径（默认 router.json）\n"
+        "  --once            daemon 前台单实例调试\n"
+        "  --stats           查询运行中 router 的 GetStats\n"
+        "  --nodes           查询运行中 router 的节点列表\n"
+        "  --topics          查询运行中 router 的主题列表\n"
+        "  --backlog [topic] 查询历史回看队列\n"
+        "  -v, --version     打印版本号、git commit、编译时间\n"
+        "  -a, --about       打印进程/库/配置体系说明\n"
+        "  -h, --help        打印本帮助\n" );
+}
+
+void printVersion()
+{
+    std::printf( "yymw-router %s\n"
+                 "git commit: %s\n"
+                 "build time: %s\n",
+                 yymw::version(),
+                 yymw::gitCommit(),
+                 yymw::buildTimestamp() );
+}
+
+void printAbout()
+{
+    std::printf(
+        "yymw-router — yymw 中心路由节点进程（DESIGN §18）\n"
+        "version: %s\n"
+        "git commit: %s\n"
+        "build time: %s\n"
+        "library: %s\n"
+        "capabilities: fixed relay / history replay / control-plane RPC\n"
+        "config: libyymw struct Config + router yypack JSON parser + "
+        "environment.h\n"
+        "usage: yymw-router --config <json> [--once]\n"
+        "       yymw-router (--stats|--nodes|--topics|--backlog [topic]) "
+        "[--config <json>]\n",
+        yymw::version(),
+        yymw::gitCommit(),
+        yymw::buildTimestamp(),
+        yymw::buildString() );
 }
 
 bool parseArgs( int argc, char** argv, Options* opt )
@@ -115,8 +168,18 @@ bool parseArgs( int argc, char** argv, Options* opt )
         }
         else if ( a == "--help" || a == "-h" )
         {
-            usage();
-            return false;
+            opt->show_help = true;
+            return true;
+        }
+        else if ( a == "--version" || a == "-v" )
+        {
+            opt->show_version = true;
+            return true;
+        }
+        else if ( a == "--about" || a == "-a" )
+        {
+            opt->show_about = true;
+            return true;
         }
         else
         {
@@ -135,12 +198,18 @@ int runDaemon( const Options& opt )
 {
     yymw::Config cfg;
     std::string err;
-    if ( !yymw::loadConfigFile( opt.config_file, cfg, &err ) )
+    if ( !loadRouterConfigFile( opt.config_file, cfg, &err ) )
     {
         std::fprintf( stderr,
                       "yymw-router: config '%s' not loaded (%s); using defaults\n",
                       opt.config_file.c_str(),
                       err.c_str() );
+    }
+    std::vector<std::string> env_warnings;
+    yymw::applyEnvironment( cfg, yymw::EnvApplyMode::FillMissing, &env_warnings );
+    for ( const auto& w : env_warnings )
+    {
+        std::fprintf( stderr, "yymw-router: env warning: %s\n", w.c_str() );
     }
     // 进程身份：存在即 router（配置无法关闭；其余能力见下方配置项）
     cfg.node_role.router = true;
@@ -212,11 +281,13 @@ int runQuery( const Options& opt )
 
     yymw::Config cfg;
     std::string err;
-    if ( !yymw::loadConfigFile( opt.config_file, cfg, &err ) )
+    if ( !loadRouterConfigFile( opt.config_file, cfg, &err ) )
     {
         // 查询模式允许无配置文件（仅借 discovery 参数）
         cfg = yymw::Config::createDefault();
     }
+    std::vector<std::string> env_warnings;
+    yymw::applyEnvironment( cfg, yymw::EnvApplyMode::FillMissing, &env_warnings );
     cfg.node_name        = "yymw-router-ctl";
     cfg.node_role.router = false;
     cfg.router.enabled   = false;
@@ -263,6 +334,21 @@ int main( int argc, char** argv )
     if ( !parseArgs( argc, argv, &opt ) )
     {
         return 2;
+    }
+    if ( opt.show_help )
+    {
+        usage();
+        return 0;
+    }
+    if ( opt.show_version )
+    {
+        printVersion();
+        return 0;
+    }
+    if ( opt.show_about )
+    {
+        printAbout();
+        return 0;
     }
     switch ( opt.mode )
     {

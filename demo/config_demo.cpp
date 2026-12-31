@@ -1,14 +1,12 @@
 // =============================================================================
-// config_demo — Config / ConfigLoader（load_config_file）/ Endpoint（DESIGN §3.3
-// / §11）：JSON 文件加载与默认值合并、端点全 scheme 解析与回写。
+// config_demo — Config 结构体配置 / Endpoint（DESIGN §3.3 / §11）：
+// 结构体字段设置与初始化、端点全 scheme 解析与回写。
 // =============================================================================
 #include <cstdio>
-#include <fstream>
 #include <memory>
 #include <string>
 
 #include "yymw/config.h"
-#include "yymw/config_loader.h"
 #include "yymw/endpoint.h"
 #include "yymw/middleware.h"
 
@@ -20,39 +18,31 @@
         }                                                                                 \
     } while (0)
 
-static const char* kJson = R"({
-  // yymw demo 配置（支持 // 注释）
-  "node": { "uuid": "demo-node-1", "reliability": "best_effort" },
-  "transport": {
-    "listen_endpoint": "tcp/0.0.0.0:17604",
-    "connect_retry_ms": 1234
-  },
-  "chunked": { "enabled": true, "threshold": 1024, "chunk_size": 800 },
-  "discovery": { "enabled": false, "beacon_ms": 200, "lease_ms": 900 }
-})";
-
 int main()
 {
-    // ---- Config::createDefault + load_config_file 合并 ----
+    // ---- Config 结构体配置：直接设置字段 ----
     yymw::Config cfg = yymw::Config::createDefault();
-    cfg.node_name = "preset-name";  // 文件未覆盖的字段保留默认
+    cfg.node_name        = "preset-name";
+    cfg.uuid             = "demo-node-1";
+    cfg.reliability      = yymw::Reliability::BestEffort;
+    cfg.listen_endpoint  = "tcp/0.0.0.0:17604";
+    cfg.connect_retry_ms = 1234;
+    cfg.chunked.enabled    = true;
+    cfg.chunked.threshold  = 1024;
+    cfg.chunked.chunk_size = 800;
+    cfg.discovery.enabled   = false;
+    cfg.discovery.beacon_ms = 200;
+    cfg.discovery.lease_ms  = 900;
 
-    const char* path = "yymw_config_demo.json";
-    {
-        std::ofstream f(path);
-        f << kJson;
-    }
-    std::string err;
-    CHECK(loadConfigFile(path, cfg, &err));
     CHECK(cfg.uuid == "demo-node-1");
-    CHECK(cfg.node_name == "preset-name");                    // 未覆盖字段保留
-    CHECK(cfg.reliability == yymw::Reliability::BestEffort);  // 字符串→枚举
+    CHECK(cfg.node_name == "preset-name");
+    CHECK(cfg.reliability == yymw::Reliability::BestEffort);
     CHECK(cfg.listen_endpoint == "tcp/0.0.0.0:17604");
     CHECK(cfg.connect_retry_ms == 1234);
     CHECK(cfg.chunked.enabled && cfg.chunked.threshold == 1024 && cfg.chunked.chunk_size == 800);
     CHECK(!cfg.discovery.enabled && cfg.discovery.beacon_ms == 200);
 
-    // ---- 用加载的配置真实初始化（JSON 驱动建监听）----
+    // ---- 用结构体配置真实初始化（驱动建监听）----
     auto mw = std::make_unique<yymw::Middleware>();
     CHECK(mw->initialize(cfg));
     auto st = mw->stats();
@@ -94,7 +84,6 @@ int main()
         CHECK(!e.ok() && e.kind == yymw::TransportKind::Unknown);
     }
 
-    std::remove(path);
     std::printf("config_demo: PASS\n");
     return 0;
 }

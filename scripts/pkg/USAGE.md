@@ -39,11 +39,11 @@ int main() {
 }
 ```
 
-更完整的示例见源仓库 `examples/`（`comm_demo`、`net_pubsub_demo`、`big_frame_demo`、`fanout_demo`、`acl_demo`、`rpc_demo` 等）及 `docs/DESIGN.md`。
+更完整的示例见源仓库 `examples/`（`comm_demo`、`net_pubsub_demo`、`big_frame_demo`、`fanout_demo`、`acl_demo`、`rpc_demo` 等）及 `docs/设计文档.md`。
 
 ## 3. 进程内类型化消息总线（inproc）
 
-> 适用：同进程多线程组件间零拷贝传递共享对象（`std::shared_ptr<const T>`）；需要时自动与同系统 SHM / 跨进程 / 跨设备订阅者共享同一份数据。详细设计与取舍见 `docs/INPROC_TYPED_DESIGN.md`，配置见 `Config::inproc` / JSON `inproc` 段。
+> 适用：同进程多线程组件间零拷贝传递共享对象（`std::shared_ptr<const T>`）；需要时自动与同系统 SHM / 跨进程 / 跨设备订阅者共享同一份数据。详细设计与取舍见 `docs/进程内类型化总线设计.md`，配置见 `Config::inproc` / JSON `inproc` 段。
 
 ### 3.1 纯本地：共享智能指针零拷贝扇出
 
@@ -176,7 +176,10 @@ auto remoteSub = mw.subscribe<Detection, DetectionCodec>(
 | `listen_endpoint` / `connect_endpoint` | TCP 监听 / 主动连接端点，如 `tcp/0.0.0.0:7447` |
 | `net.interfaces` | 参与收发、组播的网卡 IP 列表；多网卡时显式指定 |
 | `net.ipc_mode` | 同机数据通道模式：`"uds"`（默认，同机进程间数据帧走 Unix domain socket，控制面仍走 TCP）/ `"tcp"` 或 `"off"`（关闭 UDS，同机走 TCP 回环）。仅自研 backend 生效，zenoh 后端忽略 |
-| `net.ipc_path` | UDS 绑定路径；空 = 自动生成（目录优先级：`YYMW_IPC_DIR` 环境变量 → Android 抽象命名空间套接字 → 桌面 `/tmp`）。以 `@` 开头 = Linux 抽象套接字（无文件系统权限问题，Android 跨 uid 场景推荐） |
+| `net.ipc_dir` | UDS 绑定目录（仅 QNX/文件路径平台生效）；优先级：显式 `net.ipc_path` > `net.ipc_dir` > `YYMW_IPC_DIR` > 平台默认 |
+| `net.ipc_path` | UDS 绑定路径；空 = 自动生成（Linux/Android 抽象命名空间套接字忽略目录；QNX 目录优先级：`net.ipc_dir` → `YYMW_IPC_DIR` → `/tmp`）。以 `@` 开头 = Linux 抽象套接字（无文件系统权限问题，Android 跨 uid 场景推荐） |
+| `log.level` | 日志级别（对应 `YYMW_LOG`；JSON 支持 `none/fatal/critical/error/warning/notice/info/debug/trace`） |
+| `shm.qnx_typed_memory` | QNX typed memory 配置：`enabled` / `device_path`（对应 `YYMW_ENABLE_QNX_TYPED_MEM` / `YYMW_QNX_TYPED_MEM_PATH`） |
 | `net.ipc_rcvbuf_bytes` | UDS 接收缓冲字节数（`SO_RCVBUF`，默认 4MB，`0` = 系统默认）。大帧高吞吐场景建议调大；内核实际值受 `net.core.rmem_max` 截顶 |
 | `net.ipc_sndbuf_bytes` | UDS 发送缓冲字节数（`SO_SNDBUF`，默认 4MB，`0` = 系统默认）。内核实际值受 `net.core.wmem_max` 截顶 |
 | `registry.auto_connect` | 零配置同机 topic 自动建连（默认开）：节点把 pub/sub 主题写入本机全局注册表，周期扫描匹配（订阅 pattern × 对端 pub、本机 pub × 对端 sub）后自动直连 `127.0.0.1:ctrl_port`；**同机任何节点崩溃重启，经注册表新槽自动重建连接，无需配置对端 IP、无需 discovery**。未配置任何监听端点时节点会自动监听临时端口。设 `false` 关闭 |
@@ -194,6 +197,8 @@ auto remoteSub = mw.subscribe<Detection, DetectionCodec>(
 断线重连：静态连接目标（`connect_endpoint`、定向订阅端点）为持久重连目标——对端崩溃/重启后自动带退避重拨（200ms→2s 封顶，不设上限直至 shutdown），重连后订阅关系与 RPC 服务自动重放恢复，无需应用干预；开启 discovery 时对端重启后还会经重新发现兜底。断连窗口内的消息不缓存补发（丢帧计入 `stats().net_dropped`）。
 
 发布早于订阅端点传播时，第一批消息可能丢失（订阅注册竞态），业务侧需按 DESIGN §13.3 处理。
+
+环境变量：`libyymw` 只提供结构体配置 API（`Config` + `initialize(const Config&)`），不包含 JSON 解析器；如需统一应用环境变量，调用 `yymw/environment.h` 的 `applyEnvironment(cfg, yymw::EnvApplyMode::FillMissing)`。权威变量清单（6 个）见 `environmentVariables()`：`YYMW_LOG`、`YYMW_HOST_ID`、`YYMW_REGISTRY_DIR`、`YYMW_IPC_DIR`、`YYMW_ENABLE_QNX_TYPED_MEM`、`YYMW_QNX_TYPED_MEM_PATH`。`yymw-router` 进程自带 yypack 配置解析（仅进程内使用，不进入本集成包头文件）。
 
 ## 5. 预编译包目录结构
 

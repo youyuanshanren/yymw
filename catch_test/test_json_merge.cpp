@@ -1,13 +1,13 @@
-// MiniJson 配置合并单测（DESIGN §11）：JSON5 注释、分组优先、部分字段覆盖、
-// 未出现字段保留原值。使用内置 load_config_file（零第三方依赖）。
+// 配置合并单测（DESIGN §11）：JSON5 注释、分组优先、部分字段覆盖、
+// 未出现字段保留原值。由 router 配置解析器验证。
 #include <fstream>
 #include <string>
 #include <unistd.h>
 
 #include "catch.hpp"
 
+#include "router_config.h"
 #include "yymw/config.h"
-#include "yymw/config_loader.h"
 
 TEST_CASE( "json merge: JSON5 comments + partial field override" )
 {
@@ -45,7 +45,7 @@ TEST_CASE( "json merge: JSON5 comments + partial field override" )
     yymw::Config cfg = yymw::Config::createDefault();
     cfg.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     std::string err;
-    CHECK( yymw::loadConfigFile( path, cfg, &err ) );
+    CHECK( loadRouterConfigFile( path, cfg, &err ) );
 
     CHECK( cfg.uuid == "node-abc" );
     CHECK( cfg.reliability == yymw::Reliability::BestEffort );
@@ -66,7 +66,7 @@ TEST_CASE( "json merge: JSON5 comments + partial field override" )
     // 文件不存在应失败
     yymw::Config c2 = yymw::Config::createDefault();
     c2.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
-    CHECK( !yymw::loadConfigFile( "/tmp/definitely_missing_yymw_cfg.json", c2, &err ) );
+    CHECK( !loadRouterConfigFile( "/tmp/definitely_missing_yymw_cfg.json", c2, &err ) );
 
     // 空对象不应破坏基线（保留传入值）
     {
@@ -76,7 +76,7 @@ TEST_CASE( "json merge: JSON5 comments + partial field override" )
     yymw::Config c3 = yymw::Config::createDefault();
     c3.registry.auto_connect = false;  // 并行用例隔离：关闭同机自动建连
     c3.uuid = "keep-me";
-    CHECK( yymw::loadConfigFile( path, c3, &err ) );
+    CHECK( loadRouterConfigFile( path, c3, &err ) );
     CHECK( c3.uuid == "keep-me" );
 
     std::remove( path.c_str() );

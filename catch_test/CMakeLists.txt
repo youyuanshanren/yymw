@@ -39,6 +39,8 @@ set(YYMW_TEST_LIST
     test_frame_codec
     test_timer_heap
     test_endpoint
+    test_environment
+    test_router_config
     test_json_merge
     test_pubsub_tcp_e2e
     test_acl
@@ -92,6 +94,15 @@ foreach(test_name ${YYMW_TEST_LIST})
     # 复用 CatchPch 生成的同一份 catch.hpp 预编译头
     target_precompile_headers(${test_name} REUSE_FROM CatchPch)
     target_link_libraries(${test_name} PRIVATE yymw::yymw CatchMain)
+    # router 配置解析测试：直接编译 apps/yymw-router/router_config.cpp，
+    # yypack/nlohmann 仅对这些测试目标可见，不进入 libyymw
+    if(test_name STREQUAL "test_config_ext" OR test_name STREQUAL "test_json_merge" OR test_name STREQUAL "test_router_config")
+        target_sources(${test_name} PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../apps/yymw-router/router_config.cpp)
+        target_include_directories(${test_name} PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../apps/yymw-router
+            ${CMAKE_CURRENT_SOURCE_DIR}/../apps/yymw-router/third_party/yypack/include)
+    endif()
     add_test(NAME ${test_name} COMMAND ${test_name} -s -r compact)
     # e2e 涉及建连与线程调度，给足超时
     set_tests_properties(${test_name} PROPERTIES TIMEOUT 60)

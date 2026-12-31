@@ -42,6 +42,7 @@
 #include "topic_matcher.h"
 #include "topic_registry.h"
 
+#include "../../pal/pal_socket.h"
 #include "../../pal/pal_time.h"
 #include "transport/datagram_transport.h"
 #include "transport/ipc_transport.h"
@@ -2785,6 +2786,11 @@ bool CoreBackend::initialize()
         return true;
     }
     auto& I = *pimpl_;
+    if ( I.config.log.has_level )
+    {
+        setLogLevel( I.config.log.level );
+    }
+    pal::setIpcDir( I.config.net.ipc_dir );
     I.ctx.init( I.config );
     I.acl.configure( I.config.acl );  // ACL 白/黑名单（DESIGN §12）
     // router 角色（DESIGN §18）：固定 relay + 控制/历史服务仅在显式开启的

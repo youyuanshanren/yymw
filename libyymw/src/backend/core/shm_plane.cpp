@@ -77,8 +77,10 @@ bool ShmPlane::init( const ShmConfig& cfg )
     // 同机按名 attach，无需 fd 通道（Win32 命名映射 / POSIX shm_open 均支持）。
     icfg.enable_fd_channel = false;
 #endif
-    icfg.allow_any_peer_uid = cfg.allow_any_peer_uid;
-    icfg.name_prefix        = cfg.name_prefix;
+    icfg.allow_any_peer_uid    = cfg.allow_any_peer_uid;
+    icfg.name_prefix           = cfg.name_prefix;
+    icfg.enable_qnx_typed_mem  = cfg.qnx_typed_memory.enabled;
+    icfg.qnx_typed_mem_path    = cfg.qnx_typed_memory.device_path;
     icfg.pooled             = false;
 #if defined( _WIN32 )
     inner_ = makeWin32Provider();
