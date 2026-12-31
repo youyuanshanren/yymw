@@ -1,8 +1,10 @@
 {
-  "node": { "name": "android-bridge" },
-  "node_role": { "system_id": "android" },
+  "node_name": "android-bridge",
   "connect_endpoint": "tcp/192.168.42.1:7447",
-  "shm": { "mode": "disabled" },
-  "registry": { "enabled": false },
-  "discovery": { "enabled": false }
+  "advanced": {
+    "node_role": { "system_id": "android" },
+    "shm": { "mode": "disabled" },
+    "registry": { "enabled": false },
+    "discovery": { "scope": "local" }
+  }
 }

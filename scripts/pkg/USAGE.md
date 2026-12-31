@@ -26,28 +26,29 @@ int main() {
     yymw::Config cfg = yymw::Config::createDefault();
     cfg.listen_endpoint = "tcp/0.0.0.0:7447";
 
-    auto& mw = yymw::MiddlewareFactory::getOrCreate("demo");
+    yymw::Middleware mw;
     if (!mw.initialize(cfg)) return 1;
 
     auto pub = mw.createPublisher("demo/hello");
     auto sub = mw.createSubscriber("demo/hello",
-        [](const void* data, std::size_t size, const std::string& sender) {
-            std::printf("收到 %zu 字节 (来自 %s)\n", size, sender.c_str());
+        [](const yymw::Message& m) {
+            std::printf("收到 %zu 字节 (来自 %s)\n",
+                        m.size(), m.sender().c_str());
         });
     (void)sub;
     pub->publish("hello");
 }
 ```
 
-更完整的示例见源仓库 `examples/`（`comm_demo`、`net_pubsub_demo`、`big_frame_demo`、`fanout_demo`、`acl_demo`、`rpc_demo` 等）及 `docs/设计文档.md`。
+更完整的示例见源仓库 `demo/`（`comm_demo`、`net_pubsub_demo`、`big_frame_demo`、`fanout_demo`、`acl_demo`、`rpc_demo`、`config_demo` 等）及 `docs/设计文档.md`。
 
 ## 3. 进程内类型化消息总线（inproc）
 
-> 适用：同进程多线程组件间零拷贝传递共享对象（`std::shared_ptr<const T>`）；需要时自动与同系统 SHM / 跨进程 / 跨设备订阅者共享同一份数据。详细设计与取舍见 `docs/进程内类型化总线设计.md`，配置见 `Config::inproc` / JSON `inproc` 段。
+> 适用：同进程多线程组件间零拷贝传递共享对象（`std::shared_ptr<const T>`）；需要时自动与同系统 SHM / 跨进程 / 跨设备订阅者共享同一份数据。详细设计与取舍见 `docs/进程内类型化总线设计.md`，配置见 `Config::advanced.inproc`（兼容别名 `Config.inproc`）/ JSON `advanced.inproc`（旧根级 `inproc` 兼容）。
 
 ### 3.1 纯本地：共享智能指针零拷贝扇出
 
-类型化本地 API 不要求 `initialize()` 成功；每个 `Middleware` 懒创建一份 `LocalBus`（`inproc.enabled=false` 时相关 API 返回空句柄/nullptr）。
+类型化本地 API 不要求 `initialize()` 成功；每个 `Middleware` 懒创建一份 `LocalBus`（`advanced.inproc.enabled=false` 时相关 API 返回空句柄/nullptr）。
 
 ```cpp
 #include <cstdio>
@@ -146,7 +147,7 @@ struct DetectionCodec {
 };
 
 // 接前文：yymw::Middleware mw; 需要跨进程时先 mw.initialize(cfg)
-// 并确保 inproc.enabled=true
+// 并确保 advanced.inproc.enabled=true
 auto pub = mw.createTypedPublisher<Detection, DetectionCodec>("algo/det", DetectionCodec{});
 // 发布：本进程类型订阅者收到 shared_ptr<const T>；有同系统 SHM 订阅者时走
 // ShmFanout（payload 只写一片 SHM，本地与其他进程共享同一片数据）；
@@ -166,33 +167,46 @@ auto remoteSub = mw.subscribe<Detection, DetectionCodec>(
 - `TypedPublisher` 自身计数：`publishedCount()` / `encodedCount()` / `encodeFailures()` / `lastMode()`（`LocalShared`、`RemoteOnly`、`ShmFanout`）/ `lastError()`；`LocalBus::stats()` 提供 `dropped`、`type_mismatch`、`callback_errors`、`decode_failures` 等。
 - 若类型含大块 payload，`T` 内成员可用 `yymw::ShmBuffer` 承载：`ShmFanout` 下发布端 `Codec::encodeShm` 写入 SHM，本进程及远端 `Codec::decode` 通过 `shmBufferView(m, offset, length)` 得到指向同一片 SHM 的只读零拷贝视图（`m.isShm()` 为真时使用），引用计数由 `SegmentPtr` 保活。
 - `createLocalPublisher` 不触达后端、不触发本机主题登记/自动建连；`createTypedPublisher` 在网络已初始化时会创建字节 `Publisher`，存在跨进程/跨设备订阅者时才会实际编码发送。
-- `inproc` JSON 配置：`enabled`（默认 true）、`workers`（默认 1）、`queue_capacity`（默认 1024）、`overflow`（`drop_oldest`/`drop_newest`）、`pool_capacity`（0 = 自动按 `queue_capacity/4`）、`enable_frame_pool`（默认 true）。
+- `advanced.inproc` JSON 配置（旧根级 `inproc` 兼容）：`enabled`（默认 true）、`workers`（默认 1）、`queue_capacity`（默认 1024）、`overflow`（`drop_oldest`/`drop_newest`）、`pool_capacity`（0 = 自动按 `queue_capacity/4`）、`enable_frame_pool`（默认 true）。
 - 进程内类型化路径（`LocalBus`）不接 ACL；远端类型订阅代理注册到后端时仍按 `acl` 校验。
 
 ## 4. 常用配置
 
+配置分两层：`Config` 顶层为普通参数（傻瓜互联通常无需配置），`Config::advanced` 为高级参数；JSON 根级放普通参数、`advanced{}` 放高级参数，旧根级 section 仍兼容解析。下表以 C++ 规范路径为主（JSON 对应 `advanced.<段名>`）。
+
+### 4.1 普通参数
+
 | 字段 | 说明 |
 |------|------|
+| `node_name` / `uuid` | 节点名（空 = 自动生成）/ 节点唯一标识（空 = 自动生成） |
 | `listen_endpoint` / `connect_endpoint` | TCP 监听 / 主动连接端点，如 `tcp/0.0.0.0:7447` |
-| `net.interfaces` | 参与收发、组播的网卡 IP 列表；多网卡时显式指定 |
-| `net.ipc_mode` | 同机数据通道模式：`"uds"`（默认，同机进程间数据帧走 Unix domain socket，控制面仍走 TCP）/ `"tcp"` 或 `"off"`（关闭 UDS，同机走 TCP 回环）。仅自研 backend 生效，zenoh 后端忽略 |
-| `net.ipc_dir` | UDS 绑定目录（仅 QNX/文件路径平台生效）；优先级：显式 `net.ipc_path` > `net.ipc_dir` > `YYMW_IPC_DIR` > 平台默认 |
-| `net.ipc_path` | UDS 绑定路径；空 = 自动生成（Linux/Android 抽象命名空间套接字忽略目录；QNX 目录优先级：`net.ipc_dir` → `YYMW_IPC_DIR` → `/tmp`）。以 `@` 开头 = Linux 抽象套接字（无文件系统权限问题，Android 跨 uid 场景推荐） |
+| `qos_default` / `qos_topics` | 全局 QoS 默认与 topic 级规则 |
+| `acl` | 访问控制 allow/deny 规则（节点名 / IP/CIDR / topic） |
 | `log.level` | 日志级别（对应 `YYMW_LOG`；JSON 支持 `none/fatal/critical/error/warning/notice/info/debug/trace`） |
-| `shm.qnx_typed_memory` | QNX typed memory 配置：`enabled` / `device_path`（对应 `YYMW_ENABLE_QNX_TYPED_MEM` / `YYMW_QNX_TYPED_MEM_PATH`） |
-| `net.ipc_rcvbuf_bytes` | UDS 接收缓冲字节数（`SO_RCVBUF`，默认 4MB，`0` = 系统默认）。大帧高吞吐场景建议调大；内核实际值受 `net.core.rmem_max` 截顶 |
-| `net.ipc_sndbuf_bytes` | UDS 发送缓冲字节数（`SO_SNDBUF`，默认 4MB，`0` = 系统默认）。内核实际值受 `net.core.wmem_max` 截顶 |
-| `registry.auto_connect` | 零配置同机 topic 自动建连（默认开）：节点把 pub/sub 主题写入本机全局注册表，周期扫描匹配（订阅 pattern × 对端 pub、本机 pub × 对端 sub）后自动直连 `127.0.0.1:ctrl_port`；**同机任何节点崩溃重启，经注册表新槽自动重建连接，无需配置对端 IP、无需 discovery**。未配置任何监听端点时节点会自动监听临时端口。设 `false` 关闭 |
-| `discovery.enabled` / `discovery.unicast_peers` | 发现开关 / 组播不可用时直发的静态 peer 列表 |
-| `discovery.scope` | 发现作用域（默认 `all`）：`local` = 不启动网络 beacon，同机走注册表、跨设备数据全部经路由链（`router.peers` 静态互联）中继，业务节点零跨设备配置（DESIGN §9.5/§18.7） |
-| `router.peers` | router 静态互联对端列表（如 `"192.168.42.1:7447"`），持久重连自动恢复，不依赖 beacon 发现；建议链式/星型部署，避免成环 |
-| `discovery.host_id` | 共享内存域 ID：同 `host_id` 才走同机 SHM 零拷贝与 UDS 通道 |
-| `shm.mode` / `shm.threshold` | 共享内存模式与自动切换阈值 |
-| `inproc.enabled` / `inproc.workers` / `inproc.queue_capacity` | 进程内类型化总线开关、工作线程数、每个订阅队列容量（默认 1 线程 / 1024）；`enabled=false` 时 `localBus()` 返回空 |
-| `inproc.overflow` | 订阅队列满策略：`drop_oldest`（默认，丢最旧）或 `drop_newest`（丢弃新消息）；非法值告警并回退 `drop_oldest` |
-| `inproc.pool_capacity` / `inproc.enable_frame_pool` | 帧池容量（0 = 自动按 `queue_capacity/4`）与开关（默认开启）：`acquire<T>()` 优先复用槽位，池满回退堆分配并计数 |
 
-同机传输说明：同机大帧（≥ `shm.threshold`）数据面走共享内存零拷贝，描述符帧与小于阈值的数据帧默认走 UDS（`net.ipc_mode="uds"`）；诊断计数见 `stats().ipc_sent / ipc_recv`，收到的消息 `Message::transport()` 标注为 `"ipc"`。
+### 4.2 高级参数（`advanced.*`）
+
+| 字段 | 说明 |
+|------|------|
+| `advanced.net.interfaces` | 参与收发、组播的网卡 IP 列表；多网卡时显式指定 |
+| `advanced.net.ipc_mode` | 同机数据通道模式：`"uds"`（默认，同机进程间数据帧走 Unix domain socket，控制面仍走 TCP）/ `"tcp"` 或 `"off"`（关闭 UDS，同机走 TCP 回环） |
+| `advanced.net.ipc_dir` | UDS 绑定目录（仅 QNX/文件路径平台生效）；优先级：显式 `advanced.net.ipc_path` > `advanced.net.ipc_dir` > `YYMW_IPC_DIR` > 平台默认 |
+| `advanced.net.ipc_path` | UDS 绑定路径；空 = 自动生成（Linux/Android 抽象命名空间套接字忽略目录；QNX 目录优先级：`advanced.net.ipc_dir` → `YYMW_IPC_DIR` → `/tmp`）。以 `@` 开头 = Linux 抽象套接字（无文件系统权限问题，Android 跨 uid 场景推荐） |
+| `advanced.shm.qnx_typed_memory` | QNX typed memory 配置：`enabled` / `device_path`（对应 `YYMW_ENABLE_QNX_TYPED_MEM` / `YYMW_QNX_TYPED_MEM_PATH`） |
+| `advanced.net.ipc_rcvbuf_bytes` | UDS 接收缓冲字节数（`SO_RCVBUF`，默认 4MB，`0` = 系统默认）。大帧高吞吐场景建议调大；内核实际值受 `net.core.rmem_max` 截顶 |
+| `advanced.net.ipc_sndbuf_bytes` | UDS 发送缓冲字节数（`SO_SNDBUF`，默认 4MB，`0` = 系统默认）。内核实际值受 `net.core.wmem_max` 截顶 |
+| `advanced.registry.auto_connect` | 零配置同机 topic 自动建连（默认开）：节点把 pub/sub 主题写入本机全局注册表，周期扫描匹配（订阅 pattern × 对端 pub、本机 pub × 对端 sub）后自动直连 `127.0.0.1:ctrl_port`；**同机任何节点崩溃重启，经注册表新槽自动重建连接，无需配置对端 IP、无需 discovery**。未配置任何监听端点时节点会自动监听临时端口。设 `false` 关闭 |
+| `advanced.registry.startup_policy` / `advanced.registry.fallback` | 启动策略：`retry`（默认）/ `strict` / `fallback`（注册表不可用时经 Loopback Directory 同机互联） |
+| `advanced.discovery.scope` | 发现作用域（默认 `all`）：`local` = 不启动网络 beacon，同机走注册表、跨设备数据全部经路由链（`advanced.router.peers` 静态互联）中继，业务节点零跨设备配置（DESIGN §9.5/§18.7） |
+| `advanced.discovery.unicast_peers` | 组播不可用时的静态 peer 列表（静态单播 beacon 兜底） |
+| `advanced.discovery.host_id` | 共享内存域 ID：同 `host_id` 才走同机 SHM 零拷贝与 UDS 通道 |
+| `advanced.router.peers` | router 静态互联对端列表（如 `"192.168.42.1:7447"`），持久重连自动恢复，不依赖 beacon 发现；建议链式/星型部署，避免成环 |
+| `advanced.shm.mode` / `advanced.shm.threshold` | 共享内存模式与自动切换阈值 |
+| `advanced.inproc.enabled` / `advanced.inproc.workers` / `advanced.inproc.queue_capacity` | 进程内类型化总线开关、工作线程数、每个订阅队列容量（默认 1 线程 / 1024）；`enabled=false` 时 `localBus()` 返回空 |
+| `advanced.inproc.overflow` | 订阅队列满策略：`drop_oldest`（默认，丢最旧）或 `drop_newest`（丢弃新消息）；非法值告警并回退 `drop_oldest` |
+| `advanced.inproc.pool_capacity` / `advanced.inproc.enable_frame_pool` | 帧池容量（0 = 自动按 `queue_capacity/4`）与开关（默认开启）：`acquire<T>()` 优先复用槽位，池满回退堆分配并计数 |
+
+同机传输说明：同机大帧（≥ `advanced.shm.threshold`）数据面走共享内存零拷贝，描述符帧与小于阈值的数据帧默认走 UDS（`advanced.net.ipc_mode="uds"`）；诊断计数见 `stats().ipc_sent / ipc_recv`，收到的消息 `Message::transport()` 标注为 `"ipc"`。
 
 断线重连：静态连接目标（`connect_endpoint`、定向订阅端点）为持久重连目标——对端崩溃/重启后自动带退避重拨（200ms→2s 封顶，不设上限直至 shutdown），重连后订阅关系与 RPC 服务自动重放恢复，无需应用干预；开启 discovery 时对端重启后还会经重新发现兜底。断连窗口内的消息不缓存补发（丢帧计入 `stats().net_dropped`）。
 

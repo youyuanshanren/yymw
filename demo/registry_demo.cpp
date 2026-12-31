@@ -31,7 +31,6 @@ int main()
     auto setup = [](yymw::Config& c, const char* name) {
         c.node_name = name;
         c.shm.mode = yymw::ShmMode::Disabled;
-        c.discovery.enabled = false;
         // 注册表段每次运行唯一，避免历史残留；正常退出时最后节点回收
         c.registry.enabled = true;
         c.registry.segment_name = "yymw_registry_demo";

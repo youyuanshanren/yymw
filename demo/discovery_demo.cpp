@@ -38,7 +38,6 @@ int main()
     ca.node_name = "disc-A";
     ca.shm.mode = yymw::ShmMode::Disabled;
     ca.registry.enabled = false;
-    ca.discovery.enabled = true;
     ca.discovery.mcast_group = "0.0.0.0";  // 非组播 → 单播 beacon
     ca.discovery.mcast_port = 47801;
     ca.discovery.beacon_ms = 100;

@@ -63,7 +63,6 @@ int main(int argc, char** argv)
     // 跨机验证：关闭同机专属能力，纯走网络（TCP 可靠通道）。
     cfg.shm.mode = yymw::ShmMode::Disabled;
     cfg.registry.enabled = false;
-    cfg.discovery.enabled = false;
 
     auto mw = std::make_unique<yymw::Middleware>();
     if (!mw->initialize(cfg)) {

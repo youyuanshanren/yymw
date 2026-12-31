@@ -42,6 +42,7 @@ LogLevel  g_currentLevel = LogLevel::Info;
 LogSink   g_sink;
 std::mutex g_stateMutex;
 
+#if !defined( _WIN32 )
 // ------------------------------------------------------------------
 // pthread_t 转 int64_t：兼容整型（Android/QNX）和指针型（Linux glibc）
 // ------------------------------------------------------------------
@@ -54,6 +55,7 @@ inline int64_t pthreadIdToInt( void* p )
 {
     return static_cast<int64_t>( reinterpret_cast<uintptr_t>( p ) );
 }
+#endif
 
 // ------------------------------------------------------------------
 // 跨平台线程 ID（仅用于日志标识）
@@ -80,7 +82,8 @@ const char* getTimestamp()
     std::time_t now_time_t = std::chrono::system_clock::to_time_t( now );
     std::tm* now_tm        = std::localtime( &now_time_t );
 
-    strftime( buf, sizeof( buf ), "%F %T", now_tm );
+    // 用 C89 格式串：Windows msvcrt 不支持 %F/%T
+    strftime( buf, sizeof( buf ), "%Y-%m-%d %H:%M:%S", now_tm );
 
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                   now.time_since_epoch() )
@@ -164,7 +167,8 @@ void logDispatch( LogLevel level,
                  "[%s][yymw][%s][%ld][%s:%d][%s]:%s\n",
                  getTimestamp(),
                  logLevelChar( level ),
-                 currentThreadId(),
+                 // 32 位 Windows long 为 32 位，不能直接以 int64_t 传 %ld
+                 static_cast<long>( currentThreadId() ),
                  file ? file : "?",
                  line,
                  func ? func : "?",

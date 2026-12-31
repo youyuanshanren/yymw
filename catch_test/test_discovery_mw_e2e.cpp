@@ -67,7 +67,6 @@ TEST_CASE( "discovery mw e2e: beacon-driven auto-connect and delivery" )
     ca.node_name = "disc-A";
     ca.listen_endpoint = "tcp/127.0.0.1:0";
     ca.shm.mode = yymw::ShmMode::Disabled;
-    ca.discovery.enabled = true;
     ca.discovery.mcast_group = "0.0.0.0";  // 非组播 → 单播 beacon
     ca.discovery.mcast_port = 47801;
     ca.discovery.beacon_ms = 80;
@@ -89,7 +88,6 @@ TEST_CASE( "discovery mw e2e: beacon-driven auto-connect and delivery" )
     cb.node_name = "disc-B";
     cb.listen_endpoint = "tcp/127.0.0.1:0";
     cb.shm.mode = yymw::ShmMode::Disabled;
-    cb.discovery.enabled = true;
     cb.discovery.mcast_group = "0.0.0.0";
     cb.discovery.mcast_port = 47802;
     cb.discovery.beacon_ms = 80;
@@ -151,7 +149,6 @@ TEST_CASE( "discovery mw e2e: leave while tcp connected defers to lease timeout"
     ca.node_name = "leave-A";
     ca.listen_endpoint = "tcp/127.0.0.1:0";
     ca.shm.mode = yymw::ShmMode::Disabled;
-    ca.discovery.enabled = true;
     ca.discovery.mcast_group = "0.0.0.0";
     ca.discovery.mcast_port = 47821;
     ca.discovery.beacon_ms = 80;
@@ -185,7 +182,6 @@ TEST_CASE( "discovery mw e2e: leave while tcp connected defers to lease timeout"
     cb.node_name = "leave-B";
     cb.listen_endpoint = "tcp/127.0.0.1:0";
     cb.shm.mode = yymw::ShmMode::Disabled;
-    cb.discovery.enabled = true;
     cb.discovery.mcast_group = "0.0.0.0";
     cb.discovery.mcast_port = 47822;
     cb.discovery.beacon_ms = 80;

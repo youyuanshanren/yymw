@@ -166,11 +166,22 @@ bool setSendBuffer( int fd, std::uint32_t bytes )
 
 int tcpListen( const std::string& bind_ip,
                 std::uint16_t port,
-                std::uint16_t* actual_port )
+                std::uint16_t* actual_port,
+                int* err_out,
+                bool exclusive )
 {
+    (void)exclusive;
+    if ( err_out != nullptr )
+    {
+        *err_out = 0;
+    }
     int fd = ::socket( AF_INET, SOCK_STREAM, 0 );
     if ( fd < 0 )
     {
+        if ( err_out != nullptr )
+        {
+            *err_out = errno;
+        }
         return -1;
     }
     int on = 1;
@@ -179,11 +190,19 @@ int tcpListen( const std::string& bind_ip,
     if ( !fillAddr( bind_ip, port, sa )
          || bind( fd, (sockaddr*)&sa, sizeof( sa ) ) < 0 )
     {
+        if ( err_out != nullptr )
+        {
+            *err_out = errno;
+        }
         closeFd( fd );
         return -1;
     }
     if ( listen( fd, 128 ) < 0 )
     {
+        if ( err_out != nullptr )
+        {
+            *err_out = errno;
+        }
         closeFd( fd );
         return -1;
     }
@@ -1118,24 +1137,54 @@ bool setSendBuffer( int fd, std::uint32_t bytes )
 
 int tcpListen( const std::string& bind_ip,
                 std::uint16_t port,
-                std::uint16_t* actual_port )
+                std::uint16_t* actual_port,
+                int* err_out,
+                bool exclusive )
 {
+    if ( err_out != nullptr )
+    {
+        *err_out = 0;
+    }
     if ( !ensureWinsock() )
     {
+        if ( err_out != nullptr )
+        {
+            *err_out = ::WSAGetLastError();
+        }
         return -1;
     }
     SOCKET s = ::socket( AF_INET, SOCK_STREAM, 0 );
     if ( s == INVALID_SOCKET )
     {
+        if ( err_out != nullptr )
+        {
+            *err_out = ::WSAGetLastError();
+        }
         return -1;
     }
     int on = 1;
-    ::setsockopt( s, SOL_SOCKET, SO_REUSEADDR, (const char*)&on, sizeof( on ) );
+    // Windows 的 SO_REUSEADDR 允许同端口重复 bind（会破坏端口独占选举），
+    // 需要严格冲突语义时改用 SO_EXCLUSIVEADDRUSE。
+    ::setsockopt( s,
+                  SOL_SOCKET,
+                  exclusive ? SO_EXCLUSIVEADDRUSE : SO_REUSEADDR,
+                  (const char*)&on,
+                  sizeof( on ) );
     sockaddr_in sa;
     if ( !fillAddrW( bind_ip, port, sa )
          || ::bind( s, (sockaddr*)&sa, sizeof( sa ) ) != 0
          || ::listen( s, 128 ) != 0 )
     {
+        if ( err_out != nullptr )
+        {
+            int e = ::WSAGetLastError();
+            // SO_EXCLUSIVEADDRUSE 端口冲突部分系统返回 WSAEACCES
+            if ( exclusive && e == WSAEACCES )
+            {
+                e = WSAEADDRINUSE;
+            }
+            *err_out = e;
+        }
         ::closesocket( s );
         return -1;
     }

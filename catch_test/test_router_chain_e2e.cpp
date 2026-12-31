@@ -85,7 +85,6 @@ yymw::Config makeLocalNode(const char* name, const char* segment)
     c.node_name = name;
     c.net.ipc_mode = "tcp";
     c.listen_endpoint = "tcp/127.0.0.1:0";
-    c.discovery.enabled = true;
     c.discovery.scope = "local";
     c.registry.enabled = true;
     c.registry.auto_connect = true;

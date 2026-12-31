@@ -60,7 +60,6 @@ int main(int argc, char** argv)
     cfg.node_name = "big-" + role;
     cfg.shm.mode = yymw::ShmMode::Disabled;
     cfg.registry.enabled = false;
-    cfg.discovery.enabled = false;
     if (role == "pub") {
         cfg.listen_endpoint = ep;
     } else {

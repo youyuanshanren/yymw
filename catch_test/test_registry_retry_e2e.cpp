@@ -59,7 +59,6 @@ yymw::Config makeRetryConfig( const char* name, const std::string& base )
 {
     yymw::Config c = yymw::Config::createDefault();
     c.node_name = name;
-    c.discovery.enabled = false;       // 只走注册表发现，隔离网络 beacon
     c.net.ipc_mode = "tcp";            // 专测 TCP 控制面自动建连
     c.registry.enabled = true;
     c.registry.segment_name = "retry_seg";

@@ -82,6 +82,14 @@ constexpr Entry kEntries[] = {
      "DiscoveryLeaseExpired",                                       "对端租约超时，判定掉线"      },
     { ErrorCode::DiscoveryNoMatch,
      "DiscoveryNoMatch",                                            "没有主题或 key 匹配的订阅者" },
+    { ErrorCode::RegistryUnavailable,
+     "RegistryUnavailable",                                         "本机全局注册表打开失败"      },
+    { ErrorCode::RegistryPermissionDenied,
+     "RegistryPermissionDenied",                                    "注册表路径权限不足"          },
+    { ErrorCode::RegistryNoSpace,
+     "RegistryNoSpace",                                             "注册表空间或槽位不足"        },
+    { ErrorCode::BootstrapEndpointConflict,
+     "BootstrapEndpointConflict",                                   "fallback 引导端点被非本协议进程占用" },
 
     // 共享内存
     { ErrorCode::ShmError,                 "ShmError",              "共享内存模块通用错误"        },

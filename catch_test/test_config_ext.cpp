@@ -17,11 +17,10 @@ TEST_CASE( "config ext: net / registry / discovery fields parsed" )
         f << R"JSON5(
 {
   "node": { "name": "camera-front", "host_id": "host-1", "metadata": "{\"fmt\":\"yuv\"}" },
+  "listen_endpoint": "tcp/0.0.0.0:7447",
   "net": {
     "interfaces": ["192.168.42.1", "10.0.0.5"],
-    "tcp_listen": "0.0.0.0:7447",
     "enable_udp": false,
-    "enable_ws": true,
     "keepalive_ms": 2000,
     "peer_timeout_ms": 8000,
     "rcvbuf_bytes": 8388608,
@@ -29,7 +28,6 @@ TEST_CASE( "config ext: net / registry / discovery fields parsed" )
   },
   "registry": { "enabled": false, "segment_name": "yy_reg", "max_nodes": 128, "heartbeat_ms": 500, "dead_ms": 1500 },
   "discovery": {
-    "enabled": true,
     "mcast_group": "239.1.2.3",
     "mcast_port": 7500,
     "unicast_peers": ["192.168.42.129:7400"]
@@ -63,9 +61,8 @@ TEST_CASE( "config ext: net / registry / discovery fields parsed" )
     // net
     CHECK(cfg.net.interfaces.size() == 2);
     CHECK(cfg.net.interfaces[0] == "192.168.42.1");
-    CHECK(cfg.net.tcp_listen == "0.0.0.0:7447");
+    CHECK(cfg.listen_endpoint == "tcp/0.0.0.0:7447");
     CHECK(cfg.net.enable_udp == false);
-    CHECK(cfg.net.enable_ws == true);
     CHECK(cfg.net.keepalive_ms == 2000);
     CHECK(cfg.net.peer_timeout_ms == 8000);
     CHECK(cfg.net.rcvbuf_bytes == 8388608u);
@@ -165,7 +162,7 @@ TEST_CASE( "config ext: node_role / relay / router / history sections" )
     "backpressure": "drop_newest",
     "max_queue_depth": 64
   },
-  "router": { "enabled": true, "priority": 120, "advertise": false, "control_services": true },
+  "router": { "enabled": true, "advertise": false, "control_services": true },
   "history": {
     "patterns": ["video/**", "imu/#"],
     "max_bytes_per_topic": 1048576,
@@ -185,7 +182,6 @@ TEST_CASE( "config ext: node_role / relay / router / history sections" )
     CHECK(cfg.relay.backpressure == "drop_newest");
     CHECK(cfg.relay.max_queue_depth == 64u);
     CHECK(cfg.router.enabled == true);
-    CHECK(cfg.router.priority == 120);
     CHECK(cfg.router.advertise == false);
     CHECK(cfg.history.patterns.size() == 2);
     CHECK(cfg.history.patterns[0] == "video/**");
@@ -271,5 +267,126 @@ TEST_CASE( "config ext: discovery.scope / router.peers" )
     CHECK(loadRouterConfigFile(path, c3, &err));
     CHECK(c3.discovery.scope == "all");
     CHECK(c3.router.peers.empty());
+    std::remove(path.c_str());
+}
+
+// 注册表启动策略与 Loopback Directory 回退配置解析（默认值/嵌套/非法回退）。
+TEST_CASE( "config ext: registry startup_policy / fallback" )
+{
+    const std::string path =
+        "/tmp/yymw_cfg_fallback_" + std::to_string(::getpid()) + ".json";
+    {
+        std::ofstream f(path);
+        f << R"JSON5(
+{
+  "registry": {
+    "enabled": true,
+    "startup_policy": "fallback",
+    "fallback": {
+      "transport": "abstract_uds",
+      "bootstrap_port": 18000,
+      "bootstrap_port_base": 20000,
+      "bootstrap_port_range": 500,
+      "token": "secret"
+    }
+  }
+}
+)JSON5";
+    }
+    yymw::Config cfg = yymw::Config::createDefault();
+    std::string err;
+    CHECK(loadRouterConfigFile(path, cfg, &err));
+    CHECK(cfg.registry.startup_policy == "fallback");
+    CHECK(cfg.registry.fallback.transport == "abstract_uds");
+    CHECK(cfg.registry.fallback.bootstrap_port == 18000u);
+    CHECK(cfg.registry.fallback.bootstrap_port_base == 20000u);
+    CHECK(cfg.registry.fallback.bootstrap_port_range == 500u);
+    CHECK(cfg.registry.fallback.token == "secret");
+    std::remove(path.c_str());
+
+    // 非法枚举值 → 回退默认
+    {
+        std::ofstream f(path);
+        f << R"JSON5(
+{ "registry": { "startup_policy": "bogus", "fallback": { "transport": "bogus" } } }
+)JSON5";
+    }
+    yymw::Config c2 = yymw::Config::createDefault();
+    CHECK(loadRouterConfigFile(path, c2, &err));
+    CHECK(c2.registry.startup_policy == "retry");
+    CHECK(c2.registry.fallback.transport == "tcp");
+    std::remove(path.c_str());
+
+    // 缺省配置保持兼容
+    yymw::Config c3 = yymw::Config::createDefault();
+    CHECK(c3.registry.startup_policy == "retry");
+    CHECK(c3.registry.fallback.transport == "tcp");
+    CHECK(c3.registry.fallback.bootstrap_port == 0);
+    CHECK(c3.registry.fallback.bootstrap_port_base == 17450u);
+    CHECK(c3.registry.fallback.bootstrap_port_range == 1000u);
+    CHECK(c3.registry.fallback.token.empty());
+}
+
+// 配置分层：普通参数在根级，调优/部署细节统一放 advanced{}；
+// 旧顶层字段访问名作为兼容别名保留，拷贝/移动后别名仍指向自身 advanced。
+TEST_CASE( "config ext: ordinary vs advanced split" )
+{
+    const std::string path =
+        "/tmp/yymw_cfg_split_" + std::to_string(::getpid()) + ".json";
+    {
+        std::ofstream f(path);
+        f << R"JSON5(
+{
+  "node_name": "plain-node",
+  "listen_endpoint": "tcp/0.0.0.0:7447",
+  "log": { "level": "debug" },
+  "qos_default": { "reliability": "best_effort" },
+  "acl": { "allow_topics": ["a/**"] },
+  "advanced": {
+    "shm": { "mode": "disabled", "threshold": 8192 },
+    "discovery": { "scope": "local", "beacon_ms": 500 },
+    "net": { "connect_retry_ms": 1500, "keepalive_ms": 700 },
+    "registry": { "startup_policy": "fallback" },
+    "router": { "enabled": true, "advertise": false, "peers": ["10.0.0.1:7447"] },
+    "history": { "patterns": ["video/**"] }
+  }
+}
+)JSON5";
+    }
+    yymw::Config cfg = yymw::Config::createDefault();
+    std::string err;
+    CHECK(loadRouterConfigFile(path, cfg, &err));
+    CHECK(cfg.node_name == "plain-node");
+    CHECK(cfg.listen_endpoint == "tcp/0.0.0.0:7447");
+    CHECK(cfg.advanced.shm.mode == yymw::ShmMode::Disabled);
+    CHECK(cfg.advanced.shm.threshold == 8192u);
+    CHECK(cfg.advanced.discovery.scope == "local");
+    CHECK(cfg.advanced.discovery.beacon_ms == 500u);
+    CHECK(cfg.advanced.net.connect_retry_ms == 1500u);
+    CHECK(cfg.advanced.net.keepalive_ms == 700u);
+    CHECK(cfg.advanced.registry.startup_policy == "fallback");
+    CHECK(cfg.advanced.router.enabled);
+    CHECK(cfg.advanced.router.peers.size() == 1);
+    CHECK(cfg.advanced.history.patterns.size() == 1);
+    // 兼容别名看到同一存储
+    CHECK(cfg.shm.threshold == 8192u);
+    CHECK(cfg.discovery.beacon_ms == 500u);
+    CHECK(cfg.net.keepalive_ms == 700u);
+    CHECK(cfg.registry.startup_policy == "fallback");
+    CHECK(cfg.router.enabled);
+    CHECK(cfg.history.patterns[0] == "video/**");
+
+    // 拷贝/移动后引用别名必须指向各自 advanced
+    yymw::Config copy = cfg;
+    copy.advanced.shm.threshold = 4096;
+    CHECK(copy.shm.threshold == 4096u);
+    CHECK(cfg.shm.threshold == 8192u);
+    yymw::Config moved = std::move(copy);
+    CHECK(moved.shm.threshold == 4096u);
+    yymw::Config assigned = yymw::Config::createDefault();
+    assigned = moved;
+    CHECK(assigned.shm.threshold == 4096u);
+    assigned.advanced.registry.startup_policy = "strict";
+    CHECK(assigned.registry.startup_policy == "strict");
     std::remove(path.c_str());
 }

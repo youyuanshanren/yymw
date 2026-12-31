@@ -562,7 +562,6 @@ TEST_CASE( "inproc middleware: local typed pub/sub zero encode" )
     yymw::Config cfg = yymw::Config::createDefault();
     cfg.inproc.enabled = false;
     cfg.registry.auto_connect = false;
-    cfg.discovery.enabled = false;
     yymw::Middleware mw2;
     CHECK( mw2.initialize( cfg ) );
     CHECK( mw2.localBus() == nullptr );
@@ -577,7 +576,6 @@ TEST_CASE( "inproc middleware: typed + byte subscribers coexist, encode once" )
 {
     yymw::Config cfg = yymw::Config::createDefault();
     cfg.registry.auto_connect = false;
-    cfg.discovery.enabled     = false;
     cfg.node_name             = "inproc-byte-node";
     cfg.shm.mode              = yymw::ShmMode::Disabled;
 

@@ -76,7 +76,6 @@ yymw::Config makeNode(const char* name, std::uint16_t beacon_port,
     c.registry.enabled = false;
     c.registry.auto_connect = false;
     c.listen_endpoint = "tcp/127.0.0.1:0";
-    c.discovery.enabled = true;
     c.discovery.mcast_group = "0.0.0.0";
     c.discovery.mcast_port = beacon_port;
     c.discovery.beacon_ms = 100;

@@ -52,7 +52,6 @@ int main(int argc, char** argv)
     cfg.registry.enabled = false;           // 跨机验证不依赖同机注册表
     cfg.registry.auto_connect = false;
     cfg.net.ipc_mode = "tcp";               // 跨机无 UDS
-    cfg.discovery.enabled = true;
     cfg.discovery.mcast_group = "0.0.0.0";  // 非组播 → 单播 socket
     cfg.discovery.mcast_port = static_cast<std::uint16_t>(beacon_port);
     cfg.discovery.beacon_ms = 200;

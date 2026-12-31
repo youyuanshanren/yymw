@@ -107,7 +107,6 @@ yymw::Config makeClientCfg(const std::string& system_id, const std::string& conn
     c.connect_endpoint    = connect;
     c.shm.mode            = yymw::ShmMode::Disabled;
     c.registry.enabled    = false;
-    c.discovery.enabled   = false;
     return c;
 }
 
@@ -124,7 +123,6 @@ yymw::Config makeRouterCfg(const std::string& listen)
     c.listen_endpoint  = listen;
     c.shm.mode         = yymw::ShmMode::Disabled;
     c.registry.enabled = false;
-    c.discovery.enabled = false;
     return c;
 }
 

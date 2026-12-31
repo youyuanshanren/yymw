@@ -686,7 +686,6 @@ YY_PACK_JSON( ::yymw::DiscoveryConfig,
                  lease_ms,
                  host_id,
                  metadata,
-                 enabled,
                  mcast_group,
                  mcast_port,
                  unicast_peers ),
@@ -697,9 +696,7 @@ YY_PACK_JSON( ::yymw::NetConfig::LinkMonitorConfig,
 
 YY_PACK_JSON( ::yymw::NetConfig,
               O( interfaces,
-                 tcp_listen,
                  enable_udp,
-                 enable_ws,
                  connect_retry_ms,
                  keepalive_ms,
                  peer_timeout_ms,
@@ -712,6 +709,13 @@ YY_PACK_JSON( ::yymw::NetConfig,
                  ipc_rcvbuf_bytes,
                  ipc_sndbuf_bytes ) );
 
+YY_PACK_JSON( ::yymw::RegistryFallbackConfig,
+              O( transport,
+                 bootstrap_port,
+                 bootstrap_port_base,
+                 bootstrap_port_range,
+                 token ) );
+
 YY_PACK_JSON( ::yymw::RegistryConfig,
               O( enabled,
                  segment_name,
@@ -721,7 +725,9 @@ YY_PACK_JSON( ::yymw::RegistryConfig,
                  dead_ms,
                  retry_initial_ms,
                  retry_max_ms,
-                 auto_connect ) );
+                 auto_connect,
+                 startup_policy,
+                 fallback ) );
 
 YY_PACK_JSON( ::yymw::NodeRoleConfig, O( system_id, router ) );
 
@@ -733,7 +739,7 @@ YY_PACK_JSON( ::yymw::RelayConfig,
               O( max_queue_depth ) );
 
 YY_PACK_JSON( ::yymw::RouterConfig,
-              O( enabled, priority, advertise, control_services, peers ) );
+              O( enabled, advertise, control_services, peers ) );
 
 YY_PACK_JSON( ::yymw::HistoryConfig,
               O( patterns, max_bytes_per_topic, depth, ttl_ms ) );
@@ -763,29 +769,6 @@ YY_PACK_JSON( ::yymw::AclConfig,
                  deny_topics ) );
 
 YY_PACK_JSON( ::yymw::LogConfig, C( log_level, F( 0 ), level ) );
-
-YY_PACK_JSON( ::yymw::Config,
-              O( connect_endpoint, listen_endpoint, uuid ),
-              C( reliability, F( 0 ), reliability ),
-              O( connect_retry_ms,
-                 multicast_interface,
-                 chunked,
-                 rpc_listen_endpoint,
-                 rpc_connect_endpoint,
-                 discovery,
-                 shm,
-                 net,
-                 qos_default,
-                 qos_topics,
-                 acl,
-                 registry,
-                 node_role,
-                 relay,
-                 router,
-                 history,
-                 inproc,
-                 log,
-                 node_name ) );
 
 namespace {
 
@@ -825,25 +808,77 @@ bool isValidReliability( const Json& j )
     return s == "reliable" || s == "best_effort" || s == "besteffort";
 }
 
+void setLegacyReliability( const Json& value, Json& doc )
+{
+    if ( !isValidReliability( value ) )
+    {
+        return;
+    }
+    if ( !doc.contains( "qos_default" ) || !doc["qos_default"].is_object() )
+    {
+        doc["qos_default"] = Json::object();
+    }
+    doc["qos_default"]["reliability"] = value;
+}
+
+void setLegacyNetValue( Json& legacyNet, const char* key, const Json& value )
+{
+    if ( !legacyNet.is_object() )
+    {
+        legacyNet = Json::object();
+    }
+    legacyNet[ key ] = value;
+}
+
+Json sanitizeDiscovery( Json disc )
+{
+    if ( disc.is_object() && disc.contains( "enabled" )
+         && disc["enabled"].is_boolean() )
+    {
+        const bool enabled = disc["enabled"].get<bool>();
+        if ( !disc.contains( "scope" ) )
+        {
+            disc["scope"] = enabled ? "all" : "local";
+        }
+        disc.erase( "enabled" );
+    }
+    return disc;
+}
+
+Json mergeObjectOverlay( const Json& base, const Json& overlay )
+{
+    if ( !base.is_object() || !overlay.is_object() )
+    {
+        return overlay;
+    }
+    Json merged = base;
+    for ( auto it = overlay.begin(); it != overlay.end(); ++it )
+    {
+        merged[ it.key() ] = it.value();
+    }
+    return merged;
+}
+
 void normalizeLegacySchema( const Json& root, Json& doc )
 {
+    Json legacyNet = Json::object();
+
     // ---- 旧扁平根键（最低优先级）----
     copyStringKey( root, "uuid", doc, "uuid" );
+    copyStringKey( root, "node_name", doc, "node_name" );
     copyStringKey( root, "connect_endpoint", doc, "connect_endpoint" );
     copyStringKey( root, "listen_endpoint", doc, "listen_endpoint" );
-    copyStringKey( root, "multicast_interface", doc, "multicast_interface" );
-    copyStringKey( root, "rpc_listen_endpoint", doc, "rpc_listen_endpoint" );
-    copyStringKey( root, "rpc_connect_endpoint", doc, "rpc_connect_endpoint" );
     if ( root.contains( "connect_retry_ms" )
          && isNonNegativeNumber( root["connect_retry_ms"] ) )
     {
-        doc["connect_retry_ms"] =
-            static_cast<std::uint64_t>( root["connect_retry_ms"].get<double>() );
+        setLegacyNetValue( legacyNet,
+                           "connect_retry_ms",
+                           static_cast<std::uint64_t>(
+                               root["connect_retry_ms"].get<double>() ) );
     }
-    if ( root.contains( "reliability" )
-         && isValidReliability( root["reliability"] ) )
+    if ( root.contains( "reliability" ) )
     {
-        doc["reliability"] = root["reliability"];
+        setLegacyReliability( root["reliability"], doc );
     }
 
     // ---- 分组 node{}（覆盖旧扁平键）----
@@ -853,10 +888,9 @@ void normalizeLegacySchema( const Json& root, Json& doc )
     {
         copyStringKey( node, "uuid", doc, "uuid" );
         copyStringKey( node, "name", doc, "node_name" );
-        if ( node.contains( "reliability" )
-             && isValidReliability( node["reliability"] ) )
+        if ( node.contains( "reliability" ) )
         {
-            doc["reliability"] = node["reliability"];
+            setLegacyReliability( node["reliability"], doc );
         }
     }
 
@@ -864,7 +898,7 @@ void normalizeLegacySchema( const Json& root, Json& doc )
     const bool hasDisc = root.contains( "discovery" );
     if ( hasDisc && root["discovery"].is_object() )
     {
-        Json disc = root["discovery"];
+        Json disc = sanitizeDiscovery( root["discovery"] );
         if ( hasNode )
         {
             if ( isStringKey( node, "host_id" )
@@ -916,36 +950,57 @@ void normalizeLegacySchema( const Json& root, Json& doc )
         const Json& tr = root["transport"];
         copyStringKey( tr, "connect_endpoint", doc, "connect_endpoint" );
         copyStringKey( tr, "listen_endpoint", doc, "listen_endpoint" );
-        copyStringKey( tr, "multicast_interface", doc, "multicast_interface" );
         if ( tr.contains( "connect_retry_ms" )
              && isNonNegativeNumber( tr["connect_retry_ms"] ) )
         {
-            doc["connect_retry_ms"] = static_cast<std::uint64_t>(
-                tr["connect_retry_ms"].get<double>() );
-        }
-        if ( tr.contains( "rpc" ) && tr["rpc"].is_object() )
-        {
-            const Json& rpc = tr["rpc"];
-            copyStringKey( rpc, "listen_endpoint", doc, "rpc_listen_endpoint" );
-            copyStringKey( rpc, "connect_endpoint", doc, "rpc_connect_endpoint" );
-        }
-        else
-        {
-            copyStringKey( tr, "rpc_listen_endpoint", doc, "rpc_listen_endpoint" );
-            copyStringKey(
-                tr, "rpc_connect_endpoint", doc, "rpc_connect_endpoint" );
+            setLegacyNetValue( legacyNet,
+                               "connect_retry_ms",
+                               static_cast<std::uint64_t>(
+                                   tr["connect_retry_ms"].get<double>() ) );
         }
     }
 
     // ---- 同名配置段直接透传 ----
-    const char* sections[] = { "chunked", "shm", "net",      "registry",
+    const char* sections[] = { "chunked", "shm",     "net",      "registry",
                                "acl",     "node_role", "relay", "router",
                                "history", "inproc", "log" };
     for ( const char* key : sections )
     {
+        const std::string k( key );
+        if ( k == "net" )
+        {
+            if ( root.contains( key ) && root["net"].is_object() )
+            {
+                Json netDoc = root["net"];
+                // 旧 net.tcp_listen 归一化到 Config.listen_endpoint
+                if ( isStringKey( netDoc, "tcp_listen" ) )
+                {
+                    doc["listen_endpoint"] = netDoc["tcp_listen"];
+                    netDoc.erase( "tcp_listen" );
+                }
+                for ( auto it = legacyNet.begin(); it != legacyNet.end(); ++it )
+                {
+                    if ( !netDoc.contains( it.key() ) )
+                    {
+                        netDoc[ it.key() ] = it.value();
+                    }
+                }
+                doc["net"] = std::move( netDoc );
+            }
+            else if ( root.contains( key ) )
+            {
+                doc["net"] = root[key];
+            }
+            else if ( !legacyNet.empty() )
+            {
+                doc["net"] = legacyNet;
+            }
+            continue;
+        }
         if ( root.contains( key ) )
         {
-            doc[ key ] = root[ key ];
+            doc[ key ] = ( k == "discovery" ) ? sanitizeDiscovery( root[key] )
+                                              : root[key];
         }
     }
 
@@ -955,7 +1010,23 @@ void normalizeLegacySchema( const Json& root, Json& doc )
         const Json& q = root["qos"];
         if ( q.contains( "default" ) )
         {
-            doc["qos_default"] = q["default"];
+            Json qd = doc.contains( "qos_default" )
+                              && doc["qos_default"].is_object()
+                          ? doc["qos_default"]
+                          : Json::object();
+            const Json& incoming = q["default"];
+            if ( incoming.is_object() )
+            {
+                for ( auto it = incoming.begin(); it != incoming.end(); ++it )
+                {
+                    qd[ it.key() ] = it.value();
+                }
+            }
+            else
+            {
+                qd = incoming;
+            }
+            doc["qos_default"] = std::move( qd );
         }
         if ( q.contains( "topics" ) && q["topics"].is_array() )
         {
@@ -977,6 +1048,45 @@ void normalizeLegacySchema( const Json& root, Json& doc )
                 topics.push_back( std::move( rule ) );
             }
             doc["qos_topics"] = std::move( topics );
+        }
+    }
+
+    // ---- 新 schema：普通参数在根级，高级参数统一放 advanced{} ----
+    if ( root.contains( "advanced" ) && root["advanced"].is_object() )
+    {
+        const Json& adv = root["advanced"];
+        const char* advSections[] = { "chunked",    "discovery", "shm",
+                                      "net",        "registry",  "node_role",
+                                      "relay",      "router",    "history",
+                                      "inproc",     "log",       "qos_default",
+                                      "qos_topics", "acl" };
+        for ( const char* key : advSections )
+        {
+            if ( !adv.contains( key ) )
+            {
+                continue;
+            }
+            const std::string k( key );
+            Json value = adv[ key ];
+            if ( k == "discovery" )
+            {
+                value = sanitizeDiscovery( value );
+            }
+            if ( k == "net" && value.is_object()
+                 && isStringKey( value, "tcp_listen" ) )
+            {
+                doc["listen_endpoint"] = value["tcp_listen"];
+                value.erase( "tcp_listen" );
+            }
+            if ( doc.contains( k ) && doc[k].is_object()
+                 && value.is_object() )
+            {
+                doc[k] = mergeObjectOverlay( doc[k], value );
+            }
+            else
+            {
+                doc[k] = std::move( value );
+            }
         }
     }
 }
@@ -1056,27 +1166,6 @@ bool decodeArrayUnitAtomic( const Json& doc,
         YYMW_LOG_WARNING( "[config] %s", msg.c_str() );
         return false;
     }
-}
-
-bool parseRootReliability( const Json& doc, ::yymw::Reliability& out )
-{
-    if ( !doc.is_object() || !doc.contains( "reliability" )
-         || !doc["reliability"].is_string() )
-    {
-        return false;
-    }
-    const std::string s = doc["reliability"].get<std::string>();
-    if ( s == "reliable" )
-    {
-        out = ::yymw::Reliability::Reliable;
-        return true;
-    }
-    if ( s == "best_effort" || s == "besteffort" )
-    {
-        out = ::yymw::Reliability::BestEffort;
-        return true;
-    }
-    return false;
 }
 
 }  // namespace
@@ -1166,46 +1255,58 @@ bool loadRouterConfigFile( const std::string& path,
 
     std::vector<std::string> warnings;
 
-    // ---- 根级标量/字符串字段逐个独立解码 ----
+    // ---- 根级普通参数逐个独立解码 ----
     decodeUnitAtomic( doc, "uuid", nullptr, cfg.uuid, warnings );
     decodeUnitAtomic(
         doc, "connect_endpoint", nullptr, cfg.connect_endpoint, warnings );
     decodeUnitAtomic(
         doc, "listen_endpoint", nullptr, cfg.listen_endpoint, warnings );
-    decodeUnitAtomic(
-        doc, "multicast_interface", nullptr, cfg.multicast_interface, warnings );
-    decodeUnitAtomic( doc,
-                      "rpc_listen_endpoint",
-                      nullptr,
-                      cfg.rpc_listen_endpoint,
-                      warnings );
-    decodeUnitAtomic( doc,
-                      "rpc_connect_endpoint",
-                      nullptr,
-                      cfg.rpc_connect_endpoint,
-                      warnings );
-    decodeUnitAtomic(
-        doc, "connect_retry_ms", nullptr, cfg.connect_retry_ms, warnings );
     decodeUnitAtomic( doc, "node_name", nullptr, cfg.node_name, warnings );
-    parseRootReliability( doc, cfg.reliability );
-
-    // ---- 配置段 P1 隔离解码 ----
-    decodeUnitAtomic( doc, "chunked", nullptr, cfg.chunked, warnings );
-    decodeUnitAtomic( doc, "shm", nullptr, cfg.shm, warnings );
-    decodeUnitAtomic( doc, "discovery", nullptr, cfg.discovery, warnings );
-    decodeUnitAtomic( doc, "net", nullptr, cfg.net, warnings );
-    decodeUnitAtomic( doc, "registry", nullptr, cfg.registry, warnings );
     decodeUnitAtomic(
         doc, "qos_default", "qos.default", cfg.qos_default, warnings );
     decodeArrayUnitAtomic(
         doc, "qos_topics", "qos.topics", cfg.qos_topics, warnings );
     decodeUnitAtomic( doc, "acl", nullptr, cfg.acl, warnings );
-    decodeUnitAtomic( doc, "node_role", nullptr, cfg.node_role, warnings );
-    decodeUnitAtomic( doc, "relay", nullptr, cfg.relay, warnings );
-    decodeUnitAtomic( doc, "router", nullptr, cfg.router, warnings );
-    decodeUnitAtomic( doc, "history", nullptr, cfg.history, warnings );
-    decodeUnitAtomic( doc, "inproc", nullptr, cfg.inproc, warnings );
     decodeUnitAtomic( doc, "log", nullptr, cfg.log, warnings );
+
+    // ---- 高级参数段 P1 隔离解码 ----
+    decodeUnitAtomic(
+        doc, "chunked", nullptr, cfg.advanced.chunked, warnings );
+    decodeUnitAtomic( doc, "shm", nullptr, cfg.advanced.shm, warnings );
+    decodeUnitAtomic(
+        doc, "discovery", nullptr, cfg.advanced.discovery, warnings );
+    decodeUnitAtomic( doc, "net", nullptr, cfg.advanced.net, warnings );
+    decodeUnitAtomic(
+        doc, "registry", nullptr, cfg.advanced.registry, warnings );
+    // 注册表启动策略/回退传输枚举校验：非法值回退默认并告警
+    if ( cfg.advanced.registry.startup_policy != "retry"
+         && cfg.advanced.registry.startup_policy != "strict"
+         && cfg.advanced.registry.startup_policy != "fallback" )
+    {
+        const std::string msg =
+            "registry.startup_policy: invalid value '"
+            + cfg.advanced.registry.startup_policy + "', fallback to 'retry'";
+        warnings.push_back( msg );
+        YYMW_LOG_WARNING( "[config] %s", msg.c_str() );
+        cfg.advanced.registry.startup_policy = "retry";
+    }
+    if ( cfg.advanced.registry.fallback.transport != "tcp"
+         && cfg.advanced.registry.fallback.transport != "abstract_uds" )
+    {
+        const std::string msg =
+            "registry.fallback.transport: invalid value '"
+            + cfg.advanced.registry.fallback.transport + "', fallback to 'tcp'";
+        warnings.push_back( msg );
+        YYMW_LOG_WARNING( "[config] %s", msg.c_str() );
+        cfg.advanced.registry.fallback.transport = "tcp";
+    }
+    decodeUnitAtomic(
+        doc, "node_role", nullptr, cfg.advanced.node_role, warnings );
+    decodeUnitAtomic( doc, "relay", nullptr, cfg.advanced.relay, warnings );
+    decodeUnitAtomic( doc, "router", nullptr, cfg.advanced.router, warnings );
+    decodeUnitAtomic(
+        doc, "history", nullptr, cfg.advanced.history, warnings );
+    decodeUnitAtomic( doc, "inproc", nullptr, cfg.advanced.inproc, warnings );
 
     (void)warnings;
     if ( err != nullptr )

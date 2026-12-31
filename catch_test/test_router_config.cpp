@@ -78,7 +78,7 @@ TEST_CASE( "router config: comments + merge + precedence" )
     CHECK( cfg.node_name == "cam" );
     CHECK( cfg.discovery.host_id == "disc-host" );         // discovery 覆盖 node
     CHECK( cfg.connect_endpoint == "tcp/127.0.0.1:7447" ); // transport 覆盖扁平
-    CHECK( cfg.connect_retry_ms == 5000u );
+    CHECK( cfg.net.connect_retry_ms == 5000u );
     CHECK( cfg.discovery.lease_ms == 4000u );
     CHECK( cfg.chunked.enabled == false );
     CHECK( cfg.chunked.threshold == 777 );                 // 未出现字段保留
@@ -118,20 +118,21 @@ TEST_CASE( "router config: P1 isolation keeps section atomic" )
     const std::string path = tempPath( "p1" );
     writeFile( path, R"JSON5(
 {
-  "net": { "tcp_listen": "0.0.0.0:9999", "keepalive_ms": "bad-type" },
+  "listen_endpoint": "tcp/0.0.0.0:9999",
+  "net": { "keepalive_ms": "bad-type" },
   "discovery": { "beacon_ms": 111 },
   "registry": { "max_nodes": 99 },
   "uuid": "still-applied"
 }
 )JSON5" );
     yymw::Config cfg = yymw::Config::createDefault();
-    cfg.net.tcp_listen   = "keep-listen";
+    cfg.listen_endpoint = "tcp/127.0.0.1:1";
     cfg.net.keepalive_ms = 123;
     cfg.discovery.beacon_ms = 999;
     std::string err;
     CHECK( loadRouterConfigFile( path, cfg, &err ) );
-    CHECK( cfg.net.tcp_listen == "keep-listen" );   // 段内错误整段回滚
-    CHECK( cfg.net.keepalive_ms == 123u );
+    CHECK( cfg.listen_endpoint == "tcp/0.0.0.0:9999" );
+    CHECK( cfg.net.keepalive_ms == 123u );          // 段内错误整段回滚
     CHECK( cfg.discovery.beacon_ms == 111u );       // 其它段照常生效
     CHECK( cfg.registry.max_nodes == 99u );
     CHECK( cfg.uuid == "still-applied" );
@@ -141,14 +142,14 @@ TEST_CASE( "router config: P1 isolation keeps section atomic" )
     writeFile( path, R"JSON5(
 {
   "discovery": "not-an-object",
-  "net": { "tcp_listen": "0.0.0.0:8888" }
+  "listen_endpoint": "tcp/0.0.0.0:8888"
 }
 )JSON5" );
     yymw::Config c2 = yymw::Config::createDefault();
     c2.discovery.beacon_ms = 777;
     CHECK( loadRouterConfigFile( path, c2, &err ) );
     CHECK( c2.discovery.beacon_ms == 777u );
-    CHECK( c2.net.tcp_listen == "0.0.0.0:8888" );
+    CHECK( c2.listen_endpoint == "tcp/0.0.0.0:8888" );
     std::remove( path.c_str() );
 }
 
@@ -211,20 +212,19 @@ TEST_CASE( "router config: enum aliases and controlled strings" )
   "discovery": { "scope": "world" },
   "relay": { "fanout": "bad", "backpressure": "bad" },
   "inproc": { "overflow": "bad" },
-  "router": { "priority": 120, "peers": ["1.2.3.4:7447"] }
+  "router": { "peers": ["1.2.3.4:7447"] }
 }
 )JSON5" );
     yymw::Config cfg = yymw::Config::createDefault();
     std::string err;
     CHECK( loadRouterConfigFile( path, cfg, &err ) );
-    CHECK( cfg.reliability == yymw::Reliability::BestEffort );
+    CHECK( cfg.qos_default.reliability == yymw::Reliability::BestEffort );
     CHECK( cfg.shm.mode == yymw::ShmMode::External );
     CHECK( cfg.shm.alloc_mode == yymw::ShmAllocMode::Pooled );
     CHECK( cfg.discovery.scope == "all" );
     CHECK( cfg.relay.fanout == "shm" );
     CHECK( cfg.relay.backpressure == "drop_oldest" );
     CHECK( cfg.inproc.overflow == "drop_oldest" );
-    CHECK( cfg.router.priority == 120 );
     REQUIRE( cfg.router.peers.size() == 1 );
     std::remove( path.c_str() );
 
@@ -236,10 +236,10 @@ TEST_CASE( "router config: enum aliases and controlled strings" )
 }
 )JSON5" );
     yymw::Config c2 = yymw::Config::createDefault();
-    c2.reliability = yymw::Reliability::BestEffort;
+    c2.qos_default.reliability = yymw::Reliability::BestEffort;
     c2.shm.mode    = yymw::ShmMode::Disabled;
     CHECK( loadRouterConfigFile( path, c2, &err ) );
-    CHECK( c2.reliability == yymw::Reliability::BestEffort );
+    CHECK( c2.qos_default.reliability == yymw::Reliability::BestEffort );
     CHECK( c2.shm.mode == yymw::ShmMode::Disabled );
     std::remove( path.c_str() );
 }
@@ -278,14 +278,14 @@ TEST_CASE( "router config: bridge json files load" )
     CHECK( loadRouterConfigFile(
         bridgePath( "router_linux.json" ), linuxCfg, &err ) );
     CHECK( linuxCfg.node_name == "bridge-router" );
-    CHECK( linuxCfg.net.tcp_listen == "0.0.0.0:7447" );
+    CHECK( linuxCfg.listen_endpoint == "tcp/0.0.0.0:7447" );
     CHECK( linuxCfg.node_role.router );
     CHECK( linuxCfg.router.enabled );
     CHECK( !linuxCfg.router.control_services );
     CHECK( linuxCfg.relay.fanout == "copy" );
     CHECK( linuxCfg.shm.mode == yymw::ShmMode::Disabled );
     CHECK( !linuxCfg.registry.enabled );
-    CHECK( !linuxCfg.discovery.enabled );
+    CHECK( linuxCfg.discovery.scope == "local" );
 
     yymw::Config androidCfg = yymw::Config::createDefault();
     CHECK( loadRouterConfigFile(

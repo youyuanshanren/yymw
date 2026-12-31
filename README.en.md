@@ -81,7 +81,7 @@ yymw/
 │   ├── 已实现功能.md             # Implemented feature list (incl. yymw-router / fixed relay / history replay / in-process typed bus / PubScope / logging & version)
 │   ├── 待实现功能.md             # Future roadmap: OPT-02~05 status, registry follow-ups and milestones
 │   ├── 缺陷与问题记录.md         # Bug/defect log: symptoms, causes, fixes, known issues and troubleshooting notes
-│   ├── archive/                  # Pending review proposals (registry-unavailable fix)
+│   ├── archive/                  # Pending review proposals
 │   └── doxygen/                  # Doxygen configuration
 ├── libyymw/                      # Library core (source + public headers)
 │   ├── include/
@@ -158,8 +158,10 @@ yymw/
 
 yymw::Config cfg = yymw::Config::createDefault();
 cfg.node_name = "camera-front";
-cfg.net.interfaces = {"192.168.42.1"};              // Dual NIC must explicitly specify
-cfg.discovery.unicast_peers = {"192.168.42.129:7400"}; // Fallback when multicast unavailable
+// Ordinary parameters live at Config top level; tuning/deployment details live in Config::advanced
+// (legacy top-level aliases such as cfg.net.* / cfg.discovery.* remain available)
+cfg.advanced.net.interfaces = {"192.168.42.1"};              // Dual NIC must explicitly specify
+cfg.advanced.discovery.unicast_peers = {"192.168.42.129:7400"}; // Fallback when multicast unavailable
 
 auto mw = std::make_unique<yymw::Middleware>();
 if (!mw->initialize(cfg)) { return 1; }             // backendName() == "core"
@@ -278,53 +280,27 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 
 `libyymw` accepts `yymw::Config` structs only; the `yymw-router` process parses config files with its bundled yypack JSON macros (supports `//` and `/* */` comments, missing fields keep preset values, unknown keys ignored, invalid enums keep previous values, section/field errors warn and are isolated). Runtime environment variables share one entry point in `yymw/environment.h` (6 library variables: `YYMW_LOG`, `YYMW_HOST_ID`, `YYMW_REGISTRY_DIR`, `YYMW_IPC_DIR`, `YYMW_ENABLE_QNX_TYPED_MEM`, `YYMW_QNX_TYPED_MEM_PATH`); default `FillMissing` precedence: explicit C++/JSON value > env var > compiled default/OS probe.
 
+Configuration has two layers: ordinary parameters at the root (usually zero config for plug-and-play topic interconnection) and tuning/deployment details under `advanced{}`; legacy root sections remain accepted. Shorthand names below such as `discovery.scope`, `registry.auto_connect`, and `router.peers` map to `Config::advanced.<section>.<field>` in C++ and `advanced.<section>.<field>` in JSON (legacy top-level C++ aliases remain available).
+
 ```jsonc
 {
-  "node": { "name": "camera-front", "host_id": "" },
-  "net": {
-    "interfaces": ["192.168.42.1"],
-    "tcp_listen": "0.0.0.0:7447",
-    "ipc_mode": "uds",
-    "ipc_rcvbuf_bytes": 4194304
-  },
-  "discovery": {
-    "enabled": true,
-    "scope": "all",
-    "mcast_group": "239.255.42.1", "mcast_port": 7400,
-    "unicast_peers": ["192.168.42.129:7400"]
-  },
-  "node_role": { "system_id": "", "router": false },
-  "router": {
-    "enabled": false, "advertise": true, "control_services": true,
-    "peers": []
-  },
-  "relay": { "enabled": true, "fanout": "shm", "direct_fallback": true },
-  "registry": {
-    "enabled": true, "segment_name": "yymw_registry",
-    "heartbeat_ms": 1000, "dead_ms": 3000, "auto_connect": true
-  },
-  "shm": {
-    "mode": "auto", "threshold": 4096,
-    "alloc_mode": "pooled", "pool_slot_size": 8388608, "pool_slot_count": 8,
-    "fallback_copy": true, "allow_any_peer_uid": false
-  },
-  "chunked": { "enabled": true, "threshold": 2048, "chunk_size": 1400 },
-  "qos": {
-    "default": { "reliability": "reliable", "history": "keep_last", "depth": 64 },
-    "topics": [
-      { "pattern": "vehicle/camera/**", "reliability": "best_effort", "transport": "mcast" },
-      { "pattern": "vehicle/control/#", "reliability": "reliable", "priority": 9 }
-    ]
-  },
-  "acl": {
-    "allow_nodes": ["camera-*", "display-*"],
-    "deny_nodes": [], "allow_cidrs": ["192.168.42.0/24"],
-    "deny_topics": ["secret/**"], "allow_topics": []
-  },
-  "rpc": { "default_timeout_ms": 10000 },
-  "inproc": {
-    "enabled": true, "workers": 1, "queue_capacity": 1024,
-    "overflow": "drop_oldest", "pool_capacity": 0, "enable_frame_pool": true
+  // ---- ordinary parameters ----
+  "node_name": "camera-front",
+  "listen_endpoint": "tcp/0.0.0.0:7447",
+  "qos_default": { "reliability": "reliable", "history": "keep_last", "depth": 64 },
+  "qos_topics": [
+    { "pattern": "vehicle/camera/**", "reliability": "best_effort", "transport": "mcast" }
+  ],
+  "acl": { "allow_nodes": ["camera-*"], "deny_topics": ["secret/**"] },
+
+  // ---- advanced parameters ----
+  "advanced": {
+    "discovery": { "scope": "all", "unicast_peers": ["192.168.42.129:7400"] },
+    "net": { "interfaces": ["192.168.42.1"] },
+    "registry": { "enabled": true, "startup_policy": "retry" },
+    "shm": { "mode": "auto" },
+    "chunked": { "enabled": true },
+    "inproc": { "enabled": true }
   }
 }
 ```
@@ -333,12 +309,14 @@ Minimal deployment for cross-device all-through-router (device B router; device 
 
 ```jsonc
 {
-  "node": { "name": "yymw-router", "uuid": "", "host_id": "" },
-  "net": { "tcp_listen": "0.0.0.0:7447" },
-  "node_role": { "router": true, "system_id": "dev-b" },
-  "discovery": { "scope": "local" },
-  "router": { "enabled": true, "peers": ["192.168.42.1:7447"] },
-  "relay": { "enabled": true, "fanout": "shm" }
+  "node_name": "yymw-router",
+  "listen_endpoint": "tcp/0.0.0.0:7447",
+  "advanced": {
+    "node_role": { "router": true, "system_id": "dev-b" },
+    "discovery": { "scope": "local" },
+    "router": { "enabled": true, "peers": ["192.168.42.1:7447"] },
+    "relay": { "enabled": true, "fanout": "shm" }
+  }
 }
 ```
 
@@ -355,7 +333,7 @@ Endpoint format: `tcp/192.168.42.1:7447`, `udp/...`, `mcast/239.255.0.1:7400@if=
 | [`docs/已实现功能.md`](docs/已实现功能.md)                                 | Currently implemented feature list (incl. yymw-router / fixed relay single-entry fanout / HistoryStore history replay / in-process typed bus / PubScope / logging & version API) |
 | [`docs/待实现功能.md`](docs/待实现功能.md)                                 | Future roadmap: OPT-02~05 status, standalone feature plans, registry follow-ups and risks |
 | [`docs/缺陷与问题记录.md`](docs/缺陷与问题记录.md)                         | Bug/defect log: symptoms, causes, fixes, known unresolved issues and troubleshooting notes |
-| [`docs/archive/`](docs/archive/)                                           | Archived pending-review proposals (registry-unavailable fix & registryless interconnect) |
+| [`docs/archive/`](docs/archive/)                                           | Archived pending-review proposals (none currently) |
 | [`scripts/pkg/USAGE.md`](scripts/pkg/USAGE.md)                             | `scripts/package.sh` produced `dist/yymw` integration package usage guide (headers, static/dynamic libs, `find_package(yymw)`)                                                                           |
 
 ---
@@ -431,7 +409,7 @@ Special cases and constraints:
   chain; route depth = 1, cross-subnet latency is a single hop. Listening on `0.0.0.0` lets both
   NICs connect in.
 - **Business nodes need zero cross-device config**: each only needs one `connect_endpoint` to the
-  Linux router, with discovery / registry / SHM disabled (`discovery.enabled=false`,
+  Linux router, with discovery / registry / SHM disabled (`discovery.scope=local`,
   `registry.enabled=false`, `shm.mode=disabled`) — deterministic, no multicast dependency.
 - **Cross-system always copies**: `relay.fanout="copy"` (no SHM across hosts); large frames go
   over TCP streaming + length prefix, no chunking. Same-machine segments can enable SHM

@@ -61,6 +61,7 @@ set(YYMW_TEST_LIST
     test_registry_crash
     test_registry_corruption
     test_registry_retry_e2e
+    test_registry_fallback_e2e
     test_acl_runtime
     test_topic_stats
     test_pubsub_fanout
@@ -110,7 +111,7 @@ foreach(test_name ${YYMW_TEST_LIST})
     set_tests_properties(${test_name} PROPERTIES SKIP_RETURN_CODE 77)
     # router e2e 同时拉起 3~4 个后端事件循环，对 CPU 争抢敏感：标记串行，
     # 避免 -j 并行下因调度延迟使 wait_until 超时（单独/串行均稳定通过）。
-    if(test_name STREQUAL "test_router_relay_e2e" OR test_name STREQUAL "test_router_history_e2e" OR test_name STREQUAL "test_router_chain_e2e")
+    if(test_name STREQUAL "test_router_relay_e2e" OR test_name STREQUAL "test_router_history_e2e" OR test_name STREQUAL "test_router_chain_e2e" OR test_name STREQUAL "test_registry_fallback_e2e")
         set_tests_properties(${test_name} PROPERTIES RUN_SERIAL TRUE)
     endif()
     # Catch2 在 Android 上会调用 __android_log_write，需要链接 -llog

@@ -274,6 +274,16 @@ public:
      ************************************************************************/
     std::vector<LocalNodeInfo> localNodes() const override;
 
+    /************************************************************************
+     * @brief   获取最近一次初始化/生命周期失败的结构化错误
+     * @return  ErrorInfo；Ok 表示无致命错误
+     * **********************************************************************
+     * @remarks
+     * strict 模式注册表打开失败时返回非 Ok，供 Middleware::lastError() 在
+     * backend.reset() 前拷出。
+     ************************************************************************/
+    [[nodiscard]] ErrorInfo lastError() const override;
+
     // ---- 供 pub/sub 后端调用的内部接口（CoreBackend 生命周期由 Middleware
     //      保证长于其创建的 Publisher/Subscriber）----
 

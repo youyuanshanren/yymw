@@ -93,6 +93,14 @@ enum class ErrorCode : std::uint32_t
     DiscoveryPeerNotFound = 4002,
     DiscoveryLeaseExpired = 4003,
     DiscoveryNoMatch      = 4004,
+    /// 注册表打开失败（strict 下初始化致命）
+    RegistryUnavailable      = 4005,
+    /// 注册表路径权限不足（EACCES/EPERM）
+    RegistryPermissionDenied = 4006,
+    /// 注册表空间/槽位不足（ENOSPC/槽满）
+    RegistryNoSpace          = 4007,
+    /// fallback 引导端口被非本协议进程占用
+    BootstrapEndpointConflict = 4008,
 
     // ---- 共享内存 5000 ----
     ShmError           = 5001,

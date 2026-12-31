@@ -52,6 +52,7 @@ list(APPEND YYMW_SOURCES
     src/backend/core/shm_plane.cpp
     src/backend/core/discovery_manager.cpp
     src/backend/core/shm_global_registry.cpp
+    src/backend/core/loopback_directory.cpp
     src/backend/core/rpc_dispatcher.cpp
     src/backend/core/history_store.cpp
     src/backend/core/transport/tcp_transport.cpp

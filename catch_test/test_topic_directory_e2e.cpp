@@ -70,7 +70,6 @@ yymw::Config makeNode(const char* name, std::uint16_t beacon_port,
     c.registry.enabled = false;                 // 关注册表 → 专测 beacon 路径
     c.registry.auto_connect = false;
     c.listen_endpoint = "tcp/127.0.0.1:0";      // 临时 TCP 控制面（随 beacon 通告）
-    c.discovery.enabled = true;
     c.discovery.mcast_group = "0.0.0.0";        // 非组播 → 单播 socket
     c.discovery.mcast_port = beacon_port;
     c.discovery.beacon_ms = 100;

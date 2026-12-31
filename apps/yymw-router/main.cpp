@@ -219,9 +219,9 @@ int runDaemon( const Options& opt )
         cfg.node_name = "yymw-router";
     }
     // router 必须可被连接：确保有监听（0 端口自动分配，经 HELLO/beacon 通告）
-    if ( cfg.net.tcp_listen.empty() && cfg.listen_endpoint.empty() )
+    if ( cfg.listen_endpoint.empty() )
     {
-        cfg.net.tcp_listen = "0.0.0.0:7447";
+        cfg.listen_endpoint = "tcp/0.0.0.0:7447";
     }
 
     yymw::Middleware mw;
@@ -237,7 +237,7 @@ int runDaemon( const Options& opt )
     std::printf( "yymw-router started: node=%s listen=%s\n"
                  "  advertise=%d relay=%d control=%d history=%zu pattern(s)\n",
                  mw.stats().node_id.c_str(),
-                 cfg.net.tcp_listen.c_str(),
+                 cfg.listen_endpoint.c_str(),
                  cfg.router.advertise ? 1 : 0,
                  cfg.relay.enabled ? 1 : 0,
                  cfg.router.control_services ? 1 : 0,

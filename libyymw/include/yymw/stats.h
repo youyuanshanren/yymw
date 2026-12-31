@@ -74,6 +74,12 @@ struct NodeStats
     std::uint64_t registry_reclaims = 0;      ///< 运行期槽位重新认领次数
     std::uint64_t registry_reopens  = 0;      ///< 退避重试打开成功次数
     std::vector<TopicStats> topics;
+    // ---- 注册表启动策略与本机 fallback 可观测性 ----
+    std::string registry_mode;        ///< "shm" | "loopback_directory" | "disabled"
+    std::string bootstrap_role;       ///< "none" | "leader" | "follower" | "reconnecting"
+    std::string bootstrap_endpoint;   ///< 如 "tcp/127.0.0.1:17832" 或 "uds/@yymw_ldb_xxxx"
+    std::string bootstrap_generation; ///< 当前 Leader 任期 generation_id
+    std::string fallback_reason;      ///< 进入/维持 fallback 的原因
 };
 
 }  // namespace yymw

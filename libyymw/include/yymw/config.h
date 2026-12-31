@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "yymw/acl.h"
@@ -168,9 +169,6 @@ struct YYMW_API DiscoveryConfig
     /// 本节点通告给对端的业务不透明元数据（视频格式等，由应用解释）
     std::string metadata;
 
-    /// 发现总开关（DESIGN §11.2 discovery.enabled）
-    bool enabled = true;
-
     /// 组播 beacon 组地址（默认 239.255.42.1）
     std::string mcast_group = "239.255.42.1";
 
@@ -202,11 +200,7 @@ struct YYMW_API NetConfig
     /// 参与收发/组播的网卡 IP 列表；空 = 全部（双网卡必须显式指定）
     std::vector<std::string> interfaces;
 
-    /// TCP 监听端点（如 "0.0.0.0:7447"）；空 = 用 Config.listen_endpoint 或自动
-    std::string tcp_listen;
-
     bool enable_udp = true;
-    bool enable_ws  = false;
 
     /// 连接重试窗口（毫秒）
     std::uint32_t connect_retry_ms = 30000;
@@ -270,6 +264,31 @@ struct YYMW_API NetConfig
 };
 
 /************************************************************************
+ * @brief   本机引导目录配置（注册表不可用时的回退互联通道）
+ * @date    2026-12-31
+ * **********************************************************************
+ * @remarks
+ * 仅在 registry.startup_policy="fallback" 时启用。默认使用 127.0.0.1
+ * loopback TCP（全平台一致、跨 SELinux 域确定性），抽象 UDS 仅 Linux/
+ * Android 且需同组所有进程显式统一配置。
+ ************************************************************************/
+struct YYMW_API RegistryFallbackConfig
+{
+    /// 引导目录传输："tcp"（默认，127.0.0.1 loopback）或
+    /// "abstract_uds"（仅 Linux/Android，需同组所有进程显式配成一致）
+    std::string transport = "tcp";
+
+    /// 显式指定引导端口；0 = 按 segment_name 确定性哈希到
+    /// [bootstrap_port_base, bootstrap_port_base + bootstrap_port_range)
+    std::uint16_t bootstrap_port       = 0;
+    std::uint32_t bootstrap_port_base  = 17450;
+    std::uint32_t bootstrap_port_range = 1000;
+
+    /// 可选共享口令（默认空 = 不校验）；跨不可信 UID 环境建议配置
+    std::string token;
+};
+
+/************************************************************************
  * @brief   本机全局注册表配置（DESIGN §9.2 / §11.2 registry）
  * @date    2026-12-07
  * **********************************************************************
@@ -302,6 +321,15 @@ struct YYMW_API RegistryConfig
     /// IP。
     /// 未配置任何监听端点时，本节点会自动监听临时端口（否则无法被同机对端直连）。
     bool auto_connect = true;
+
+    /// 启动策略："retry"（默认，失败后台退避重试、initialize 返回 true）|
+    /// "strict"（首次同步打开失败即回滚并令 initialize 返回 false）|
+    /// "fallback"（常驻 Loopback Directory 与 registry 双源并存，覆盖注册表
+    /// 全员不可用与部分进程不可用两种形态）
+    std::string startup_policy = "retry";
+
+    /// Loopback Directory 配置（startup_policy="fallback" 生效）
+    RegistryFallbackConfig fallback;
 };
 
 /************************************************************************
@@ -354,9 +382,6 @@ struct YYMW_API RouterConfig
 {
     /// router 总开关（yymw-router 进程置 true）
     bool enabled = false;
-
-    /// 预留优先级位（固定 relay 形态下不参与选举，保留字段语义兼容）
-    int priority = 100;
 
     /// 是否在 beacon caps 通告 kCapRouter|kCapRelay|kCapDirectory
     bool advertise = true;
@@ -440,53 +465,27 @@ struct YYMW_API LogConfig
 };
 
 /************************************************************************
- * @brief   通用配置
- * @date    2026-12-07
+ * @brief   高级参数集合（调优 / 平台特化 / router 部署细节）
+ * @date    2026-12-31
  * **********************************************************************
  * @remarks
+ * 普通业务节点只需关注 Config 顶层普通参数（node_name / uuid /
+ * connect_endpoint / listen_endpoint / qos / acl / log），其余细节统一收口
+ * 到 Config::advanced；Config 仍保留旧顶层访问名作为兼容别名。
  ************************************************************************/
-struct YYMW_API Config
+struct YYMW_API AdvancedConfig
 {
-    /// 显式连接端点，如 "tcp/192.168.42.1:7447"
-    std::string connect_endpoint;
-
-    /// 监听端点，如 "tcp/0.0.0.0:7447"
-    std::string listen_endpoint;
-
-    /// 节点唯一标识；为空时自动生成
-    std::string uuid;
-
-    Reliability reliability = Reliability::Reliable;
-
-    /// connect 方建连失败后的重试窗口（毫秒）；0 = 不重试。
-    /// 默认 30000：覆盖"对端监听晚于本端启动"的任意顺序场景。
-    std::uint32_t connect_retry_ms = 30000;
-
-    /// 组播使用的网卡（可选）
-    std::string multicast_interface;
-
     /// 大消息自动分块（拷贝模式可靠传输）
     ChunkedConfig chunked;
-
-    /// RPC 端点（仅注入的自定义传输后端使用；空 = 后端默认端口）
-    /// 自研 core 后端不使用这两个字段。
-    std::string rpc_listen_endpoint;
-    std::string rpc_connect_endpoint;
 
     /// 节点发现 / 掉线检测
     DiscoveryConfig discovery;
 
+    /// 共享内存配置
     ShmConfig shm;
 
     /// 网络传输配置（DESIGN §11.2 net）
     NetConfig net;
-
-    /// 全局 QoS 默认 + topic 级规则（DESIGN §5.5 / §11.2 qos）
-    QosConfig qos_default;
-    std::vector<QosTopicRule> qos_topics;
-
-    /// 访问控制（DESIGN §12）
-    AclConfig acl;
 
     /// 本机全局注册表（DESIGN §9.2）
     RegistryConfig registry;
@@ -499,12 +498,153 @@ struct YYMW_API Config
 
     /// 进程内类型化消息总线（进程内类型化总线设计 §4.1）
     InprocConfig inproc;
+};
+
+/************************************************************************
+ * @brief   通用配置
+ * @date    2026-12-07
+ * **********************************************************************
+ * @remarks
+ * 配置分为两层：
+ *   - 普通参数（Config 顶层）：傻瓜连接通常无需修改即可同机/局域网互通，
+ *     仅按需设置 node_name、listen_endpoint、qos_topics、acl 等；
+ *   - 高级参数（Config::advanced）：调优、平台适配、router 部署等细节。
+ * 为兼容旧代码，顶层仍提供 chunked/discovery/shm/net/registry/node_role/
+ * relay/router/history/inproc 引用别名，等价于 advanced 内同名字段。
+ ************************************************************************/
+struct YYMW_API Config
+{
+    /// 显式连接端点，如 "tcp/192.168.42.1:7447"
+    std::string connect_endpoint;
+
+    /// 监听端点，如 "tcp/0.0.0.0:7447"；空 = 自动
+    std::string listen_endpoint;
+
+    /// 节点唯一标识；为空时自动生成
+    std::string uuid;
+
+    /// 全局 QoS 默认 + topic 级规则（DESIGN §5.5 / §11.2 qos）
+    QosConfig qos_default;
+    std::vector<QosTopicRule> qos_topics;
+
+    /// 访问控制（DESIGN §12）
+    AclConfig acl;
 
     /// 日志级别配置（对应环境变量 YYMW_LOG）
     LogConfig log;
 
-    /// 本节点名称（发现通告 / ACL 节点名维度）；空 = 自动生成 "node-" + uuid 前 8 位 hex
+    /// 本节点名称（发现通告 / ACL 节点名维度）；空 = 自动生成
     std::string node_name;
+
+    /// 高级参数
+    AdvancedConfig advanced;
+
+    /// 兼容别名（等价于 advanced.chunked，后续版本可能移除）
+    ChunkedConfig& chunked;
+    DiscoveryConfig& discovery;
+    ShmConfig& shm;
+    NetConfig& net;
+    RegistryConfig& registry;
+    NodeRoleConfig& node_role;
+    RelayConfig& relay;
+    RouterConfig& router;
+    HistoryConfig& history;
+    InprocConfig& inproc;
+
+    Config()
+        : advanced(),
+          chunked( advanced.chunked ),
+          discovery( advanced.discovery ),
+          shm( advanced.shm ),
+          net( advanced.net ),
+          registry( advanced.registry ),
+          node_role( advanced.node_role ),
+          relay( advanced.relay ),
+          router( advanced.router ),
+          history( advanced.history ),
+          inproc( advanced.inproc )
+    {
+    }
+
+    Config( const Config& other )
+        : connect_endpoint( other.connect_endpoint ),
+          listen_endpoint( other.listen_endpoint ),
+          uuid( other.uuid ),
+          qos_default( other.qos_default ),
+          qos_topics( other.qos_topics ),
+          acl( other.acl ),
+          log( other.log ),
+          node_name( other.node_name ),
+          advanced( other.advanced ),
+          chunked( advanced.chunked ),
+          discovery( advanced.discovery ),
+          shm( advanced.shm ),
+          net( advanced.net ),
+          registry( advanced.registry ),
+          node_role( advanced.node_role ),
+          relay( advanced.relay ),
+          router( advanced.router ),
+          history( advanced.history ),
+          inproc( advanced.inproc )
+    {
+    }
+
+    Config( Config&& other ) noexcept
+        : connect_endpoint( std::move( other.connect_endpoint ) ),
+          listen_endpoint( std::move( other.listen_endpoint ) ),
+          uuid( std::move( other.uuid ) ),
+          qos_default( std::move( other.qos_default ) ),
+          qos_topics( std::move( other.qos_topics ) ),
+          acl( std::move( other.acl ) ),
+          log( std::move( other.log ) ),
+          node_name( std::move( other.node_name ) ),
+          advanced( std::move( other.advanced ) ),
+          chunked( advanced.chunked ),
+          discovery( advanced.discovery ),
+          shm( advanced.shm ),
+          net( advanced.net ),
+          registry( advanced.registry ),
+          node_role( advanced.node_role ),
+          relay( advanced.relay ),
+          router( advanced.router ),
+          history( advanced.history ),
+          inproc( advanced.inproc )
+    {
+    }
+
+    Config& operator=( const Config& other )
+    {
+        if ( this != &other )
+        {
+            connect_endpoint = other.connect_endpoint;
+            listen_endpoint  = other.listen_endpoint;
+            uuid             = other.uuid;
+            qos_default      = other.qos_default;
+            qos_topics       = other.qos_topics;
+            acl              = other.acl;
+            log              = other.log;
+            node_name        = other.node_name;
+            advanced         = other.advanced;
+        }
+        return *this;
+    }
+
+    Config& operator=( Config&& other ) noexcept
+    {
+        if ( this != &other )
+        {
+            connect_endpoint = std::move( other.connect_endpoint );
+            listen_endpoint  = std::move( other.listen_endpoint );
+            uuid             = std::move( other.uuid );
+            qos_default      = std::move( other.qos_default );
+            qos_topics       = std::move( other.qos_topics );
+            acl              = std::move( other.acl );
+            log              = std::move( other.log );
+            node_name        = std::move( other.node_name );
+            advanced         = std::move( other.advanced );
+        }
+        return *this;
+    }
 
     /************************************************************************
      * @brief   创建并返回各字段为默认值的 Config 对象
@@ -514,7 +654,7 @@ struct YYMW_API Config
      * node_name 为空时自动生成 "node-" + uuid 前 8 位 hex（见
      * NodeContext::init；uuid 未配置时亦为每进程随机生成）
      ************************************************************************/
-    static Config createDefault() { return {}; }
+    static Config createDefault() { return Config(); }
 };
 
 }  // namespace yymw

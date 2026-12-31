@@ -596,6 +596,7 @@ int claimSlot( void* base,
 // 可，无需目录写权限）；长度只增不缩（缩容会让旧映射访问越界页触发 SIGBUS）。
 // 调用方须持有该 fd 的 flock(LOCK_EX)（或接受无锁退化）。返回 true 表示
 // 段现在可重新探测/挂接（可能复检时发现已被他进程修好）。
+#if !defined( _WIN32 )
 bool repairSegmentInPlace( int fd,
                            const std::string& path,
                            std::uint32_t slot_count,
@@ -642,6 +643,7 @@ bool repairSegmentInPlace( int fd,
 #endif
     return true;
 }
+#endif  // !_WIN32
 
 #endif  // YYMW_POSIX_REG
 
@@ -1165,7 +1167,9 @@ std::vector<std::string> ShmGlobalRegistry::tick()
     if ( probeHeader( base, map_size_ ).state != SegProbeState::kOk )
     {
         publishHeader( base, n, generation_, self_.pid );
+#if !defined( _WIN32 )
         ::msync( base, headerArea(), MS_SYNC );
+#endif
         ++repairs_;
         YYMW_CORE_LOG( 1,
                        "registry: 运行期检测到头部损坏，已原地重写头部（保留槽位）"

@@ -15,11 +15,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -33,6 +35,7 @@
 #include "discovery_manager.h"
 #include "frame_codec.h"
 #include "history_store.h"
+#include "loopback_directory.h"
 #include "node_context.h"
 #include "qos_scheduler.h"
 #include "router.h"
@@ -158,6 +161,14 @@ struct CoreBackend::Impl
     std::unique_ptr<core::Router> router;
     std::unique_ptr<core::DiscoveryManager> discovery;  // beacon/租约发现（M4）
     std::unique_ptr<core::ShmGlobalRegistry> registry;  // 本机全局注册表（M4）
+    std::unique_ptr<core::LoopbackDirectory> ldb;       // fallback 引导目录
+    bool fallback_active = false;  // registry.enabled && policy=="fallback"
+    // 注册表/fallback 错误与生命周期状态
+    mutable std::mutex error_m_;
+    ErrorInfo last_error_;
+    std::string registry_last_path_;
+    std::string registry_last_error_;
+    ErrorInfo registry_failure_;
     // 保护 registry unique_ptr 的发布/替换/reset 与业务线程解引用之间的
     // UAF 窗口（autoconn 守护线程会退避重试并重建 registry）。锁内只做
     // 判空/快照拷贝，禁止持锁拨号或 join，避免非递归锁重入死锁。
@@ -191,6 +202,10 @@ struct CoreBackend::Impl
     std::unique_ptr<core::RpcDispatcher> rpc_disp;  // RPC 客户端在途派发（M5）
     std::shared_ptr<core::Lane> rpc_lane;  // 服务端 handler 串行 lane（M5）
     std::atomic<bool> initialized { false };
+    // 部分初始化回滚生命周期：started_ 置位早于任何资源创建，teardown_done_
+    // 保证 shutdown 幂等且能回收中途失败（如 strict 注册表打开失败）的资源。
+    std::atomic<bool> started_ { false };
+    std::atomic<bool> teardown_done_ { false };
 
     // ---- router 固定 relay / 历史回看（DESIGN §18；非 router 节点全部闲置）----
     bool is_router = false;  // node_role.router && router.enabled
@@ -500,6 +515,10 @@ struct CoreBackend::Impl
                 registry->updateTopics( host_pubs, subs );
             }
         }
+        if ( ldb )
+        {
+            ldb->updateTopics( host_pubs, subs );
+        }
         if ( discovery )
         {
             core::BeaconTopics t;
@@ -509,21 +528,90 @@ struct CoreBackend::Impl
         }
     }
 
-    // 单轮扫描：注册表存活节点 × 本地 pub/sub 兴趣匹配 → 自动直连。
+    // 收集本机自动建连候选快照：registry 存活节点 ∪ fallback 目录成员，
+    // 按 node_id 去重（同一 node_id 以 registry 为基础，目录补齐缺字段/心跳）。
+    std::vector<LocalNodeInfo> collectLocalScanNodes()
+    {
+        std::vector<LocalNodeInfo> nodes;
+        {
+            std::lock_guard<std::mutex> lk( registry_m_ );
+            if ( registry && registry->active() )
+            {
+                nodes = registry->listAlive();
+            }
+        }
+        if ( ldb && ldb->ready() )
+        {
+            auto dir_nodes = ldb->snapshot();
+            std::unordered_map<std::string, std::size_t> index;
+            for ( std::size_t i = 0; i < nodes.size(); ++i )
+            {
+                index[ nodes[ i ].node_id ] = i;
+            }
+            for ( auto& dn : dir_nodes )
+            {
+                if ( dn.node_id.empty() || dn.node_id == ctx.uuid_hex )
+                {
+                    continue;
+                }
+                auto it = index.find( dn.node_id );
+                if ( it == index.end() )
+                {
+                    index[ dn.node_id ] = nodes.size();
+                    nodes.push_back( std::move( dn ) );
+                }
+                else
+                {
+                    auto& dst = nodes[ it->second ];
+                    if ( dn.last_heartbeat_ms > dst.last_heartbeat_ms )
+                    {
+                        dst.last_heartbeat_ms = dn.last_heartbeat_ms;
+                    }
+                    if ( dst.name.empty() )
+                    {
+                        dst.name = dn.name;
+                    }
+                    if ( dst.host_id.empty() )
+                    {
+                        dst.host_id = dn.host_id;
+                    }
+                    if ( dst.ctrl_port == 0 )
+                    {
+                        dst.ctrl_port = dn.ctrl_port;
+                    }
+                    if ( dst.caps == 0 )
+                    {
+                        dst.caps = dn.caps;
+                    }
+                    dst.has_shm = dst.has_shm || dn.has_shm;
+                    if ( dst.publish_topics.empty() )
+                    {
+                        dst.publish_topics = dn.publish_topics;
+                    }
+                    if ( dst.subscribe_topics.empty() )
+                    {
+                        dst.subscribe_topics = dn.subscribe_topics;
+                    }
+                }
+            }
+        }
+        return nodes;
+    }
+
+    // 单轮扫描：候选节点 × 本地 pub/sub 兴趣匹配 → 自动直连。
     // 发起方裁决：uuid 字典序小者优先，防双方同时互拨（重复连接由 HELLO
     // 去重兜底）。
     void autoconnectScan()
     {
-        // 锁内只拷贝存活节点快照；后续主题匹配与 TCP 拨号全部在锁外，
-        // 避免持 registry_m_ 拨号，也避免与重试替换互斥成死锁。
-        std::vector<LocalNodeInfo> nodes;
+        auto nodes = collectLocalScanNodes();
+        autoconnectScanNodes( nodes );
+    }
+
+    void autoconnectScanNodes( const std::vector<LocalNodeInfo>& nodes )
+    {
+        if ( nodes.empty() )
         {
-            std::lock_guard<std::mutex> lk( registry_m_ );
-            if ( !registry || !registry->active() )
-            {
-                return;
-            }
-            nodes = registry->listAlive();
+            return;
         }
         auto subs  = reg.allLocal();
         // 同机自动建连的兴趣判定只用携带 Host 位的发布：RemoteOnly 发布
@@ -833,6 +921,81 @@ struct CoreBackend::Impl
         }
     }
 
+    static int parseErrnoFromText( const std::string& raw )
+    {
+        const auto pos = raw.find( "errno=" );
+        if ( pos == std::string::npos )
+        {
+            return 0;
+        }
+        return std::atoi( raw.c_str() + pos + 6 );
+    }
+
+    static ErrorCode mapRegistryErrorCode( const std::string& raw )
+    {
+        if ( raw.find( "slots exhausted" ) != std::string::npos )
+        {
+            return ErrorCode::RegistryNoSpace;
+        }
+        const int e = parseErrnoFromText( raw );
+        if ( e == EACCES || e == EPERM )
+        {
+            return ErrorCode::RegistryPermissionDenied;
+        }
+        if ( e == ENOSPC )
+        {
+            return ErrorCode::RegistryNoSpace;
+        }
+        return ErrorCode::RegistryUnavailable;
+    }
+
+    std::string buildRegistryFailureDetail( const std::string& path,
+                                            const std::string& raw,
+                                            const std::string& policy ) const
+    {
+        const char* env = std::getenv( "YYMW_REGISTRY_DIR" );
+        const std::string env_str =
+            ( env != nullptr && env[ 0 ] != '\0' ) ? env : "<unset>";
+        const int e = parseErrnoFromText( raw );
+        std::string err_str;
+        if ( e != 0 )
+        {
+            err_str = std::to_string( e ) + "(" + std::strerror( e ) + ")";
+        }
+        else
+        {
+            err_str = "0(unknown)";
+        }
+#if defined( __ANDROID__ )
+        const char* plat = "android";
+#elif defined( _WIN32 )
+        const char* plat = "windows";
+#elif defined( __QNXNTO__ )
+        const char* plat = "qnx";
+#else
+        const char* plat = "linux";
+#endif
+        std::string d;
+        d += "registry 打开失败: resolved_path=" + path;
+        d += " policy=" + policy + " platform=" + plat;
+        d += " segment_dir="
+             + ( config.registry.segment_dir.empty()
+                     ? std::string( "<unset>" )
+                     : config.registry.segment_dir );
+        d += " env.YYMW_REGISTRY_DIR=" + env_str;
+        d += " errno=" + err_str;
+        d += " raw=" + ( raw.empty() ? std::string( "unknown" ) : raw );
+        d += " 影响: 同机零配置自动发现/自动拨号不可用；scope=local 下同机发现"
+             "完全中断（跨机 router.peers 仍可用）；scope=all 下跨机 beacon 与"
+             "已配置的静态 TCP 连接不受影响";
+        d += " 建议: ① 确认目录存在且当前 UID 具备 rwx、SELinux 允许；"
+             "② 让所有同机进程使用同一 segment_dir 与 segment_name，且不要给"
+             "不同区设置不同 host_id；③ 跨权限区无共享可写目录时改用 "
+             "registry.startup_policy=\"fallback\"（Loopback Directory）；"
+             "④ 或接受降级改用显式 connect_endpoint / router.peers";
+        return d;
+    }
+
     // 构造并尝试打开全局注册表：initialize 首次同步调用与 autoconn 守护线程
     // 退避重试共用。open() 可能因 flock/创建等待阻塞，故 registry_m_ 只在
     // 最终发布 unique_ptr 时短暂持有，绝不在 open() 期间持锁。成功后立即
@@ -879,6 +1042,15 @@ struct CoreBackend::Impl
         {
             const std::string why  = reg->lastError();
             const std::string path = reg->path();
+            const std::string detail = buildRegistryFailureDetail(
+                path, why, config.registry.startup_policy );
+            {
+                std::lock_guard<std::mutex> lk( error_m_ );
+                registry_last_path_  = path;
+                registry_last_error_ = detail;
+                registry_failure_.code   = mapRegistryErrorCode( why );
+                registry_failure_.detail = detail;
+            }
             YYMW_CORE_LOG( 0,
                            "registry: 打开全局注册表失败（path=%s，%s）→ "
                            "autoconn 守护将按退避策略重试",
@@ -902,6 +1074,12 @@ struct CoreBackend::Impl
             {
                 ++registry_reopens_;  // 与 stats() 的锁内读取互斥
             }
+        }
+        {
+            std::lock_guard<std::mutex> lk( error_m_ );
+            registry_last_path_ = registry->path();
+            registry_last_error_.clear();
+            registry_failure_ = {};
         }
         registry_retry_delay_ms_ = 0;
         registry_next_retry_ms_  = 0;
@@ -979,7 +1157,8 @@ struct CoreBackend::Impl
                 }
             }
 
-            if ( alive && config.registry.auto_connect )
+            const bool dir_ready = ldb && ldb->ready();
+            if ( ( alive || dir_ready ) && config.registry.auto_connect )
             {
                 autoconnectScan();
             }
@@ -2785,7 +2964,15 @@ bool CoreBackend::initialize()
     {
         return true;
     }
-    auto& I = *pimpl_;
+    auto& I      = *pimpl_;
+    I.started_.store( true );
+    I.teardown_done_.store( false );
+    I.fallback_active = I.config.registry.enabled
+                        && I.config.registry.startup_policy == "fallback";
+    {
+        std::lock_guard<std::mutex> lk( I.error_m_ );
+        I.last_error_ = {};
+    }
     if ( I.config.log.has_level )
     {
         setLogLevel( I.config.log.level );
@@ -2901,13 +3088,8 @@ bool CoreBackend::initialize()
                   ErrorCode code )
         { pimpl_->onPeerDown( node, reason, code ); } );
 
-    // 监听端点：net.tcp_listen 优先，否则由
-    // listen_endpoint（"tcp/ip:port"）解析
-    std::string listen = I.config.net.tcp_listen;
-    if ( listen.empty() )
-    {
-        listen = stripScheme( I.config.listen_endpoint );
-    }
+    // 监听端点：仅由 listen_endpoint（"tcp/ip:port"）解析
+    std::string listen = stripScheme( I.config.listen_endpoint );
     if ( !listen.empty() )
     {
         std::string ip;
@@ -3032,12 +3214,89 @@ bool CoreBackend::initialize()
         I.netmon->start( I.config.net.link_monitor.interval_ms );
     }
 
+#if !defined( __ANDROID__ )
+    {
+        const char* env = std::getenv( "YYMW_REGISTRY_DIR" );
+        if ( !I.config.registry.segment_dir.empty()
+             || ( env != nullptr && env[ 0 ] != '\0' ) )
+        {
+            static std::once_flag warn_once;
+            std::call_once(
+                warn_once,
+                []()
+                {
+#if defined( _WIN32 )
+                    YYMW_CORE_LOG(
+                        1,
+                        "registry.segment_dir/YYMW_REGISTRY_DIR 在 Windows 由"
+                        "命名映射实现，目录配置不生效（非普通目录权限问题）" );
+#else
+                    YYMW_CORE_LOG(
+                        1,
+                        "registry.segment_dir/YYMW_REGISTRY_DIR 在非 Android "
+                        "POSIX 平台对注册表不生效，实际对象为 /dev/shm/"
+                        "<segment_name>" );
+#endif
+                } );
+        }
+    }
+#endif
+
     // 本机全局注册表（M4，DESIGN §9.2）：登记本节点 + 心跳 + 异常回收。全系统
     // 唯一段（同机进程按 config.registry.segment_name 共享）。首次同步尝试；
     // 打开失败不再终局降级——autoconn 守护线程按退避策略重试并在成功后补登记。
     if ( I.config.registry.enabled )
     {
-        I.ensureRegistry();
+        const bool reg_ok = I.ensureRegistry();
+        if ( !reg_ok && I.config.registry.startup_policy == "strict" )
+        {
+            {
+                std::lock_guard<std::mutex> lk( I.error_m_ );
+                I.last_error_ = I.registry_failure_;
+                if ( I.last_error_.ok() )
+                {
+                    I.last_error_ = { ErrorCode::RegistryUnavailable,
+                                      "registry open failed" };
+                }
+            }
+            YYMW_CORE_LOG( 0,
+                           "registry: startup_policy=strict 注册表打开失败，"
+                           "中止初始化并有序回滚" );
+            shutdown();
+            return false;
+        }
+        if ( I.fallback_active )
+        {
+            I.ldb = std::make_unique<core::LoopbackDirectory>();
+            core::LoopbackDirectory::Options lo;
+            lo.segment_name         = I.config.registry.segment_name;
+            lo.transport            = I.config.registry.fallback.transport;
+            lo.bootstrap_port       = I.config.registry.fallback.bootstrap_port;
+            lo.bootstrap_port_base  = I.config.registry.fallback.bootstrap_port_base;
+            lo.bootstrap_port_range = I.config.registry.fallback.bootstrap_port_range;
+            lo.token                = I.config.registry.fallback.token;
+            lo.heartbeat_ms         = I.config.registry.heartbeat_ms;
+            lo.dead_ms              = I.config.registry.dead_ms;
+            core::LoopbackDirectory::Self ls;
+            ls.node_id   = I.ctx.uuid_hex;
+            ls.name      = I.ctx.name;
+            ls.host_id   = I.ctx.host_id;
+            ls.system_id = I.ctx.system_id;
+            ls.pid       = I.ctx.pid;
+            ls.caps      = I.ctx.caps;
+            ls.ctrl_port = I.ctx.tcp_port;
+            if ( !I.ldb->start( lo, ls ) )
+            {
+                YYMW_CORE_LOG( 0,
+                               "registry: fallback 引导目录启动失败：%s",
+                               I.ldb->reason().c_str() );
+                I.ldb.reset();
+            }
+            else
+            {
+                I.syncRegistryTopics();
+            }
+        }
     }
 
     // 守护/扫描线程：registry 启用即启动（auto_connect=false 时仅做打开失败
@@ -3068,10 +3327,12 @@ bool CoreBackend::initialize()
 
 void CoreBackend::shutdown()
 {
-    if ( !pimpl_->initialized.exchange( false ) )
+    if ( !pimpl_->started_.load()
+         || pimpl_->teardown_done_.exchange( true ) )
     {
         return;
     }
+    pimpl_->initialized.store( false );
     auto& I = *pimpl_;
     // 优雅退出（§3.0.1 要点 6）：向已连接对端发 MSG_BYE，对端据此优雅清理
     if ( I.tcp )
@@ -3110,6 +3371,13 @@ void CoreBackend::shutdown()
     {
         I.autoconn_th_.join();
         I.autoconn_th_ = {};
+    }
+    // 停 fallback 引导目录（先于业务 TCP 传输停止，避免目录线程使用已清理
+    // 状态）；stop() 会 shutdown 活动 fd 唤醒阻塞收包并 join。
+    if ( I.ldb )
+    {
+        I.ldb->stop();
+        I.ldb.reset();
     }
     // 先在 registry_m_ 内把 unique_ptr 所有权移出（与业务线程的加锁访问
     // 互斥），再在锁外析构：close() 会 join 心跳线程，而心跳线程的主题重放
@@ -3164,16 +3432,55 @@ void CoreBackend::shutdown()
         I.shm->shutdown();  // 最后释放共享内存数据面（DESIGN §4.1）
         I.shm.reset();
     }
+    if ( I.history )
+    {
+        I.history.reset();
+    }
+    I.hist_matchers_.clear();
     I.reg.clearAll();
     {
         std::lock_guard<std::mutex> lk( I.peers_m );
         I.peers.clear();
     }
+    {
+        std::lock_guard<std::mutex> lk( I.bye_m );
+        I.bye_nodes_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk( I.ann_m );
+        I.ann_seen_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk( I.rt_m );
+        I.router_nodes_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk( I.rpc_m );
+        I.rpc_services.clear();
+        I.rpc_remote_svcs.clear();
+        I.rpc_client_svcs_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk( I.disc_m );
+        I.disc_meta.clear();
+    }
+    I.discovery_enabled.store( false );
+    I.registry_retry_delay_ms_ = 0;
+    I.registry_next_retry_ms_  = 0;
+    I.last_transport_error_.store(
+        static_cast<std::uint32_t>( ErrorCode::Ok ) );
+    I.started_.store( false );
 }
 
 bool CoreBackend::isInitialized() const
 {
     return pimpl_->initialized.load();
+}
+
+ErrorInfo CoreBackend::lastError() const
+{
+    std::lock_guard<std::mutex> lk( pimpl_->error_m_ );
+    return pimpl_->last_error_;
 }
 
 const Config& CoreBackend::getConfig() const
@@ -3533,7 +3840,7 @@ bool CoreBackend::enableDiscovery( const std::string& metadata,
     {
         const auto& d = pimpl_->config.discovery;
         core::DiscoveryOptions opt;
-        opt.enabled     = d.enabled;
+        opt.enabled     = true;  // scope=local 已提前返回；其余作用域启动 beacon
         opt.mcast_group = d.mcast_group;
         opt.mcast_port  = d.mcast_port;
         opt.beacon_ms   = d.beacon_ms;
@@ -3739,6 +4046,52 @@ NodeStats CoreBackend::stats() const
         }
         s.registry_reopens = pimpl_->registry_reopens_;
     }
+    std::string saved_path;
+    std::string saved_err;
+    {
+        std::lock_guard<std::mutex> lk( pimpl_->error_m_ );
+        saved_path = pimpl_->registry_last_path_;
+        saved_err  = pimpl_->registry_last_error_;
+    }
+    if ( s.registry_path.empty() )
+    {
+        s.registry_path = saved_path;
+    }
+    if ( s.registry_error.empty() )
+    {
+        s.registry_error = saved_err;
+    }
+    if ( !pimpl_->config.registry.enabled )
+    {
+        s.registry_mode = "disabled";
+    }
+    else if ( s.registry_active )
+    {
+        s.registry_mode = "shm";
+    }
+    else if ( pimpl_->ldb && pimpl_->ldb->ready() )
+    {
+        s.registry_mode = "loopback_directory";
+    }
+    else
+    {
+        s.registry_mode = "shm";
+    }
+    if ( pimpl_->ldb )
+    {
+        s.bootstrap_role       = pimpl_->ldb->role();
+        s.bootstrap_endpoint   = pimpl_->ldb->endpoint();
+        s.bootstrap_generation = pimpl_->ldb->generation();
+        s.fallback_reason      = pimpl_->ldb->reason();
+    }
+    else
+    {
+        s.bootstrap_role = "none";
+    }
+    if ( s.fallback_reason.empty() && !saved_err.empty() )
+    {
+        s.fallback_reason = saved_err;
+    }
     return s;
 }
 
@@ -3793,6 +4146,53 @@ std::vector<LocalNodeInfo> CoreBackend::localNodes() const
                     dst.last_heartbeat_ms = rn.last_heartbeat_ms;
                 }
                 dst.has_shm = dst.has_shm || rn.has_shm;
+            }
+        }
+    }
+    // 合并 fallback 目录成员：补充注册表不可用/分裂时尚未出现的同机节点
+    if ( pimpl_->ldb && pimpl_->ldb->ready() )
+    {
+        auto dir_nodes = pimpl_->ldb->snapshot();
+        for ( auto& dn : dir_nodes )
+        {
+            if ( dn.node_id.empty() )
+            {
+                continue;
+            }
+            auto it = index.find( dn.node_id );
+            if ( it == index.end() )
+            {
+                index[ dn.node_id ] = out.size();
+                out.push_back( std::move( dn ) );
+            }
+            else
+            {
+                auto& dst = out[ it->second ];
+                if ( dst.name.empty() )
+                {
+                    dst.name = dn.name;
+                }
+                if ( dst.pid == 0 )
+                {
+                    dst.pid = dn.pid;
+                }
+                if ( dst.host_id.empty() )
+                {
+                    dst.host_id = dn.host_id;
+                }
+                if ( dst.ctrl_port == 0 )
+                {
+                    dst.ctrl_port = dn.ctrl_port;
+                }
+                if ( dst.caps == 0 )
+                {
+                    dst.caps = dn.caps;
+                }
+                if ( dst.last_heartbeat_ms == 0 )
+                {
+                    dst.last_heartbeat_ms = dn.last_heartbeat_ms;
+                }
+                dst.has_shm = dst.has_shm || dn.has_shm;
             }
         }
     }

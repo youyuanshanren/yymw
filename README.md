@@ -82,7 +82,7 @@ yymw/
 │   ├── 已实现功能.md             # 当前已具备功能清单（含 yymw-router / 固定 relay / 历史回看 / 进程内类型化总线 / 日志与版本）
 │   ├── 待实现功能.md             # 未来规划：OPT-02~05 实施状态、注册表故障恢复后续增强与里程碑
 │   ├── 缺陷与问题记录.md         # 已修复/已知缺陷、原因与解决方法、测试排查经验
-│   ├── archive/                  # 待评审方案存档（注册表不可用修复与无注册表互联）
+│   ├── archive/                  # 待评审方案存档
 │   └── doxygen/                  # Doxygen 生成配置
 ├── libyymw/                      # 库本体（源码 + 公开头）
 │   ├── include/
@@ -159,8 +159,10 @@ yymw/
 
 yymw::Config cfg = yymw::Config::createDefault();
 cfg.node_name = "camera-front";
-cfg.net.interfaces = {"192.168.42.1"};              // 双网卡必须显式指定
-cfg.discovery.unicast_peers = {"192.168.42.129:7400"}; // 组播不可用时兜底
+// 普通参数在 Config 顶层，调优/部署细节统一放 Config::advanced
+// （旧顶层访问名如 cfg.net.* / cfg.discovery.* 仍保留兼容别名）
+cfg.advanced.net.interfaces = {"192.168.42.1"};              // 双网卡必须显式指定
+cfg.advanced.discovery.unicast_peers = {"192.168.42.129:7400"}; // 组播不可用时兜底
 
 auto mw = std::make_unique<yymw::Middleware>();
 if (!mw->initialize(cfg)) { return 1; }             // backendName() == "core"
@@ -302,53 +304,27 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 
 `libyymw` 只接受 `yymw::Config` 结构体配置；`yymw-router` 进程使用内置拷贝的 yypack JSON 宏解析配置文件（支持 `//`、`/* */` 注释，缺失字段保留预置值，未知键忽略，非法枚举保留原值，段/字段级错误告警并隔离）。运行时环境变量统一入口为 `yymw/environment.h`（6 个库变量：`YYMW_LOG`、`YYMW_HOST_ID`、`YYMW_REGISTRY_DIR`、`YYMW_IPC_DIR`、`YYMW_ENABLE_QNX_TYPED_MEM`、`YYMW_QNX_TYPED_MEM_PATH`），默认 `FillMissing` 优先级：C++/JSON 显式值 > 环境变量 > 编译默认/OS 探测。
 
+配置分两层：根级为普通参数（傻瓜连接通常无需配置），`advanced{}` 收口调优与部署细节；旧根级 section 仍兼容解析。下文行文中的 `discovery.scope`、`registry.auto_connect`、`router.peers` 等简写，对应 C++ 的 `Config::advanced.<段>.<字段>` 与 JSON 的 `advanced.<段>.<字段>`（旧顶层 C++ 访问名保留为兼容引用别名）。
+
 ```jsonc
 {
-  "node": { "name": "camera-front", "host_id": "" },
-  "net": {
-    "interfaces": ["192.168.42.1"],
-    "tcp_listen": "0.0.0.0:7447",
-    "ipc_mode": "uds",
-    "ipc_rcvbuf_bytes": 4194304
-  },
-  "discovery": {
-    "enabled": true,
-    "scope": "all",
-    "mcast_group": "239.255.42.1", "mcast_port": 7400,
-    "unicast_peers": ["192.168.42.129:7400"]
-  },
-  "node_role": { "system_id": "", "router": false },
-  "router": {
-    "enabled": false, "advertise": true, "control_services": true,
-    "peers": []
-  },
-  "relay": { "enabled": true, "fanout": "shm", "direct_fallback": true },
-  "registry": {
-    "enabled": true, "segment_name": "yymw_registry",
-    "heartbeat_ms": 1000, "dead_ms": 3000, "auto_connect": true
-  },
-  "shm": {
-    "mode": "auto", "threshold": 4096,
-    "alloc_mode": "pooled", "pool_slot_size": 8388608, "pool_slot_count": 8,
-    "fallback_copy": true, "allow_any_peer_uid": false
-  },
-  "chunked": { "enabled": true, "threshold": 2048, "chunk_size": 1400 },
-  "qos": {
-    "default": { "reliability": "reliable", "history": "keep_last", "depth": 64 },
-    "topics": [
-      { "pattern": "vehicle/camera/**", "reliability": "best_effort", "transport": "mcast" },
-      { "pattern": "vehicle/control/#", "reliability": "reliable", "priority": 9 }
-    ]
-  },
-  "acl": {
-    "allow_nodes": ["camera-*", "display-*"],
-    "deny_nodes": [], "allow_cidrs": ["192.168.42.0/24"],
-    "deny_topics": ["secret/**"], "allow_topics": []
-  },
-  "rpc": { "default_timeout_ms": 10000 },
-  "inproc": {
-    "enabled": true, "workers": 1, "queue_capacity": 1024,
-    "overflow": "drop_oldest", "pool_capacity": 0, "enable_frame_pool": true
+  // ---- 普通参数 ----
+  "node_name": "camera-front",
+  "listen_endpoint": "tcp/0.0.0.0:7447",
+  "qos_default": { "reliability": "reliable", "history": "keep_last", "depth": 64 },
+  "qos_topics": [
+    { "pattern": "vehicle/camera/**", "reliability": "best_effort", "transport": "mcast" }
+  ],
+  "acl": { "allow_nodes": ["camera-*"], "deny_topics": ["secret/**"] },
+
+  // ---- 高级参数 ----
+  "advanced": {
+    "discovery": { "scope": "all", "unicast_peers": ["192.168.42.129:7400"] },
+    "net": { "interfaces": ["192.168.42.1"] },
+    "registry": { "enabled": true, "startup_policy": "retry" },
+    "shm": { "mode": "auto" },
+    "chunked": { "enabled": true },
+    "inproc": { "enabled": true }
   }
 }
 ```
@@ -357,12 +333,14 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 
 ```jsonc
 {
-  "node": { "name": "yymw-router", "uuid": "", "host_id": "" },
-  "net": { "tcp_listen": "0.0.0.0:7447" },
-  "node_role": { "router": true, "system_id": "dev-b" },
-  "discovery": { "scope": "local" },
-  "router": { "enabled": true, "peers": ["192.168.42.1:7447"] },
-  "relay": { "enabled": true, "fanout": "shm" }
+  "node_name": "yymw-router",
+  "listen_endpoint": "tcp/0.0.0.0:7447",
+  "advanced": {
+    "node_role": { "router": true, "system_id": "dev-b" },
+    "discovery": { "scope": "local" },
+    "router": { "enabled": true, "peers": ["192.168.42.1:7447"] },
+    "relay": { "enabled": true, "fanout": "shm" }
+  }
 }
 ```
 
@@ -379,7 +357,7 @@ auto rpc_code = yymw::to_error_code(yymw::RpcStatus::Timeout); // ErrorCode::Rpc
 | [`docs/已实现功能.md`](docs/已实现功能.md) | 当前已具备功能清单（含 yymw-router / 固定 relay 单入口扇出 / HistoryStore 历史回看 / 进程内类型化总线 / 发布范围 PubScope / 统一日志与版本 API） |
 | [`docs/待实现功能.md`](docs/待实现功能.md) | 后续规划：OPT-02~05 实施状态、独立功能规划、注册表故障恢复后续增强与风险清单 |
 | [`docs/缺陷与问题记录.md`](docs/缺陷与问题记录.md) | 缺陷与问题留痕：现象、原因、解决方法，已知未修复问题及测试排查经验 |
-| [`docs/archive/`](docs/archive/) | 尚未批准实施的待评审方案存档（注册表不可用修复与无注册表互联） |
+| [`docs/archive/`](docs/archive/) | 尚未批准实施的待评审方案存档（当前无） |
 | [`scripts/pkg/USAGE.md`](scripts/pkg/USAGE.md) | `scripts/package.sh` 产出的 `dist/yymw` 集成包使用指南（头文件、静态/动态库、`find_package(yymw)`） |
 
 ---
@@ -472,7 +450,7 @@ adb shell "/data/local/tmp/bridge_demo pub --connect tcp/192.168.42.1:7447 --cou
 - **拓扑为星型**（Android / Windows 都直连 Linux router），非 router 链；route 深 = 1，
   跨子网时延仅一跳。router 监听 `0.0.0.0` 时双网卡均可连入。
 - **业务节点零跨设备配置**：只需各自一条 `connect_endpoint` 指向 Linux router，
-  关闭发现/注册表/SHM（`discovery.enabled=false`、`registry.enabled=false`、
+  关闭发现/注册表/SHM（`discovery.scope=local`、`registry.enabled=false`、
   `shm.mode=disabled`），确定性强、无组播依赖。
 - **跨系统必然走拷贝转发**：`relay.fanout="copy"`（跨 host 无 SHM），大帧走 TCP 流式
   + 长度前缀，不分块；如需同机段零拷贝可在同系统段内开 SHM，跨子网段仍走 TCP 拷贝。

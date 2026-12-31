@@ -33,6 +33,7 @@ struct Middleware::Impl
     Config config;
     std::unique_ptr<IBackendManager> backend;
     std::shared_ptr<LocalBus> local_bus;
+    ErrorInfo last_error;
     bool initialized = false;
     mutable std::mutex mutex;
 };
@@ -90,11 +91,27 @@ bool Middleware::initialize( const Config& config )
         }
         if ( !pimpl_->backend || !pimpl_->backend->initialize() )
         {
+            // 必须在 backend.reset() 前拷出结构化错误
+            if ( pimpl_->backend )
+            {
+                pimpl_->last_error = pimpl_->backend->lastError();
+                if ( pimpl_->last_error.ok() )
+                {
+                    pimpl_->last_error = { ErrorCode::MiddlewareError,
+                                           "backend initialize failed" };
+                }
+            }
+            else
+            {
+                pimpl_->last_error = { ErrorCode::MiddlewareError,
+                                       "backend create failed" };
+            }
             pimpl_->backend.reset();
             ok = false;
         }
         else
         {
+            pimpl_->last_error = {};
             pimpl_->initialized = true;
             ok = true;
         }
@@ -119,6 +136,7 @@ void Middleware::shutdown()
             pimpl_->backend->shutdown();
         }
         pimpl_->initialized = false;
+        pimpl_->last_error = {};
         bus = std::move( pimpl_->local_bus );
     }
     if ( bus )
@@ -132,6 +150,12 @@ bool Middleware::isInitialized() const
     std::lock_guard<std::mutex> lk( pimpl_->mutex );
     return pimpl_->initialized && pimpl_->backend
            && pimpl_->backend->isInitialized();
+}
+
+ErrorInfo Middleware::lastError() const
+{
+    std::lock_guard<std::mutex> lk( pimpl_->mutex );
+    return pimpl_->last_error;
 }
 
 const Config& Middleware::getConfig() const

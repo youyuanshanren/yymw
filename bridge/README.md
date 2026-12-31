@@ -16,14 +16,18 @@ Android pub → router → Windows sub，Windows pub → router → Android sub�
 
 ## 配置文件
 
-- `router_linux.json`：Linux router，`node_role.router=true`、`relay.enabled=true`，
-  监听 `0.0.0.0:7447`（双网卡均可连）。
-- `node_android.json`：Android 节点，`connect_endpoint=tcp/192.168.42.1:7447`，
-  `system_id=android`。
-- `node_win.json`：Windows 节点，`connect_endpoint=tcp/10.75.50.193:7447`，
-  `system_id=win`。
+配置采用普通参数 + `advanced{}` 分层（C++ 对应 `Config` 顶层与 `Config::advanced`）：
 
-三端均关闭 SHM / 注册表 / 发现，纯走 TCP 静态连接，确定性强、无组播依赖。
+- `router_linux.json`：Linux router，`node_name="bridge-router"`、
+  `listen_endpoint="tcp/0.0.0.0:7447"`（双网卡均可连）；`advanced` 内设置
+  `node_role.router=true`、`router.enabled=true`、`relay.enabled=true`。
+- `node_android.json`：Android 节点，`node_name="android-bridge"`、
+  `connect_endpoint="tcp/192.168.42.1:7447"`；`advanced.node_role.system_id="android"`。
+- `node_win.json`：Windows 节点，`node_name="win-bridge"`、
+  `connect_endpoint="tcp/10.75.50.193:7447"`；`advanced.node_role.system_id="win"`。
+
+三端在 `advanced` 内均关闭 SHM / 注册表并设置 `discovery.scope="local"`，纯走 TCP
+静态连接，确定性强、无组播依赖。旧根级 section 写法仍兼容解析。
 
 ## 运行（用 bridge_demo 三角色）
 

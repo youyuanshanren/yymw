@@ -24,23 +24,22 @@ int main()
     yymw::Config cfg = yymw::Config::createDefault();
     cfg.node_name        = "preset-name";
     cfg.uuid             = "demo-node-1";
-    cfg.reliability      = yymw::Reliability::BestEffort;
+    cfg.qos_default.reliability = yymw::Reliability::BestEffort;
     cfg.listen_endpoint  = "tcp/0.0.0.0:17604";
-    cfg.connect_retry_ms = 1234;
-    cfg.chunked.enabled    = true;
-    cfg.chunked.threshold  = 1024;
-    cfg.chunked.chunk_size = 800;
-    cfg.discovery.enabled   = false;
-    cfg.discovery.beacon_ms = 200;
-    cfg.discovery.lease_ms  = 900;
+    cfg.advanced.net.connect_retry_ms = 1234;
+    cfg.advanced.chunked.enabled    = true;
+    cfg.advanced.chunked.threshold  = 1024;
+    cfg.advanced.chunked.chunk_size = 800;
+    cfg.advanced.discovery.beacon_ms = 200;
+    cfg.advanced.discovery.lease_ms  = 900;
 
     CHECK(cfg.uuid == "demo-node-1");
     CHECK(cfg.node_name == "preset-name");
-    CHECK(cfg.reliability == yymw::Reliability::BestEffort);
+    CHECK(cfg.qos_default.reliability == yymw::Reliability::BestEffort);
     CHECK(cfg.listen_endpoint == "tcp/0.0.0.0:17604");
-    CHECK(cfg.connect_retry_ms == 1234);
+    CHECK(cfg.advanced.net.connect_retry_ms == 1234);
     CHECK(cfg.chunked.enabled && cfg.chunked.threshold == 1024 && cfg.chunked.chunk_size == 800);
-    CHECK(!cfg.discovery.enabled && cfg.discovery.beacon_ms == 200);
+    CHECK(cfg.discovery.beacon_ms == 200);
 
     // ---- 用结构体配置真实初始化（驱动建监听）----
     auto mw = std::make_unique<yymw::Middleware>();

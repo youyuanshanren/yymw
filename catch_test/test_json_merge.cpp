@@ -48,10 +48,10 @@ TEST_CASE( "json merge: JSON5 comments + partial field override" )
     CHECK( loadRouterConfigFile( path, cfg, &err ) );
 
     CHECK( cfg.uuid == "node-abc" );
-    CHECK( cfg.reliability == yymw::Reliability::BestEffort );
+    CHECK( cfg.qos_default.reliability == yymw::Reliability::BestEffort );
     CHECK( cfg.connect_endpoint == "tcp/127.0.0.1:7447" );
     CHECK( cfg.listen_endpoint == "tcp/0.0.0.0:7448" );
-    CHECK( cfg.connect_retry_ms == 5000 );
+    CHECK( cfg.net.connect_retry_ms == 5000 );
     CHECK( cfg.shm.threshold == 8192 );
     CHECK( cfg.chunked.enabled == false );
     CHECK( cfg.chunked.chunk_size == 1024 );

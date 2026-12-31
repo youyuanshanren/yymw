@@ -85,13 +85,18 @@ bool setNonblock( int fd, bool on );
  * @param   bind_ip 绑定的本机 IP 地址
  * @param   port 绑定端口，0 表示由系统随机分配
  * @param   actual_port 回填实际绑定的端口
+ * @param   err_out 可选，失败时回填平台错误码（errno/WSAGetLastError）
+ * @param   exclusive 可选，Windows 下为 true 时用 SO_EXCLUSIVEADDRUSE，
+ *          保证端口已被占用时 bind 返回冲突错误（Loopback Directory 选举）
  * @return  返回监听 socket fd；失败返回 -1
  * **********************************************************************
  * @remarks
  ************************************************************************/
 int tcpListen( const std::string& bind_ip,
                 std::uint16_t port,
-                std::uint16_t* actual_port );
+                std::uint16_t* actual_port,
+                int* err_out = nullptr,
+                bool exclusive = false );
 
 /************************************************************************
  * @brief   在监听 socket 上接受一个 TCP 连接
